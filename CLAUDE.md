@@ -48,10 +48,10 @@ one of them is wrong even if it works.
      from eXecute that changes location (`cd`, `Push-Location`) moves the
      UI there. On exit there is nothing to restore, because the prompt is
      already at the right place; there is no "keep original location" mode.
-     When the UI is somewhere PowerShell cannot `Set-Location` to (inside an
-     archive, for example), `$PWD` is the **nearest enclosing real
-     container**: the directory holding the archive. Do not invent a
-     provider just to make such places addressable.
+     Containers the UI opens should be real PowerShell locations; where one
+     is not (a place no provider can address), `$PWD` is the **nearest
+     enclosing real container**. Archives are *not* such a case: they get a
+     provider (see "Archives in v1").
    - Draw on the **alternate screen buffer** (`CSI ?1049h` / `l`) and restore
      cursor visibility, colours and console state on every exit path,
      including Ctrl-C and exceptions. The prompt, scrollback and anything
@@ -103,9 +103,22 @@ one of them is wrong even if it works.
 ### Archives in v1
 
 Browsing an archive means treating it as a container in the tree, like a
-directory, inside the UI only. PowerShell cannot `Set-Location` into an
-archive, so while browsing one `$PWD` stays at the directory that contains
-it (rule 4); no archive provider is built. Cross-platform with the .NET base library alone: `.zip`
+directory. **Archives are a PowerShell provider** (a `NavigationCmdletProvider`
+shipped as part of PwrZTree), which is the correct design: `$PWD` can then
+point inside an archive like anywhere else (rule 4), and `Set-Location`,
+`Get-ChildItem`, `Get-Content` and `Copy-Item` work on archive contents
+from the plain prompt, with or without the UI. PwrZTree's UI uses the
+provider like any other; it has no archive code of its own.
+
+Open design points for the provider:
+- **Addressing:** provider-qualified paths
+  (`PwrZTree\Archive::C:\dl\tools.zip\bin`) work with no setup; optionally
+  also auto-mounted drives per archive. Pick one before building.
+- **Read/write:** v1 read-only plus copy-out; writing into archives
+  (`Copy-Item` in, `Remove-Item`, `Rename-Item`) later.
+- **Nesting:** an archive inside an archive should open the same way.
+- It may be worth splitting into its own module later, since it is useful
+  without PwrZTree. Cross-platform with the .NET base library alone: `.zip`
 (`System.IO.Compression`), `.tar`, `.tar.gz`/`.tgz` (`System.Formats.Tar` +
 `GZipStream`). Formats the BCL cannot read (`.7z`, `.rar`, `.tar.xz`) need a
 managed library such as SharpCompress (MIT); decide before adding a
