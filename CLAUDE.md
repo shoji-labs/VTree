@@ -309,10 +309,11 @@ all times:
   Prefer explicit CUP from PwrZTree's own model over `ESC 7` / `ESC 8`
   (DECSC/DECRC): those slots are shared with PSReadLine and other programs,
   and also save attributes and origin mode.
-- **One writer.** All console output (UI redraws, command output, progress,
-  timers like the clock) goes through a single serialised writer, so a UI
-  redraw can never land in the middle of a line of output and leave the
-  cursor in the wrong place.
+- **One writer, transactional.** All console output (UI redraws, command
+  output, progress, timers like the clock) goes through a single writer,
+  and every change to the screen is a transaction (see "Console writes are
+  transactions" below), so a UI redraw can never land in the middle of a
+  line of output and leave the cursor in the wrong place.
 - **Hide the cursor while drawing** (`ESC [ ? 25 l`), show it again
   (`?25 h`) only once it is back at the output or prompt position: no
   visible jumping, and the user never types "into" the UI.
@@ -328,6 +329,48 @@ all times:
   and multi-line input will not scroll correctly. Verify in the first slice.
 - **Re-sync after resize**: the terminal may move the cursor and clamp the
   region; recompute the region, redraw, and move the cursor back.
+
+### Console writes are transactions (design rule)
+
+Nothing writes to the console directly. Every screen change goes through
+the writer as a transaction:
+
+```csharp
+using (var tx = writer.BeginWrite())   // takes the writer: one transaction at a time
+{
+    tx.HideCursor();
+    tx.MoveTo(row, col);
+    tx.Write(text, style);
+    tx.SetScrollRegion(top, bottom);
+    tx.MoveTo(outputRow, outputCol);   // end with the cursor where it belongs
+    tx.ShowCursor();
+    tx.Commit();                        // ONE write of the whole buffer
+}                                       // disposed without Commit: discarded
+```
+
+- `BeginWrite()` returns a transaction object that only **records**
+  commands in memory (a byte buffer of VT sequences and UTF-8 text). Nothing
+  reaches the terminal before `Commit()`.
+- `Commit()` emits the whole buffer with **a single write** to the
+  console's output stream. On Windows that is one `WriteConsole` /
+  `WriteFile` call; on Linux, macOS and over SSH, one `write()`. Use the
+  .NET output stream, not Win32 APIs (rule 3), and **verify that one .NET
+  write really is one OS call** (large buffers may be chunked; if so, write
+  to the raw stdout stream ourselves).
+- Disposing without `Commit()` discards the transaction (rollback).
+- Transactions are serialised: `BeginWrite()` holds the writer until commit
+  or dispose, so timers, output and UI can never interleave.
+- The writer's model of the terminal (cursor position, pending wrap, region,
+  cursor visibility, mouse modes) is updated **only on commit**, so it
+  always matches what the terminal has actually received.
+- Every transaction ends with the cursor where it belongs (output position
+  or prompt), which enforces the cursor discipline above.
+- **Synchronized output:** where the terminal supports it, `Commit()` wraps
+  the buffer in `ESC [ ? 2026 h` … `ESC [ ? 2026 l` so the terminal shows
+  the frame only when it is complete (no tearing, even over a slow SSH
+  link). Detect support (`ESC [ ? 2026 $ p` → DECRPM reply) with a timeout;
+  terminals that do not know it ignore it. Verify Windows Terminal support.
+- Fewer, larger writes are also what keeps redraws fast over SSH (rule 3).
 
 Demo: `tools/Test-ScrollRegion.ps1` (fixed UI, streaming region, `M`
 maximise, `R` restore, `Q` quit, mouse wheel scrolls back). It follows these
