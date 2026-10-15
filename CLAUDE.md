@@ -1,0 +1,114 @@
+# PwrZTree — Claude Code Directives
+
+A PowerShell-native, XTreeGold-style file manager: a full-screen tree +
+item browser with tagging and batch operations, modelled on the look and
+behaviour of ZTreeWin, and built on PowerShell's provider model rather than
+the file system.
+
+## Design rules (non-negotiable)
+
+These come from the user and override any convenience. A change that breaks
+one of them is wrong even if it works.
+
+1. **PowerShell-native.** PwrZTree is cmdlets and objects, not a program that
+   happens to be launched from PowerShell. Navigation, operations, and output
+   go through PowerShell's own machinery, and results come back to the caller
+   as objects on the pipeline.
+2. **Provider-agnostic: every PowerShell drive, on every platform.** It must
+   browse any `PSDrive` / `PSProvider`, not just the file system:
+   - `FileSystem` on Windows, Linux and macOS;
+   - `Env:` everywhere;
+   - `Registry` (`HKLM:`, `HKCU:`) on Windows;
+   - also `Variable:`, `Function:`, `Alias:`, `Cert:`, and third-party
+     providers (SHiPS, `AD:`, `SQLSERVER:`, ...).
+
+   So the tree is *provider containers* and the item list is *provider items*
+   (`Get-ChildItem`, `Get-Item`, `Test-Path -PathType Container`), and every
+   operation goes through the provider cmdlets (`Copy-Item`, `Move-Item`,
+   `Rename-Item`, `Remove-Item`, `New-Item`, `Get-ItemProperty`, ...).
+   Never call `System.IO` or Win32 directly for something a provider cmdlet
+   does. File-system-only features (attributes, timestamps, free space, 8.3
+   names, archives) must degrade cleanly on other providers: hidden,
+   disabled, or mapped to the provider's equivalent.
+3. **Cross-platform pwsh 7.** No Win32 console API, no `conhost` assumptions.
+   Render with VT escape sequences only; read input with
+   `[Console]::ReadKey`. Paths are case-sensitive on Linux; there are no drive
+   letters on Unix; Unix permissions replace Windows attributes.
+4. **Plays well with prompt customisations** — oh-my-posh, Starship,
+   posh-git, PSReadLine, or a hand-written `prompt` function:
+   - Run **in-process** in the caller's runspace, never as a child process,
+     so its effects land in the session the prompt reads from.
+   - On exit, `Set-Location` to the container the user ended on (ZTW's
+     Alt-Quit, made the default) so the next prompt shows the new path, git
+     branch and drive. A switch keeps the original location instead.
+   - Draw on the **alternate screen buffer** (`CSI ?1049h` / `l`) and restore
+     cursor visibility, colours and console state on every exit path,
+     including Ctrl-C and exceptions. The prompt, scrollback and anything
+     oh-my-posh drew must be untouched afterwards.
+   - Never redefine `prompt`, PSReadLine options or key handlers. Offer an
+     opt-in key binding (e.g. `Set-PSReadLineKeyHandler`) that launches
+     PwrZTree and then calls `[Microsoft.PowerShell.PSConsoleReadLine]::InvokePrompt()`
+     so the prompt redraws for the new location.
+   - Expose state prompts can show (e.g. tagged count, active filespec)
+     through a cmdlet and an environment variable, so an oh-my-posh or
+     Starship segment can display it without PwrZTree knowing about either.
+5. **The command line is PowerShell's command line.** ZTW's eXecute prompt,
+   and every prompt that takes a command, path or name, behaves like the
+   pwsh prompt:
+   - **History is PowerShell's history**, not a private list: the session's
+     `Get-History` plus PSReadLine's history file
+     (`(Get-PSReadLineOption).HistorySavePath`). Commands run from PwrZTree
+     are added to it (`[Microsoft.PowerShell.PSConsoleReadLine]::AddToHistory`),
+     so they show up at the normal prompt afterwards, and vice versa.
+   - **Tab completion is PowerShell's completion** (`TabExpansion2` /
+     `[System.Management.Automation.CommandCompletion]::CompleteInput`):
+     commands, parameters, paths on any provider, variables, and any
+     registered argument completers.
+   - Preferred implementation: host PSReadLine itself on the prompt line
+     (`[Microsoft.PowerShell.PSConsoleReadLine]::ReadLine`), which brings the
+     user's key bindings, predictions and colours for free. Fall back to our
+     own line editor on top of `TabExpansion2` and the history file only if
+     PSReadLine cannot be hosted inside the full-screen UI.
+   - Commands run **in the caller's runspace**, with the current item and
+     tagged items bound as variables, so they behave exactly as if typed at
+     the prompt.
+6. **Clean room.** ZTreeWin is commercial; its license forbids decompiling
+   and derivative works. Behaviour is specified from the manual and from
+   observing the running program, in our own words. Never commit ZTreeWin's
+   text, help, binaries, or raw screen captures: they live in `reference/`,
+   which is gitignored.
+
+## Provider mapping notes
+
+| Concept (ZTW) | FileSystem | Registry | Env / Variable / Function / Alias |
+|---|---|---|---|
+| Directory tree | directories | keys | flat: the drive root only |
+| File list | files | **values** (properties of a key, via `Get-ItemProperty`) — not child items | the items themselves (`Name`, `Value`) |
+| Size / date / attributes | `Length`, `LastWriteTime`, attributes or Unix mode | value kind and data | value length; no dates |
+
+## Repository layout
+
+| Path | Contents |
+|---|---|
+| `docs/spec/` | The functional spec, in our words. Source of truth for behaviour. |
+| `tools/` | Our own helper scripts (e.g. driving ZTreeWin through wmux to observe it). |
+| `reference/` | **Gitignored.** Manual extract and screen captures of ZTreeWin. |
+
+## Observing ZTreeWin
+
+ZTreeWin cannot run under ConPTY ("cannot get window handle"), so it is
+driven through **wmux ≥ 0.4** in a `--legacy` session (a hidden real
+conhost):
+
+```powershell
+wmux new -d -s ztw --legacy -- "$env:OneDrive\Apps\ZtreeWin\ZTW64.EXE" /AUTO <sandbox>
+wmux key -t ztw Down F1 Esc
+wmux capture -t ztw --format json    # text + per-cell console attributes
+wmux capture -t ztw --format ansi | Write-Host   # look at it in colour
+```
+
+Always point it at a throwaway sandbox tree, never at real data: the
+command keys include Delete, Move, Rename and Prune.
+
+---
+*Last garbage-collected: 2026-10-14*
