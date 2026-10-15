@@ -6,6 +6,8 @@
     <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
     <AnalysisLevel>latest-recommended</AnalysisLevel>
     <Deterministic>true</Deterministic>
+    <!-- Bumped by release-please (generic updater): keep the marker on this line. -->
+    <Version>0.0.0</Version> <!-- x-release-please-version -->
     <Authors>HomeOps</Authors>
     <Copyright>Copyright (c) HomeOps</Copyright>
   </PropertyGroup>

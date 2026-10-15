@@ -755,6 +755,34 @@ dotnet test                       # all rules, including the Vt-only escape chec
 
 CI (`.github/workflows/ci.yml`) builds and tests on Windows, Ubuntu and macOS.
 
+## Branch and PR policy (release-please)
+
+**The repository is private and stays private.** **Never commit directly to
+`main`**: branch (`<type>/<slug>`), open a PR, squash-merge. Branches are
+deleted automatically on merge (repo setting `delete_branch_on_merge`).
+
+PR titles follow [Conventional Commits](https://www.conventionalcommits.org/)
+(`feat:`, `fix:`, `docs:`, `chore:`, `ci:`, `test:`, `refactor:`); release-please
+reads them from `main`. Pre-1.0, `feat` bumps the minor version
+(`bump-minor-pre-major`). The version lives in `Directory.Build.props`
+(`<Version>` with the `x-release-please-version` marker) and
+`.release-please-manifest.json`.
+
+**Release PRs merge themselves** (`.github/workflows/release.yml`), using only
+`GITHUB_TOKEN`, because this repo is private:
+- a `public_repo` PAT (as wmux uses) cannot reach a private repository, and
+  protected branches (which GitHub auto-merge needs) require a paid plan on
+  private repos;
+- events made with `GITHUB_TOKEN` trigger no other workflow, so a release PR
+  it opens gets no CI, and merging it would not start the tagging run.
+
+So one run does it all: release-please opens/updates the
+`chore(main): release x.y.z` PR, the same run builds and tests that branch on
+all three platforms, squash-merges it on success (deleting the branch), and
+runs release-please again to create the tag and GitHub release. Requires
+"Allow GitHub Actions to create and approve pull requests" and write workflow
+permissions (both set).
+
 ### Terminal library: API at a glance
 
 ```csharp
