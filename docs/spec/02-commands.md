@@ -138,9 +138,7 @@ What happens to ZTW's own prompt keys under this rule:
 | F3 | Recall the most recent entry for this prompt onto the line. |
 | F8 / Ctrl-R | PSReadLine prefix / incremental history search (user bindings apply). |
 
-ZTW keeps a separate history list per prompt type (filespecs, destinations, commands, ...). PwrZTree policy:
-- **Command prompts** (eXecute, Alt-Batch): the real pwsh history, shared with the user's shell, both directions — what the user typed at the pwsh prompt is recallable in eXecute and vice versa.
-- **Non-command prompts** (paths, names, filespecs, masks): PwrZTree keeps per-prompt-type lists (persisted in its state file) and, while such a prompt is open, presents that list as the PSReadLine history (swap in with `ClearHistory`/`AddToHistory`, restore afterwards, with an `AddToHistoryHandler` that keeps these entries out of the saved pwsh history). TODO(verify) feasibility of swapping PSReadLine's in-memory history safely; fallback is prefix-filtering the shared history.
+ZTW keeps a separate history list per prompt type (filespecs, destinations, commands, ...). **PwrZTree decision (product owner): one history, PowerShell's; invent nothing new.** Every prompt (commands, paths, names, filespecs, masks) reads and writes the real pwsh history, shared with the user's shell in both directions: what the user typed at the pwsh prompt is recallable in any PwrZTree prompt and vice versa. There are no per-prompt lists and no PwrZTree history store.
 - **Operations as commands:** every operation PwrZTree performs (Copy, Move, Rename, Delete, New date ...) may optionally be appended to the pwsh history as the equivalent cmdlet line (e.g. `Copy-Item -LiteralPath 'C:\a\x.txt' -Destination 'D:\b'`), so the user can repeat or script it later. Setting `RecordOperationsInHistory` (default off — TODO(verify) default).
 
 ### IL-03 · Name input lines (rename, make, copy "as:")

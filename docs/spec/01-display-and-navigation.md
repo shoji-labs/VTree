@@ -874,7 +874,7 @@ Further rules:
 * Also offer an "expert" filespec prefix, for example `?{ $_.Length -gt 1MB -and $_.Extension -eq '.log' }`,
   where the rest of the line is a PowerShell predicate. Mark such a spec with a distinct label in the FILE box.
 * Export `Test-ZFilespec -Spec '*.ps1,-*.Tests.ps1' -Path x` so other scripts can reuse the filter.
-* Keep filespec history in `$env:APPDATA\PwrZTree\history.json`, or fit in with PSReadLine history.
+* Filespec history is PowerShell's history (decision: one history, invent nothing new; see 03 §3.6.2).
 
 ### 5.3 File window columns and sorting
 

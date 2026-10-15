@@ -55,11 +55,13 @@ one of them is wrong even if it works.
 5. **The command line is PowerShell's command line.** ZTW's eXecute prompt,
    and every prompt that takes a command, path or name, behaves like the
    pwsh prompt:
-   - **History is PowerShell's history**, not a private list: the session's
-     `Get-History` plus PSReadLine's history file
-     (`(Get-PSReadLineOption).HistorySavePath`). Commands run from PwrZTree
-     are added to it (`[Microsoft.PowerShell.PSConsoleReadLine]::AddToHistory`),
-     so they show up at the normal prompt afterwards, and vice versa.
+   - **History is PowerShell's history, for every prompt. Invent nothing
+     new.** Commands, paths, filespecs, masks and searches all read and write
+     the session's `Get-History` plus PSReadLine's history file
+     (`(Get-PSReadLineOption).HistorySavePath`), via
+     `[Microsoft.PowerShell.PSConsoleReadLine]::AddToHistory`. No
+     `history.json`, no per-prompt lists, no PwrZTree history store: the user
+     ruled this out explicitly when a separate list was proposed.
    - **Tab completion is PowerShell's completion** (`TabExpansion2` /
      `[System.Management.Automation.CommandCompletion]::CompleteInput`):
      commands, parameters, paths on any provider, variables, and any
@@ -77,6 +79,26 @@ one of them is wrong even if it works.
    observing the running program, in our own words. Never commit ZTreeWin's
    text, help, binaries, or raw screen captures: they live in `reference/`,
    which is gitignored.
+
+## Decisions
+
+| Decision | Choice | Date |
+|---|---|---|
+| Implementation | **C# binary module** for pwsh 7 (one assembly, all platforms). Cmdlets, rendering, input and tree scanning in C#; configuration may be `.psd1`. | 2026-10-14 |
+| History | PowerShell's history only, for every prompt (rule 5) | 2026-10-14 |
+| Repository | **Private** GitHub repo `HomeOps/PwrZTree` | 2026-10-14 |
+| v1 scope | Core browser (tree + item list on any PSDrive, navigation, filespec, tagging, copy/move/delete/rename, eXecute with pwsh completion, tagged items to the pipeline, ZTW look) **plus browsing inside archives and extracting them** (`Expand-Archive`). Viewer, compare, F9 menu, macros, mirror/graft come later. | 2026-10-14 |
+
+### Archives in v1
+
+Browsing an archive means treating it as a container in the tree, like a
+directory. Cross-platform with the .NET base library alone: `.zip`
+(`System.IO.Compression`), `.tar`, `.tar.gz`/`.tgz` (`System.Formats.Tar` +
+`GZipStream`). Formats the BCL cannot read (`.7z`, `.rar`, `.tar.xz`) need a
+managed library such as SharpCompress (MIT); decide before adding a
+dependency. Extracting a `.zip` goes through `Expand-Archive` so it behaves
+exactly like the cmdlet; other formats use the same library that browses
+them.
 
 ## Provider mapping notes
 

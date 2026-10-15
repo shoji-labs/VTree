@@ -825,30 +825,26 @@ sessions). Mapping of keys to lists, and how marks are encoded, is **unknown**
 
 ### 3.6.2 PwrZTree mapping (design decision)
 
-Design rule from the product owner: *command history is PowerShell's own history*.
+**Decision (product owner, 2026-10-14): one history, PowerShell's. Invent nothing new.**
 
-| ZTreeWin list | PwrZTree source | Persisted in |
-|---|---|---|
-| eXecute / Alt-eXecute, Alt-Batch, Ctrl-Batch masks, F9 ad-hoc command lines | **PowerShell history**: the session's `Get-History` + PSReadLine history file `(Get-PSReadLineOption).HistorySavePath`; every command PwrZTree runs is added with `[Microsoft.PowerShell.PSConsoleReadLine]::AddToHistory($line)` | PSReadLine file (shared with the user's normal shell) |
-| destination paths, Treespec, Browse | PwrZTree list `paths` | data dir `history.json` |
-| filespecs | PwrZTree list `filespec` | `history.json` |
-| rename / as masks | PwrZTree list `rename` | `history.json` |
-| viewer search | PwrZTree list `search` | `history.json` |
-| macros (F12) | PwrZTree list `macro` | `history.json` |
-| `#ZTSet` prompts | per-prompt list `prompt:<Name>` | `history.json` |
+Every prompt in PwrZTree, whether it takes a command, path, filespec, mask, search string or
+macro, reads from and writes to PowerShell's own history and nothing else: the session's
+`Get-History` plus PSReadLine's history (`(Get-PSReadLineOption).HistorySavePath`). Entries are
+added with `[Microsoft.PowerShell.PSConsoleReadLine]::AddToHistory($line)`, exactly as if typed
+at the pwsh prompt. There is no `history.json`, no per-prompt list, no PwrZTree overlay, and no
+PwrZTree history cap (PSReadLine's `MaximumHistoryCount` applies).
 
-**Recommendation:** keep non-command lists PwrZTree-specific rather than filtered views of pwsh
-history. Reasons: (a) paths, filespecs and masks are not PowerShell commands and would pollute
-the user's shell history and PSReadLine predictions; (b) extracting e.g. paths from
-`Set-Location` lines is lossy; (c) marks/bookmarks need a stable store. Optionally the `paths`
-list can be *seeded* (read-only, de-duplicated, shown below a separator) from `Set-Location`/`cd`
-arguments found in pwsh history — off by default.
+| ZTreeWin list | PwrZTree source |
+|---|---|
+| every list (commands, destination paths, Treespec, Browse, filespecs, rename/as masks, viewer search, macros, `#ZTSet` prompts) | PowerShell history, as above |
+
+ZTW's per-prompt *recall* is kept as a view, not a store: when a prompt opens, Up/Down and the
+history pick list show PowerShell history entries in their normal order, and the user's
+PSReadLine search bindings (F8, Ctrl-R) work as usual. Anything that needs PwrZTree-specific
+persistence (e.g. ZTW's "marked" history entries) is out of scope rather than reinvented.
 
 Details:
 
-* Marks on PowerShell-history entries are kept in a PwrZTree overlay (`history.json`, keyed by
-  exact command text). The 64-entry cap applies only to PwrZTree lists; the pwsh list is
-  bounded by `MaximumHistoryCount`.
 * Respect PSReadLine's `AddToHistoryHandler` (it already filters secrets such as
   `password`/`token`) and `HistoryNoDuplicates`. CO-5P (`@` prefix ⇒ not saved) is implemented
   by not calling `AddToHistory`; PwrZTree also honours a leading space as "do not save" for
@@ -862,7 +858,7 @@ Details:
   versions without the needed API). `TODO(verify)` that `PSConsoleReadLine.ReadLine` can be
   invoked re-entrantly from a module while the user's prompt is not active.
 * Import of `ZTW.HST`: optional one-shot `Import-PwrZTreeLegacyHistory` once the key mapping is
-  verified; command lists go through `AddToHistory`, others into `history.json`.
+  verified; every list goes through `AddToHistory`.
 
 ---
 
