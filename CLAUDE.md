@@ -38,9 +38,20 @@ one of them is wrong even if it works.
    posh-git, PSReadLine, or a hand-written `prompt` function:
    - Run **in-process** in the caller's runspace, never as a child process,
      so its effects land in the session the prompt reads from.
-   - On exit, `Set-Location` to the container the user ended on (ZTW's
-     Alt-Quit, made the default) so the next prompt shows the new path, git
-     branch and drive. A switch keeps the original location instead.
+   - **`$PWD` is always in sync with the UI**, live, not just on exit.
+     Whenever the current container changes (cursor moves in the tree, the
+     File Window's current item is in another directory, Showall/Branch
+     moves between directories, a drive switch), PwrZTree sets the session
+     location through the engine (`SessionState.Path.SetLocation`) so
+     `$ExecutionContext.InvokeCommand.LocationChangedAction` and other
+     location hooks fire as usual. The reverse also holds: a command run
+     from eXecute that changes location (`cd`, `Push-Location`) moves the
+     UI there. On exit there is nothing to restore, because the prompt is
+     already at the right place; there is no "keep original location" mode.
+     Consequence: anything the UI can open as a container must be a real
+     PowerShell location. Browsing inside archives therefore needs an
+     archive **PSProvider** shipped with PwrZTree (so `Set-Location` into a
+     `.zip` works), not a private UI-only view.
    - Draw on the **alternate screen buffer** (`CSI ?1049h` / `l`) and restore
      cursor visibility, colours and console state on every exit path,
      including Ctrl-C and exceptions. The prompt, scrollback and anything
@@ -92,7 +103,10 @@ one of them is wrong even if it works.
 ### Archives in v1
 
 Browsing an archive means treating it as a container in the tree, like a
-directory. Cross-platform with the .NET base library alone: `.zip`
+directory. Because `$PWD` must follow the UI (rule 4), an archive must be a
+real PowerShell location: PwrZTree ships a navigation provider for archives,
+so `Set-Location` into a `.zip`, `Get-ChildItem` inside it and `Copy-Item`
+out of it all work from the plain prompt too. Cross-platform with the .NET base library alone: `.zip`
 (`System.IO.Compression`), `.tar`, `.tar.gz`/`.tgz` (`System.Formats.Tar` +
 `GZipStream`). Formats the BCL cannot read (`.7z`, `.rar`, `.tar.xz`) need a
 managed library such as SharpCompress (MIT); decide before adding a
