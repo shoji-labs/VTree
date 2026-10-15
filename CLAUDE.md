@@ -104,7 +104,7 @@ one of them is wrong even if it works.
 
 Browsing an archive means treating it as a container in the tree, like a
 directory. **Archives are a PowerShell provider** (a `NavigationCmdletProvider`
-shipped as part of PwrZTree), which is the correct design: `$PWD` can then
+delivered as a plug-in module, see "Plug-ins"), which is the correct design: `$PWD` can then
 point inside an archive like anywhere else (rule 4), and `Set-Location`,
 `Get-ChildItem`, `Get-Content` and `Copy-Item` work on archive contents
 from the plain prompt, with or without the UI. PwrZTree's UI uses the
@@ -117,8 +117,40 @@ Open design points for the provider:
 - **Read/write:** v1 read-only plus copy-out; writing into archives
   (`Copy-Item` in, `Remove-Item`, `Rename-Item`) later.
 - **Nesting:** an archive inside an archive should open the same way.
-- It may be worth splitting into its own module later, since it is useful
-  without PwrZTree. Cross-platform with the .NET base library alone: `.zip`
+- It ships as its own module (e.g. `PwrZTree.Archive`), useful without
+  PwrZTree.
+
+## Plug-ins
+
+PwrZTree is a small core plus plug-ins, and plug-ins are ordinary
+PowerShell modules. The core knows no file formats; everything
+format-specific arrives as a plug-in. Archives are the first one.
+
+| Extension point | What a plug-in provides | Examples |
+|---|---|---|
+| **Providers** | A PSProvider. Nothing PwrZTree-specific: importing the module makes its drives and provider paths browsable, because the UI works on any provider. | archives (zip, tar), later 7z/rar, cloud storage, SQLite |
+| **Viewers** | A renderer for an item: given the item and a viewport (rows, columns, cell pixel size, terminal graphics capabilities), it returns what to draw. Chosen by extension, content type or provider. | text/hex (built in), images, SVG, Markdown, PDF pages |
+| **Commands** | Extra keys or menu entries that act on the current or tagged items. | later |
+
+Rules:
+- A plug-in is a module that declares itself in its manifest
+  (`PrivateData.PwrZTree`, describing its viewers and commands) or registers
+  at import time through a PwrZTree cmdlet; it is discovered like any module
+  on `$env:PSModulePath`. Providers need no registration at all.
+- Plug-ins are cross-platform pwsh 7 modules like the core, and degrade
+  cleanly: a viewer that needs graphics falls back to text when the
+  terminal cannot draw images.
+
+### Terminal graphics (for image viewers)
+
+Detect what the terminal supports instead of assuming one: **Sixel**
+(Windows Terminal 1.22+, xterm, foot, WezTerm, ...; advertised in the
+`CSI c` device-attributes reply), the **Kitty graphics protocol** (Kitty,
+WezTerm, Ghostty) and **iTerm2 inline images** (iTerm2, WezTerm). No terminal
+draws SVG directly, so an SVG viewer rasterises to a bitmap and sends it in
+whichever protocol the terminal supports. Without graphics, fall back to a
+character-cell rendering (half-block characters with 24-bit colour), then to
+metadata only. Cross-platform with the .NET base library alone: `.zip`
 (`System.IO.Compression`), `.tar`, `.tar.gz`/`.tgz` (`System.Formats.Tar` +
 `GZipStream`). Formats the BCL cannot read (`.7z`, `.rar`, `.tar.xz`) need a
 managed library such as SharpCompress (MIT); decide before adding a
