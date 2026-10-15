@@ -48,10 +48,10 @@ one of them is wrong even if it works.
      from eXecute that changes location (`cd`, `Push-Location`) moves the
      UI there. On exit there is nothing to restore, because the prompt is
      already at the right place; there is no "keep original location" mode.
-     Consequence: anything the UI can open as a container must be a real
-     PowerShell location. Browsing inside archives therefore needs an
-     archive **PSProvider** shipped with PwrZTree (so `Set-Location` into a
-     `.zip` works), not a private UI-only view.
+     When the UI is somewhere PowerShell cannot `Set-Location` to (inside an
+     archive, for example), `$PWD` is the **nearest enclosing real
+     container**: the directory holding the archive. Do not invent a
+     provider just to make such places addressable.
    - Draw on the **alternate screen buffer** (`CSI ?1049h` / `l`) and restore
      cursor visibility, colours and console state on every exit path,
      including Ctrl-C and exceptions. The prompt, scrollback and anything
@@ -103,10 +103,9 @@ one of them is wrong even if it works.
 ### Archives in v1
 
 Browsing an archive means treating it as a container in the tree, like a
-directory. Because `$PWD` must follow the UI (rule 4), an archive must be a
-real PowerShell location: PwrZTree ships a navigation provider for archives,
-so `Set-Location` into a `.zip`, `Get-ChildItem` inside it and `Copy-Item`
-out of it all work from the plain prompt too. Cross-platform with the .NET base library alone: `.zip`
+directory, inside the UI only. PowerShell cannot `Set-Location` into an
+archive, so while browsing one `$PWD` stays at the directory that contains
+it (rule 4); no archive provider is built. Cross-platform with the .NET base library alone: `.zip`
 (`System.IO.Compression`), `.tar`, `.tar.gz`/`.tgz` (`System.Formats.Tar` +
 `GZipStream`). Formats the BCL cannot read (`.7z`, `.rar`, `.tar.xz`) need a
 managed library such as SharpCompress (MIT); decide before adding a
