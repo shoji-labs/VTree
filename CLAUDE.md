@@ -330,6 +330,33 @@ all times:
 - **Re-sync after resize**: the terminal may move the cursor and clamp the
   region; recompute the region, redraw, and move the cursor back.
 
+### A high-level rendering API; escape sequences live in one place (design rule)
+
+Application code never writes escape sequences. It works with a high-level
+API; only the lowest layer knows VT:
+
+| Layer | Knows about | Examples |
+|---|---|---|
+| **App** | ZTW windows, commands, keymap, providers | Directory Window, File Window, statistics panel, eXecute |
+| **Widgets** | layout and content | `Frame` (box with border labels like `15/57`), `TreeView`, `ItemList` (virtualised), `OutputPane` (the scrolling region, with its own buffer), `StatusLine`, `ProgressIndicator`, `Prompt` |
+| **Surface** | rectangles, text, styles | `Rect`, `Style` (independent attributes), styles by **role** (`Frames`, `Directory`, `Bar`, `Tagged`... from the colour scheme), clipping, a cell buffer with diff-based redraw |
+| **Terminal** | the terminal as a device | transactions (`BeginWrite` / `Commit`), scopes, the terminal state model, session scopes (alternate screen, margins, mouse, progress), capability detection |
+| **Vt** (internal) | escape sequences | encoding CSI/OSC/SGR, parsing input (keys, mouse reports, replies) |
+
+Rules:
+- **Escape sequences exist only in the Vt layer.** No `"\x1b"`, `"\e"`,
+  `"\u001b"`, `(char)27` or hand-built CSI strings anywhere else. A test in
+  CI fails the build if one appears outside that namespace. (Prototypes in
+  `tools/` are exempt.)
+- Code above Terminal never moves the cursor to "make scrolling work" or
+  resets attributes: those are the Terminal layer's job, which is what makes
+  the cursor-discipline and targeted-reset rules enforceable in one place.
+- Widgets draw into a surface; the Surface layer turns changes into the
+  minimal VT output inside one transaction (render only changed cells,
+  which also keeps SSH fast).
+- Colours are chosen by role, not by number, so themes and imported ZTW
+  colour schemes apply everywhere.
+
 ### Console writes are transactions (design rule)
 
 Nothing writes to the console directly. Every screen change goes through
