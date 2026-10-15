@@ -147,14 +147,32 @@ superseded). It is a different way of using the pwsh console:
 - Nothing replaces PSReadLine or the prompt: the prompt line is literally
   the user's prompt, which is what keeps oh-my-posh and friends working.
 
-### Open question: keys for the UI vs keys for the prompt
+### Input: browse focus and prompt focus (decided, follows ZTW)
 
-ZTW's commands are single letters (`c` Copy, `d` Delete, `t` Tag...), but in
-session mode letters type into the prompt. This needs a deliberate answer
-before building commands, e.g.: navigation keys (arrows, PgUp/PgDn, Home,
-End, Enter on an empty line) drive the UI while ordinary typing goes to the
-prompt; ZTW letter commands move to Alt-letter, or apply only while the
-prompt line is empty, or a key toggles between browse focus and type focus.
+Two focuses, exactly as ZTW's eXecute works (observed through wmux):
+
+- **Browse focus (default).** Single letters are commands (`c` Copy,
+  `d` Delete, `t` Tag, ...), arrows and paging move the cursor, as in ZTW.
+- **`x` moves focus to the prompt.** The bottom line is the live pwsh prompt
+  (PSReadLine), already at the UI's location because `$PWD` follows the UI.
+  Like ZTW's eXecute it is **persistent**: after a command runs, the prompt
+  returns for the next one. `↑` is PowerShell history (not ZTW's own list
+  window), `Tab` is PowerShell completion, and the current and tagged items
+  are available as variables.
+- **`Esc` on an empty prompt line returns to browse focus**, cursor where it
+  was. (In ZTW, Esc leaves eXecute the same way.)
+
+Observed ZTW details and how they translate:
+- ZTW's eXecute takes the **whole screen**: a framed header (date, time,
+  free memory, disk free) and a framed `Z:\dir>` command line, with output
+  below; each command's output replaces the previous one. PwrZTree keeps
+  the tree visible on top and lets output scroll in the bottom region
+  instead (that is the point of session mode); the header's information is
+  the prompt's job (oh-my-posh and similar already show it).
+- ZTW starts the command line in the cursor's directory; PwrZTree gets this
+  for free from `$PWD`.
+
+Screens: `reference/screens/17-execute-prompt`, `30`–`34` (local only).
 
 ## Decisions
 
