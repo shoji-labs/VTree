@@ -1,0 +1,8 @@
+<Solution>
+  <Folder Name="/src/">
+    <Project Path="src/PwrZTree.Terminal/PwrZTree.Terminal.csproj" />
+  </Folder>
+  <Folder Name="/tests/">
+    <Project Path="tests/PwrZTree.Terminal.Tests/PwrZTree.Terminal.Tests.csproj" />
+  </Folder>
+</Solution>

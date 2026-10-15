@@ -1,0 +1,209 @@
+using System.Text;
+
+namespace PwrZTree.Terminal;
+
+/// <summary>
+/// VT escape-sequence encoding. THE ONLY PLACE IN THE LIBRARY THAT CONTAINS
+/// THE ESCAPE CHARACTER: a test fails the build if one appears in any other
+/// source file. Everything above this layer works with positions, styles and
+/// scopes, never with sequences.
+/// </summary>
+/// <remarks>
+/// All coordinates passed in are 0-based; VT is 1-based, and the conversion
+/// happens here and nowhere else.
+/// </remarks>
+internal static class Vt
+{
+    private const char Esc = '\u001b';
+    private const string Csi = "\u001b[";
+    private const char Bel = '\u0007';
+
+    // --- cursor ----------------------------------------------------------
+
+    /// <summary>CUP: move to an absolute position (not confined by margins).</summary>
+    public static void MoveTo(StringBuilder sb, int row, int column) =>
+        sb.Append(Csi).Append(row + 1).Append(';').Append(column + 1).Append('H');
+
+    /// <summary>DECTCEM: show or hide the cursor.</summary>
+    public static void CursorVisible(StringBuilder sb, bool visible) =>
+        sb.Append(Csi).Append("?25").Append(visible ? 'h' : 'l');
+
+    /// <summary>CR LF: column 0, then down one row (scrolling at the bottom margin).</summary>
+    public static void NewLine(StringBuilder sb) => sb.Append('\r').Append('\n');
+
+    // --- erasing ---------------------------------------------------------
+
+    /// <summary>ED 2: erase the whole screen (fills with the current background).</summary>
+    public static void EraseScreen(StringBuilder sb) => sb.Append(Csi).Append("2J");
+
+    /// <summary>EL 0: erase from the cursor to the end of the line.</summary>
+    public static void EraseToEndOfLine(StringBuilder sb) => sb.Append(Csi).Append('K');
+
+    // --- screen state ----------------------------------------------------
+
+    /// <summary>DECSTBM: rows top..bottom (inclusive, 0-based) scroll; null resets to the full screen.</summary>
+    public static void ScrollRegion(StringBuilder sb, int? top, int? bottom)
+    {
+        if (top is null || bottom is null)
+        {
+            sb.Append(Csi).Append('r');
+        }
+        else
+        {
+            sb.Append(Csi).Append(top.Value + 1).Append(';').Append(bottom.Value + 1).Append('r');
+        }
+    }
+
+    /// <summary>Mode 1049: switch to (and clear) the alternate screen, or back to the main one.</summary>
+    public static void AlternateScreen(StringBuilder sb, bool enable) =>
+        sb.Append(Csi).Append("?1049").Append(enable ? 'h' : 'l');
+
+    /// <summary>Mouse reporting: button events (1000), drag (1002) or all motion (1003), SGR-encoded (1006).</summary>
+    public static void Mouse(StringBuilder sb, MouseTracking tracking, bool enable)
+    {
+        var mode = tracking switch
+        {
+            MouseTracking.Buttons => "1000",
+            MouseTracking.Drag => "1002",
+            MouseTracking.AllMotion => "1003",
+            _ => throw new ArgumentOutOfRangeException(nameof(tracking)),
+        };
+        var final = enable ? 'h' : 'l';
+        // Enable the encoding after the tracking mode, disable it before.
+        if (enable)
+        {
+            sb.Append(Csi).Append('?').Append(mode).Append(final);
+            sb.Append(Csi).Append("?1006").Append(final);
+        }
+        else
+        {
+            sb.Append(Csi).Append("?1006").Append(final);
+            sb.Append(Csi).Append('?').Append(mode).Append(final);
+        }
+    }
+
+    /// <summary>Mode 2026: begin or end a synchronized update.</summary>
+    public static void SynchronizedUpdate(StringBuilder sb, bool begin) =>
+        sb.Append(Csi).Append("?2026").Append(begin ? 'h' : 'l');
+
+    /// <summary>OSC 9;4: the terminal's progress indicator (tab ring and taskbar in Windows Terminal).</summary>
+    public static void Progress(StringBuilder sb, ProgressState state, int percent)
+    {
+        sb.Append(Esc).Append("]9;4;").Append((int)state).Append(';')
+          .Append(Math.Clamp(percent, 0, 100)).Append(Bel);
+    }
+
+    // --- queries (answers arrive on the input stream) ---------------------
+
+    /// <summary>DECRQM: request the state of private mode <paramref name="mode"/>.</summary>
+    public static void QueryMode(StringBuilder sb, int mode) =>
+        sb.Append(Csi).Append('?').Append(mode).Append("$p");
+
+    /// <summary>DECRQSS for DECSTBM: request the scroll margins.</summary>
+    public static void QueryScrollRegion(StringBuilder sb) =>
+        sb.Append(Esc).Append("P$qr").Append(Esc).Append('\\');
+
+    /// <summary>CPR: request the cursor position.</summary>
+    public static void QueryCursor(StringBuilder sb) => sb.Append(Csi).Append("6n");
+
+    /// <summary>DA1: primary device attributes. Every terminal answers; used as the fence.</summary>
+    public static void QueryDeviceAttributes(StringBuilder sb) => sb.Append(Csi).Append('c');
+
+    /// <summary>XTVERSION: the terminal's name and version.</summary>
+    public static void QueryVersion(StringBuilder sb) => sb.Append(Csi).Append(">q");
+
+    /// <summary>XTWINOPS 16: the size of a character cell in pixels.</summary>
+    public static void QueryCellSize(StringBuilder sb) => sb.Append(Csi).Append("16t");
+
+    // --- hyperlinks (OSC 8) -----------------------------------------------
+
+    /// <summary>
+    /// OSC 8: from here on, text links to <paramref name="uri"/> (null ends the
+    /// link). Terminated with ST (ESC \), as the spec recommends over BEL.
+    /// The caller guarantees the URI and id are printable ASCII.
+    /// </summary>
+    public static void Hyperlink(StringBuilder sb, string? uri, string? id)
+    {
+        sb.Append(Esc).Append("]8;");
+        if (uri is not null && id is not null)
+        {
+            sb.Append("id=").Append(id);
+        }
+
+        sb.Append(';').Append(uri).Append(Esc).Append('\\');
+    }
+
+    // --- text attributes (SGR) -------------------------------------------
+
+    /// <summary>
+    /// The minimal SGR sequence that changes <paramref name="from"/> into
+    /// <paramref name="to"/>, using only targeted resets (39, 49, 22, 24...).
+    /// Emits nothing when they are equal. Never emits SGR 0.
+    /// </summary>
+    public static void SgrDiff(StringBuilder sb, TextAttributes from, TextAttributes to)
+    {
+        if (from == to)
+        {
+            return;
+        }
+
+        var codes = new List<string>(4);
+
+        // Bold and dim share one reset (22), which clears both: if either has
+        // to go off, reset both and re-enable whichever must stay on.
+        var boldOff = from.Bold && !to.Bold;
+        var dimOff = from.Dim && !to.Dim;
+        if (boldOff || dimOff)
+        {
+            codes.Add("22");
+            if (to.Bold) { codes.Add("1"); }
+            if (to.Dim) { codes.Add("2"); }
+        }
+        else
+        {
+            if (to.Bold && !from.Bold) { codes.Add("1"); }
+            if (to.Dim && !from.Dim) { codes.Add("2"); }
+        }
+
+        Flag(codes, from.Italic, to.Italic, "3", "23");
+        Flag(codes, from.Underline, to.Underline, "4", "24");
+        Flag(codes, from.Blink, to.Blink, "5", "25");
+        Flag(codes, from.Inverse, to.Inverse, "7", "27");
+        Flag(codes, from.Hidden, to.Hidden, "8", "28");
+        Flag(codes, from.Strikethrough, to.Strikethrough, "9", "29");
+        Flag(codes, from.Overline, to.Overline, "53", "55");
+
+        if (from.Foreground != to.Foreground) { codes.Add(ColorCode(to.Foreground, 30, 90, "38", "39")); }
+        if (from.Background != to.Background) { codes.Add(ColorCode(to.Background, 40, 100, "48", "49")); }
+        if (from.UnderlineColor != to.UnderlineColor) { codes.Add(UnderlineColorCode(to.UnderlineColor)); }
+
+        sb.Append(Csi).AppendJoin(';', codes).Append('m');
+    }
+
+    /// <summary>SGR 0: reset every attribute. Only for session boundaries.</summary>
+    public static void SgrResetAll(StringBuilder sb) => sb.Append(Csi).Append("0m");
+
+    private static void Flag(List<string> codes, bool from, bool to, string on, string off)
+    {
+        if (from != to)
+        {
+            codes.Add(to ? on : off);
+        }
+    }
+
+    private static string ColorCode(Color c, int basicBase, int brightBase, string extended, string reset) => c.Kind switch
+    {
+        ColorKind.Default => reset,
+        ColorKind.Basic when c.Index < 8 => (basicBase + c.Index).ToString(System.Globalization.CultureInfo.InvariantCulture),
+        ColorKind.Basic => (brightBase + c.Index - 8).ToString(System.Globalization.CultureInfo.InvariantCulture),
+        ColorKind.Indexed => $"{extended};5;{c.Index}",
+        _ => $"{extended};2;{c.R};{c.G};{c.B}",
+    };
+
+    private static string UnderlineColorCode(Color c) => c.Kind switch
+    {
+        ColorKind.Default => "59",
+        ColorKind.Basic or ColorKind.Indexed => $"58;5;{c.Index}",
+        _ => $"58;2;{c.R};{c.G};{c.B}",
+    };
+}

@@ -62,7 +62,22 @@ one of them is wrong even if it works.
    such a session. Possible answers, undecided: refuse with a clear
    message, or run the UI locally and browse the remote machine through the
    PSSession.
-4. **Plays well with prompt customisations** — oh-my-posh, Starship,
+   **The one exception: VT input mode on Windows.** Windows Terminal reports
+   the mouse wheel as console mouse records, which `Console.ReadKey` drops
+   (verified: nothing arrived). With `ENABLE_VIRTUAL_TERMINAL_INPUT` set on
+   stdin, the console delivers keys, mouse reports and query answers as VT
+   text through `ReadKey` instead (verified: `ESC[<64;45;19M`), the same
+   stream Linux and macOS send. `ConsoleTerminalInput` sets it while it reads,
+   restores the user's mode while input is lent and on dispose. This is the
+   only native call, in `NativeMethods.cs`, enforced by a test.
+
+   **Platform-specific code uses C#'s platform features, not `#if`:**
+   `[LibraryImport]` (source-generated P/Invoke) instead of `[DllImport]`,
+   `nint` instead of `IntPtr`, `[SupportedOSPlatform("windows")]` on every
+   Windows-only member, and `OperatingSystem.IsWindows()` guards at the call
+   sites, so the platform compatibility analyzer (CA1416) fails the build on
+   an unguarded call. One assembly runs everywhere; the checks are at run
+   time and verified at compile time.4. **Plays well with prompt customisations** — oh-my-posh, Starship,
    posh-git, PSReadLine, or a hand-written `prompt` function:
    - Run **in-process** in the caller's runspace, never as a child process,
      so its effects land in the session the prompt reads from.
@@ -340,7 +355,7 @@ API; only the lowest layer knows VT:
 | **App** | ZTW windows, commands, keymap, providers | Directory Window, File Window, statistics panel, eXecute |
 | **Widgets** | layout and content | `Frame` (box with border labels like `15/57`), `TreeView`, `ItemList` (virtualised), `OutputPane` (the scrolling region, with its own buffer), `StatusLine`, `ProgressIndicator`, `Prompt` |
 | **Surface** | rectangles, text, styles | `Rect`, `Style` (independent attributes), styles by **role** (`Frames`, `Directory`, `Bar`, `Tagged`... from the colour scheme), clipping, a cell buffer with diff-based redraw |
-| **Terminal** | the terminal as a device | transactions (`BeginWrite` / `Commit`), scopes, the terminal state model, session scopes (alternate screen, margins, mouse, progress), capability detection |
+| **Terminal** | the terminal as a device | transactions (`BeginWrite`, sent on `Dispose`), scopes, the terminal state model, session scopes (alternate screen, margins, mouse, progress), capability detection |
 | **Vt** (internal) | escape sequences | encoding CSI/OSC/SGR, parsing input (keys, mouse reports, replies) |
 
 Rules:
@@ -372,17 +387,24 @@ using (var tx = writer.BeginWrite())   // takes the writer: one transaction at a
         tx.Write(text);
     }
     tx.MoveTo(outputRow, outputCol);   // end with the cursor where it belongs
-    tx.Commit();                        // ONE write; throws if a scope is still open
-}                                       // disposed without Commit: discarded
+}                                       // Dispose = commit: ONE write; throws if a scope is still open
 ```
+
+**Disposing the transaction is the commit.** There is no `Commit()`
+method: the `using` block is the whole API, so a frame can never be
+forgotten. If an exception leaves the block early, what was recorded so far
+is sent and the model is updated with exactly that, so it stays consistent
+with the screen.
 
 **Every "push" or "open" is a disposable scope.** Any operation that
 changes state which must later be undone (hide the cursor, push a
 style/colour, clip drawing to a window rectangle, push a cursor position)
 returns an `IDisposable`; disposing it emits the closing sequence. Rules:
-- **All scopes must be closed before `Commit()`.** If any is still open,
-  `Commit()` throws (`InvalidOperationException`) and sends nothing. The
-  message names each lingering scope and where it was opened (captured with
+- **All scopes must be closed before the transaction is disposed.** If any
+  is still open, the transaction's `Dispose()` throws
+  (`UnclosedScopeException`) and sends nothing, but still releases the
+  terminal so the bug cannot also deadlock it. The message names each
+  lingering scope and where it was opened (captured with
   `[CallerFilePath]` / `[CallerLineNumber]`), so the bug is obvious.
 - Scopes close **LIFO**; disposing one that is not the innermost open scope
   throws as well.
@@ -413,8 +435,9 @@ Rules:
   "inherit". `PushStyle` emits only the attributes it changes; its
   `Dispose` restores **exactly those**, to their previous values, using the
   targeted codes (or re-emitting the previous colour), never `0`.
-- The writer tracks the terminal's current value of *each* attribute (on
-  commit, like everything else) and emits minimal diffs.
+- The writer tracks the terminal's current value of *each* attribute
+  (updated when a frame is sent, like everything else) and emits minimal
+  diffs.
 - `SGR 0` is used only at session-scope boundaries (entering and leaving
   the mode), where resetting everything is the intent.
 - The same trap exists beyond SGR: **DECSTR (`ESC[!p`) and RIS (`ESC c`)
@@ -429,31 +452,31 @@ transaction:
 
 | Level | Lives for | Examples | Closed by |
 |---|---|---|---|
-| Transaction scope | part of one frame | hidden cursor, pushed style, clip rectangle | `Dispose` before `Commit()` (enforced) |
+| Transaction scope | part of one frame | hidden cursor, pushed style, clip rectangle | `Dispose` before the transaction's `Dispose` (enforced) |
 | Session scope | the whole PwrZTree mode | alternate screen, scroll margins, mouse reporting, OSC 9;4 progress | `Dispose` when the mode ends, in `finally`, so every exit path (Esc, Ctrl-C, exception) restores the terminal |
 
 Session scopes are opened and closed through transactions too (entering
-the alternate screen is itself a committed write), and ending the mode
+the alternate screen is itself a one-frame write), and ending the mode
 disposes them in reverse order.
 
 - `BeginWrite()` returns a transaction object that only **records**
   commands in memory (a byte buffer of VT sequences and UTF-8 text). Nothing
-  reaches the terminal before `Commit()`.
-- `Commit()` emits the whole buffer with **a single write** to the
+  reaches the terminal before it is disposed.
+- Disposing it emits the whole buffer with **a single write** to the
   console's output stream. On Windows that is one `WriteConsole` /
   `WriteFile` call; on Linux, macOS and over SSH, one `write()`. Use the
   .NET output stream, not Win32 APIs (rule 3), and **verify that one .NET
   write really is one OS call** (large buffers may be chunked; if so, write
   to the raw stdout stream ourselves).
-- Disposing without `Commit()` discards the transaction (rollback).
-- Transactions are serialised: `BeginWrite()` holds the writer until commit
-  or dispose, so timers, output and UI can never interleave.
+- There is no rollback: a frame is always sent when its `using` ends.
+- Transactions are serialised: `BeginWrite()` holds the writer until the
+  transaction is disposed, so timers, output and UI can never interleave.
 - The writer's model of the terminal (cursor position, pending wrap, region,
-  cursor visibility, mouse modes) is updated **only on commit**, so it
-  always matches what the terminal has actually received.
+  cursor visibility, mouse modes) is updated **only when the frame is
+  sent**, so it always matches what the terminal has actually received.
 - Every transaction ends with the cursor where it belongs (output position
   or prompt), which enforces the cursor discipline above.
-- **Synchronized output:** where the terminal supports it, `Commit()` wraps
+- **Synchronized output:** where the terminal supports it, each frame is wrapped
   the buffer in `ESC [ ? 2026 h` … `ESC [ ? 2026 l` so the terminal shows
   the frame only when it is complete (no tearing, even over a slow SSH
   link). Detect support (`ESC [ ? 2026 $ p` → DECRPM reply) with a timeout;
@@ -546,6 +569,90 @@ Sources: [Microsoft, Console Virtual Terminal Sequences](https://learn.microsoft
 [DECLRMM](https://vt100.net/docs/vt510-rm/DECLRMM.html);
 [Ghostty DECSTBM](https://ghostty.org/docs/vt/csi/decstbm).
 
+## Running commands: lend, verify, repair (design, 2026-10-14)
+
+PwrZTree runs pipelines, and any of them may take over the screen (`vim`,
+`less`, `ssh`, a cmdlet wrapping a TUI). There is no way to know in advance,
+so nothing is predicted and nothing is suspended up front:
+
+1. **Lend.** Before running a command line, put the cursor on the bottom
+   row of the output region, turn mouse reporting off, pause PwrZTree's own
+   input reader (`using (term.LendInput())`), and stop writing. Output is
+   **not captured**: pwsh's console host writes it straight to the console,
+   and the scroll margins make the terminal itself scroll it inside the
+   small window, with formatting, colours and native programs behaving
+   exactly as at a normal prompt.
+2. **Verify.** When the command ends, query the terminal's actual state in
+   one round trip (`await term.VerifyAsync()`): alternate screen, mouse
+   modes, cursor visibility, margins, cursor position. The cursor position
+   is always re-read, because foreign output moved it.
+3. **Repair** only if something differs (`term.Repair()`): re-apply every
+   open session scope in order and raise a full-redraw signal. A `vim`
+   that cleared the screen and exited to the main screen is fixed here.
+
+Open, to test in the first slice:
+- UI on the **main** screen instead of the alternate one: a child's
+  `?1049h`…`l` would then return to our screen and the terminal would
+  restore it, with no repaint.
+- Output region at the **top** (top margin = row 1): most terminals then
+  push scrolled-off lines into their own scrollback, so scrolling back
+  works natively. A region in the middle of the screen discards them.
+
+## Images in the viewer (design, 2026-10-14)
+
+`V`iew on an image shows it in the same terminal, in the viewer window:
+- An **image viewer plug-in** decodes the file to RGBA (SkiaSharp, MIT, or
+  ImageSharp; the core never depends on a decoder) and scales it to the
+  window using the cell size in pixels (`CSI 16 t` → `CSI 6;h;w t`).
+- The Terminal library draws it: `tx.DrawImage(area, image)` encodes for
+  the best supported protocol: **Sixel** (DA1 reply contains `4`; Windows
+  Terminal 1.22+), **Kitty graphics** (probe answered), **iTerm2 inline**
+  (`CSI > q` name), else **half blocks** (`▀`, 24-bit fg = top pixel,
+  bg = bottom). Detection by terminal queries, not environment variables,
+  so it works over SSH.
+- The image is clipped to the area; the cursor is moved back explicitly
+  afterwards (protocols move it differently, Sixel can even scroll); the
+  cells are marked image-owned so later redraws clear them first.
+- Verify: Windows Terminal's answer to `CSI 16 t`, and where it leaves the
+  cursor after a Sixel image.
+
+## Querying the terminal (design, 2026-10-14)
+
+Every answer arrives on the input stream, so queries live with the input
+reader:
+
+| API | Sends | Answer |
+|---|---|---|
+| `QueryModeAsync(mode)` | `CSI ? n $ p` (DECRQM) | `CSI ? n ; s $ y`: 1 set, 2 reset, 3/4 permanent, 0 unknown |
+| `QueryScrollRegionAsync()` | `DCS $ q r ST` (DECRQSS) | `DCS 1 $ r t;b r ST` |
+| `QueryCursorAsync()` | `CSI 6 n` (CPR) | `CSI row ; col R` |
+| `QueryStatusAsync()` | all of the above, one write | `TerminalStatus` |
+| `VerifyAsync()` / `Repair()` | status vs model | `TerminalDrift` / re-apply + redraw signal |
+| `DetectCapabilitiesAsync()` | DA1, XTVERSION (`CSI > q`), DECRQM ?2026, `CSI 16 t` | `TerminalCapabilities` |
+
+- **DA1 (`CSI c`) is the fence**: every terminal answers it, so it is sent
+  last; when its answer arrives, every query still unanswered is
+  unsupported. A timeout remains only for terminals that answer nothing.
+- **The reader separates answers from keystrokes**: answer sequences go to
+  the waiting query, everything else becomes key and mouse events. A CPR
+  answer (`CSI r;c R`) is indistinguishable from modified F3, so it is
+  only treated as an answer while a cursor query is pending.
+- `NoReply` is its own result, never guessed, so "unsupported" and "off"
+  stay distinct.
+
+## Measured: Windows Terminal (2026-10-14, Test-TerminalQueries.ps1)
+
+| Query | Answer |
+|---|---|
+| DA1 (fence) | answered; includes `4` → **Sixel supported** |
+| DECRQM `?1049` `?1000` `?1006` `?25` `?2026` | all answered (2026 reported set: synchronized output supported) |
+| DECRQSS margins | answered (`0..38` on a 39-row window) |
+| CPR | answered |
+| `CSI 16 t` cell size | answered: **10x20 px** |
+| XTVERSION (`CSI > q`) | **not answered**: no terminal name from Windows Terminal |
+| Verify | 0 drift |
+| Mouse wheel via plain `ReadKey` | **nothing**; via ReadKey with VT input mode: works |
+
 ## Decisions
 
 | Decision | Choice | Date |
@@ -632,9 +739,66 @@ so `Set-Location .\app.db\Customers` works and `$PWD` follows the UI there.
 
 | Path | Contents |
 |---|---|
+| `src/PwrZTree.Terminal/` | The Terminal library (net8.0 + net10.0): transactions, scopes, terminal model, Vt layer. Independent of PwrZTree and PowerShell; meant to become its own NuGet package. |
+| `tests/PwrZTree.Terminal.Tests/` | xUnit tests: one per design rule, plus the architecture check (no escape sequences outside `Vt.cs`). |
 | `docs/spec/` | The functional spec, in our words. Source of truth for behaviour. |
-| `tools/` | Our own helper scripts (e.g. driving ZTreeWin through wmux to observe it). |
+| `tools/` | Helper scripts and prototypes (driving ZTreeWin through wmux, scroll-region and library smoke tests). Exempt from the Vt rule. |
 | `reference/` | **Gitignored.** Manual extract and screen captures of ZTreeWin. |
+
+## Commands
+
+```powershell
+dotnet build                      # warnings are errors; analyzers at latest-recommended
+dotnet test                       # all rules, including the Vt-only escape check
+.\tools\Test-TerminalLibrary.ps1  # smoke test in a real terminal (build first)
+```
+
+CI (`.github/workflows/ci.yml`) builds and tests on Windows, Ubuntu and macOS.
+
+### Terminal library: API at a glance
+
+```csharp
+var term = Terminal.ForConsole();                 // or new Terminal(output, size, caps)
+using var alt    = term.UseAlternateScreen();     // session scopes: live across frames,
+using var region = term.SetScrollRegion(3, h-1);  // closed LIFO, all closed by term.Dispose()
+using var mouse  = term.EnableMouse();
+using (var tx = term.BeginWrite())                // one frame
+{
+    using (tx.HideCursor())
+    using (tx.PushStyle(new Style { Foreground = Color.BrightYellow }))
+    {
+        tx.MoveTo(0, 0); tx.Write("text"); tx.NewLine();
+    }
+}                                                 // Dispose = one write; throws if a scope is open
+```
+
+Gotchas found while building it:
+- **Frames are UTF-8; the Windows console may not be.** With the console's
+  output code page at 437 (OEM), raw UTF-8 bytes became mojibake (`┌` showed
+  as `Γöî`, and three glyphs per character made lines wrap). The ASCII-only
+  smoke test missed it. `ConsoleTerminalOutput` switches
+  `Console.OutputEncoding` to UTF-8 while in use and restores it on dispose
+  (verified on CP437 through wmux). Any smoke test must include non-ASCII.
+- **`Add-Type` locks the DLL for the life of the pwsh session**, which then
+  blocks `dotnet build` ("file is locked by PowerShell 7"). Probe scripts load
+  a temporary copy, and should be run in a child pwsh:
+  `pwsh -NoProfile -File tools\Test-TerminalQueries.ps1`. To build while a
+  session holds a lock, use `dotnet test --artifacts-path $env:TEMP\pwrztree-artifacts`.
+- **Disposing the console `Terminal` is safe and is the right way to end a
+  session**: it closes the session scopes, restores the encoding, and does
+  *not* close the process's stdout (verified; an earlier note here claimed
+  it did, untested).
+- Analyzer rule CA1707 (underscores) is disabled for the test project only:
+  test names are sentences.
+- **Never detect "same caller" by thread id.** Nesting of `BeginWrite` is
+  detected by logical flow (`AsyncLocal`), not `CurrentManagedThreadId`:
+  after an `await`, a pool thread can run unrelated work while a transaction
+  is open, and a thread check rejected that as nesting. It passed locally and
+  on macOS and failed on Ubuntu and Windows CI (pool timing). Consequence of
+  the flow rule: work started *from inside* an open transaction (`Task.Run`)
+  belongs to it and throws rather than deadlocking; independent writers
+  (timers, input) must start outside it or with
+  `ExecutionContext.SuppressFlow()`.
 
 ## Observing ZTreeWin
 
