@@ -147,6 +147,53 @@ superseded). It is a different way of using the pwsh console:
 - Nothing replaces PSReadLine or the prompt: the prompt line is literally
   the user's prompt, which is what keeps oh-my-posh and friends working.
 
+### Familiar to ZTreeWin / XTreeGold users (design rule)
+
+Someone who knows ZTreeWin or XTreeGold must feel at home immediately: the
+same screen layout, the same window concepts, and the same keys by default
+(letters, Ctrl- and Alt- layers, function keys, `*`, `+`, `-`, `\`, F8
+split, ...). Departures from ZTW keys need a reason (e.g. Tab is PowerShell
+completion in prompts). **Key bindings are user-modifiable**: the keymap is
+data, not code, so any key can be rebound.
+
+### Command letters are real PowerShell cmdlets
+
+Each operation letter invokes an actual cmdlet; the UI only gathers the
+arguments (ZTW-style prompts: "Copy to:", "Rename to:") and shows the
+result. So a letter behaves exactly like the cmdlet typed at the prompt, on
+any provider, with its `-WhatIf` / `-Confirm` support and real
+`ErrorRecord`s. The keymap binds a key to a cmdlet (plus how its parameters
+are filled), so users can also point a letter at a different cmdlet,
+function or script of their own.
+
+Draft mapping, for review (Directory Window / File Window differ as in ZTW):
+
+| Key | ZTW name | Cmdlet |
+|---|---|---|
+| `A` | Avail | `Get-PSDrive` |
+| `C` | Copy (file window) / Compare (dir window) | `Copy-Item` / `Compare-Object` |
+| `D` | Delete | `Remove-Item` |
+| `E` | Edit | the user's editor via `$env:EDITOR` / `Invoke-Item` |
+| `L` | Log | `Get-ChildItem` (rescan) |
+| `M` | Make dir (dir window) / Move (file window) | `New-Item -ItemType Directory` / `Move-Item` |
+| `N` | New date | `Set-ItemProperty` (`LastWriteTime`) |
+| `O` | Open | `Invoke-Item` |
+| `P` | Print | `Out-Printer` (Windows PowerShell only; no equivalent in pwsh 7, so needs a decision) |
+| `R` | Rename | `Rename-Item` |
+| `V` | View | `Get-Content` (through a viewer plug-in) |
+| `W` | sWitch | `Set-Location` |
+| `X` | eXecute | the pwsh prompt (prompt focus) |
+| `B` / `S` / `G` | Branch / Showall / Global | `Get-ChildItem -Recurse` over branch / drive / all drives |
+
+Open: letters that change only UI state, not the provider (`T`ag, `U`ntag,
+`I`nvert, `F`ilter display, `Q`uit), have no natural cmdlet. Either they stay
+UI actions, or PwrZTree exposes its own cmdlets for them (e.g. tagging as a
+cmdlet, so it is scriptable too). Undecided.
+
+Open: whether the executed cmdlet line (e.g. `Copy-Item -LiteralPath
+'Z:\a.txt' -Destination 'Z:\b'`) is echoed in the prompt area and added to
+PowerShell history, so it can be seen, repeated and edited.
+
 ### Input: browse focus and prompt focus (decided, follows ZTW)
 
 Two focuses, exactly as ZTW's eXecute works (observed through wmux):
