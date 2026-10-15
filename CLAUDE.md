@@ -338,15 +338,42 @@ the writer as a transaction:
 ```csharp
 using (var tx = writer.BeginWrite())   // takes the writer: one transaction at a time
 {
-    tx.HideCursor();
-    tx.MoveTo(row, col);
-    tx.Write(text, style);
-    tx.SetScrollRegion(top, bottom);
+    using (tx.HideCursor())            // open: ?25l ... dispose: ?25h
+    using (tx.PushStyle(frameStyle))   // push: SGR ... dispose: previous style
+    {
+        tx.MoveTo(row, col);
+        tx.Write(text);
+    }
     tx.MoveTo(outputRow, outputCol);   // end with the cursor where it belongs
-    tx.ShowCursor();
-    tx.Commit();                        // ONE write of the whole buffer
+    tx.Commit();                        // ONE write; throws if a scope is still open
 }                                       // disposed without Commit: discarded
 ```
+
+**Every "push" or "open" is a disposable scope.** Any operation that
+changes state which must later be undone (hide the cursor, push a
+style/colour, clip drawing to a window rectangle, push a cursor position)
+returns an `IDisposable`; disposing it emits the closing sequence. Rules:
+- **All scopes must be closed before `Commit()`.** If any is still open,
+  `Commit()` throws (`InvalidOperationException`) and sends nothing. The
+  message names each lingering scope and where it was opened (captured with
+  `[CallerFilePath]` / `[CallerLineNumber]`), so the bug is obvious.
+- Scopes close **LIFO**; disposing one that is not the innermost open scope
+  throws as well.
+- There are no unpaired "show"/"pop" methods to call by hand: the closing
+  half only exists as the scope's `Dispose`.
+
+**Two levels of scope.** Some state is meant to outlive a single frame;
+it uses the same pattern one level up, on the session, not the
+transaction:
+
+| Level | Lives for | Examples | Closed by |
+|---|---|---|---|
+| Transaction scope | part of one frame | hidden cursor, pushed style, clip rectangle | `Dispose` before `Commit()` (enforced) |
+| Session scope | the whole PwrZTree mode | alternate screen, scroll margins, mouse reporting, OSC 9;4 progress | `Dispose` when the mode ends, in `finally`, so every exit path (Esc, Ctrl-C, exception) restores the terminal |
+
+Session scopes are opened and closed through transactions too (entering
+the alternate screen is itself a committed write), and ending the mode
+disposes them in reverse order.
 
 - `BeginWrite()` returns a transaction object that only **records**
   commands in memory (a byte buffer of VT sequences and UTF-8 text). Nothing
