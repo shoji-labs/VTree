@@ -165,10 +165,17 @@ Two focuses, exactly as ZTW's eXecute works (observed through wmux):
 Observed ZTW details and how they translate:
 - ZTW's eXecute takes the **whole screen**: a framed header (date, time,
   free memory, disk free) and a framed `Z:\dir>` command line, with output
-  below; each command's output replaces the previous one. PwrZTree keeps
-  the tree visible on top and lets output scroll in the bottom region
-  instead (that is the point of session mode); the header's information is
-  the prompt's job (oh-my-posh and similar already show it).
+  below; each command's output replaces the previous one. The header's
+  information is the prompt's job in PwrZTree (oh-my-posh and similar
+  already show it).
+- **Open, deliberately undecided: how screen space is shared between the
+  UI and command output in prompt focus.** Do not copy ZTW's whole-screen
+  takeover by default, and do not assume a fixed split either; the aim is
+  something smarter. Options to explore with the first slice, e.g. the
+  output region growing with the output and shrinking back, the UI
+  collapsing to a compact strip while a command runs, output shown in place
+  of the item list, or the choice depending on the command (a quick `ls`
+  versus a long build).
 - ZTW starts the command line in the cursor's directory; PwrZTree gets this
   for free from `$PWD`.
 
