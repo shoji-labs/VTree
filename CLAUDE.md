@@ -291,7 +291,39 @@ Facts that shape the design:
   screen scrolls).
 
 Demo: `tools/Test-ScrollRegion.ps1` (fixed UI, streaming region, `M`
-maximise, `R` restore, `Q` quit).
+maximise, `R` restore, `Q` quit, mouse wheel scrolls back).
+
+### Mouse: the scroll wheel must work (requirement)
+
+The wheel scrolls whatever is under the pointer: the output region (through
+PwrZTree's own buffer, see above), the tree, the item list, the viewer.
+
+| Sequence | Effect |
+|---|---|
+| `ESC [ ? 1000 h` | Report button presses, including the wheel |
+| `ESC [ ? 1006 h` | SGR encoding: reports arrive as `ESC [ < b ; x ; y M` (press) / `m` (release). Wheel up is `b = 64`, wheel down `b = 65`; modifiers add 4 (Shift), 8 (Alt), 16 (Ctrl). Use this, not the legacy X10 encoding, which breaks past column 223. |
+| `ESC [ ? 1002 h` / `?1003 h` | Also report drag / all motion (later: click-to-select, resizing panes) |
+| `ESC [ ? 1007 h` | Alternate scroll mode: on the alternate screen the wheel sends Up/Down arrow keys instead. A fallback for terminals without mouse reporting, not the main path. |
+| `ESC [ ? 1000 l`, `?1006 l`, ... | Turn reporting off again |
+
+Gotchas:
+- **Turn mouse reporting off whenever PSReadLine has the keyboard**, or
+  wheel reports get typed into the prompt as garbage (`[<65;40;12M`).
+  PSReadLine knows nothing about mouse input. Enable it in browse focus
+  and on PwrZTree's own windows; disable it on entering prompt focus.
+  Alternatively, intercept and strip the reports before PSReadLine reads
+  them; decide in the first slice.
+- **Always disable on exit**, on every path, together with the margins: a
+  console left in mouse-reporting mode turns every click into text.
+- **Reading reports needs a VT input parser.** `[Console]::ReadKey` hands
+  the report over as individual characters (ESC, `[`, `<`, digits...) and
+  may mangle unknown sequences on Unix. PwrZTree must assemble them itself
+  (read while `KeyAvailable` after an ESC, then match
+  `^\[<(\d+);(\d+);(\d+)([Mm])$`). Verify on Windows, Linux and macOS that
+  ReadKey delivers them intact; if not, read stdin directly on Unix.
+- **Mouse reporting takes over the terminal's own text selection.** In
+  Windows Terminal and most others, Shift+drag still selects; document it.
+- Works over SSH: the reports are ordinary input bytes.
 
 Sources: [Microsoft, Console Virtual Terminal Sequences](https://learn.microsoft.com/en-us/windows/console/console-virtual-terminal-sequences)
 (scrolling margins, SU/SD, IL/DL, alternate buffer, DECSTR);
