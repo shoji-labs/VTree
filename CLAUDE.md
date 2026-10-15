@@ -190,10 +190,33 @@ Draft mapping, for review (Directory Window / File Window differ as in ZTW):
 | `X` | eXecute | the pwsh prompt (prompt focus) |
 | `B` / `S` / `G` | Branch / Showall / Global | `Get-ChildItem -Recurse` over branch / drive / all drives |
 
-Open: letters that change only UI state, not the provider (`T`ag, `U`ntag,
-`I`nvert, `F`ilter display, `Q`uit), have no natural cmdlet. Either they stay
-UI actions, or PwrZTree exposes its own cmdlets for them (e.g. tagging as a
-cmdlet, so it is scriptable too). Undecided.
+### Tags are a real PowerShell variable (proposed; name open)
+
+Tagging is not private UI state: the tag set **is** a global PowerShell
+variable, `$TAG` (name not final: `$TAG` vs `$Tagged`, see below).
+
+- `T`ag, `U`ntag, `I`nvert and the tag-by-spec commands edit the variable;
+  the UI draws tag marks from it.
+- Scripts and the prompt edit it too, and the UI follows:
+  `$TAG = Get-ChildItem *.log` tags those items.
+- ZTW's Ctrl-layer "act on tagged items" commands are the same cmdlets fed
+  from the variable: Ctrl-C ⇒ `$TAG | Copy-Item -Destination …`,
+  Ctrl-D ⇒ `$TAG | Remove-Item`. No special tagging cmdlets are needed.
+- Prompt segments (oh-my-posh, Starship) can show `$TAG.Count`.
+
+Implementation notes:
+- The variable holds a PwrZTree tag-collection object, and carries an
+  `ArgumentTransformationAttribute`, so any assignment (`$TAG = @(...)`,
+  `$TAG = Get-Item x`) is converted into that collection. The UI and the
+  prompt therefore always share one live object.
+- Items are keyed by `PSPath`, so one tag set can span providers and
+  drives (files and registry keys together), as ZTW's Global mode does
+  across disks.
+- Name: `$TAG` is short and familiar but may collide with a user variable;
+  if it exists on mode entry with a different type, warn rather than
+  overwrite. Decide between `$TAG` and `$Tagged`.
+
+`F`ilter display and `Q`uit still change only UI state and stay UI actions.
 
 Open: whether the executed cmdlet line (e.g. `Copy-Item -LiteralPath
 'Z:\a.txt' -Destination 'Z:\b'`) is echoed in the prompt area and added to
