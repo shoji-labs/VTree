@@ -270,6 +270,183 @@ Observed ZTW details and how they translate:
 
 Screens: `reference/screens/17-execute-prompt`, `30`–`34` (local only).
 
+## Model–View–Controller (design rule, 2026-10-14)
+
+Every UI part is split three ways:
+
+| Part | Example (tree) | Knows | Never |
+|---|---|---|---|
+| **Model** | nodes, loaded ("logged") or not, expanded, tags (`$Tagged`); raises change events | a data source (the module's PowerShell provider source) | draws, reads input |
+| **View** | `TreeView`: draws visible rows into a `Canvas` (lines, markers, colour roles, highlight bar) | the model (read-only) and its view state (cursor, scroll) | changes data, reads input, calls providers |
+| **Controller** | input → actions through the **keymap** (rebindable), wheel/clicks, ZTW letters → **cmdlets**, `$PWD` sync | model, view, keymap, runspace | draws |
+
+Views are pure functions of model + view state, so they are tested by
+drawing into a `Surface` and asserting cells, without a terminal. Models are
+tested with fake data sources. Model interfaces and views live in
+`PwrZTree.Widgets` (no PowerShell); controllers and provider-backed models
+live in the `PwrZTree` module.
+
+## Input dispatch: hit testing and logical focus (design rule, 2026-10-14)
+
+Views form an **element tree** (`Element`: bounds relative to its parent,
+z-order, visible, focusable); the root `Screen` owns the dispatcher and the
+focus manager. Events are routed like WPF's routed events:
+
+- **Mouse → hit test.** From the root, children in reverse z-order, clipped
+  by their parents: the deepest visible element containing the cell is the
+  target. A *preview* pass tunnels root → target (lets an ancestor, e.g. a
+  modal dialog, intercept), then a *bubble* pass goes target → root until an
+  element marks it **handled**.
+- **Capture.** A press captures the mouse for that element until release,
+  so a drag that leaves it still reaches it.
+- **The wheel goes to the element under the pointer**, not the focused one:
+  scrolling the item list does not steal focus from the tree.
+- **A click focuses** the nearest focusable element at or above the target.
+- **Keyboard → logical focus.** Exactly one focused element. Keys tunnel
+  root → focused (preview), then bubble focused → root. Global keys (F1, F9,
+  `x` for the prompt) are handled at the root; window keys at the window,
+  which matches ZTW's separate Directory/File window command sets.
+- **`LogicalFocus`** (`screen.Focus`): `Focus(element)`,
+  `FocusNext`/`FocusPrevious` in document order, `GotFocus`/`LostFocus`; if
+  the focused element is removed or hidden, focus moves to the next
+  focusable element.
+- Controllers subscribe to an element's routed events; elements themselves
+  only raise them.
+
+### Routed events on `Element` (2026-10-14)
+
+Every one has a `Preview…` tunnel pass, then a bubble pass, stopping at
+`Handled`.
+
+| Event | Goes to | Args |
+|---|---|---|
+| `KeyPressed` | focused element | `Key` (`KeyInput`) |
+| `Mouse` | hit element, or the capturing one | raw `Press` / `Release` / `Move`, `Button`, `Row`/`Column`, `Modifiers` |
+| `Click` | the pressed element | `Button` (Left / Middle / Right), `ClickCount` (2 = double-click), position |
+| `Wheel` | element under the pointer (ignores capture, never moves focus) | `Delta` (+1 away / up, -1 towards / down), `Modifiers` |
+| `Navigate` | focused element | `Action` (`NavigationAction`), `Origin` (the key or gamepad input) |
+
+- **Click:** press and release of the same button over the same element
+  (or a descendant). A handled release suppresses it. Each click of a
+  double-click raises its own event (count 1, then 2, then 3...).
+  Double-click = presses within `Dispatcher.DoubleClickTime` (500 ms), same
+  cell, element and button. The clock is a `TimeProvider` passed to
+  `Screen` (tests use a fake). A new press always resets capture, so a lost
+  release cannot wedge it. Any button press focuses.
+- **The wheel is its own event**, not a raw `Mouse` action.
+- `MouseButton` is a Terminal enum: `None` for the wheel and buttonless motion.
+
+### Navigation: arrows, Tab, Enter, Esc and gamepads (2026-10-14)
+
+Input devices produce **intents** (`NavigationAction`: Up, Down, Left,
+Right, Next, Previous, Accept, **Back**), routed as `Navigate`:
+
+- **Keys:** an arrow, Tab, Shift+Tab, Enter or **Esc = Back** that no
+  `KeyPressed` handler took becomes a `Navigate`. Modified arrows do not.
+- **Gamepads** post `NavigationInput(action)` to the UI thread: D-pad →
+  arrows, bumpers → Next/Previous, A → Accept, B → Back. Same routing, same
+  defaults, so any view that handles `Navigate` works with both. Not built
+  yet: reading a gamepad. It cannot travel over VT or SSH. It needs a
+  local, native input source, which conflicts with the one-native-call rule.
+  **Undecided.**
+- **Controls handle `Navigate`, not arrow keys**: a list handles Up/Down
+  to move its cursor, and leaves the event unhandled at its edge.
+- **The default action is automatic.** If nobody handles it, focus moves:
+  - Next/Previous follow focus order.
+  - Up/Down/Left/Right take the element's explicit neighbour
+    (`element.Navigation.Down = other`) if set; a neighbour that can't take
+    focus blocks that direction.
+  - Otherwise the geometry decides (`DirectionalSearch`): candidates beyond
+    the focused element in that direction (sharing a border row counts);
+    ranked by in line across the axis first, then the smallest gap, the
+    smallest offset, and document order.
+- Accept and Back have **no default action**. Back means "leave this
+  context": close a dialog, prompt → browse, parent container. Whoever
+  owns that context handles it, a modal in preview.
+
+## TreeView (MVC, built 2026-10-15)
+
+- **Model:** `TreeModel` over an `ITreeSource`, which returns child
+  `TreeItem`s (Name, Path = identity, Detail, Data).
+  - `LogAsync` logs a node; a second call during a load shares it.
+    Re-logging keeps the subtrees of children that still exist, matched by path.
+  - `LogBranchAsync` is ZTW `*`; `Release` is `-` and cancels loads inside
+    the branch; `SetCollapsed` is F5/F6.
+  - Failures go to `node.Error`, never thrown.
+  - `Rows` is the flattened list of visible nodes.
+  - Loads resume on the caller's context, so the UI thread mutates.
+- **View:** `TreeView`, measured against ZTW captures:
+  - Line layout: column 0 = log marker (`+` unlogged, `·` collapsed,
+    `:`, `-`, `÷`), the root name at column 1, then 3 columns per level
+    (`│  `, `├──`, `└──`).
+  - The highlight bar starts on the last connector cell and covers
+    max(name, 12) + 2 cells. On the root it spans the line.
+  - Colours by role (`TreeViewColors`: yellow on blue, black on grey bar,
+    red for errors). Virtualised.
+  - View state: `Cursor`, `Top`. PgUp/PgDn move to the edge first, then
+    page; the wheel scrolls without moving the cursor.
+  - `CursorMoved` is where the host syncs `$PWD`.
+- **Controller:** `TreeController`.
+  - `Keymap` is data, KeyInput → `TreeCommand`, rebindable; it can
+    override arrows too.
+  - Default keys:
+    - Home/End/PgUp/PgDn;
+    - Backspace = parent;
+    - Tab / Shift+Tab = sibling (ZTW);
+    - Space = down;
+    - `+`/`=` log, `*` branch, `-`/`_` release.
+  - `Navigate` intents:
+    - Up/Down move the cursor;
+    - Left = parent, Right = first child;
+    - Accept logs an unlogged node, otherwise raises `Activated`;
+    - any move with nowhere to go stays unhandled, so focus moves on.
+  - Clicks: a click selects; a click on `+` logs; a double-click activates;
+    a right-click only selects.
+- Not built yet:
+  - fixed highlight mode (line 4);
+  - F5/F6 keys;
+  - Ctrl-arrows, Shift-arrows, Ctrl-Backspace;
+  - the scrollbar column;
+  - inactive-highlight colours;
+  - which ZTW key logs to a chosen depth (TODO(verify)).
+- Demo: `pwsh -NoProfile -File tools\Show-TreeDemo.ps1 Z:\` (a
+  prototype host: UiThread, input reader thread → `Post`, render on `Idle`).
+
+## The UI thread (design rule, 2026-10-14)
+
+One real thread owns the element tree: only it changes elements, moves
+focus, dispatches input or renders. `UiThread` (in Widgets):
+
+- `CheckAccess()` / `VerifyAccess()`. `Screen` and `Element` call
+  `VerifyAccess` on mutation (Add, Remove, IsVisible), dispatch, focus and
+  render, so a wrong-thread call fails loudly instead of corrupting the tree.
+- `Post(action)` and `InvokeAsync(...)` from any thread. The input reader,
+  asynchronous model loads and timers post to it. Input bridge:
+  `ReadInputAsync` → `ui.Post(() => screen.Dispatch(e))`.
+- `Run()` pumps on the creating thread, with its own
+  `SynchronizationContext`, so `await` on the UI thread resumes on it.
+  `Idle` fires once after each batch of work: render there, so many events
+  produce one frame. An exception in posted work ends `Run` and is rethrown.
+- In session mode the UI thread is pwsh's pipeline thread (it must run the
+  runspace's cmdlets). Real thread identity is right here, unlike transaction
+  nesting, which follows logical flow (AsyncLocal).
+
+## Layers: terminal writes stay separate from the UI (design rule, 2026-10-14)
+
+`PwrZTree.Terminal` is the low-level write component: transactions, scopes,
+the terminal model, the `Vt` layer, `Surface`/`Canvas` and the diff
+`SurfaceRenderer`. It knows nothing of elements, focus, controllers, the UI
+thread or PowerShell, and must stay usable on its own (its own NuGet
+package).
+
+`PwrZTree.Widgets` is the UI component. It depends on Terminal only
+through its value types (`Rect`, `KeyInput`, `MouseInput`, `Style`) and by
+drawing into a `Canvas`. Widgets never writes to the terminal: no
+`BeginWrite`, no escape sequences. Getting a frame onto the screen
+(`SurfaceRenderer` + a transaction) is the host's job (the module's session
+loop, on `UiThread.Idle`). The dependency goes one way only, Widgets →
+Terminal, and tests enforce both directions.
+
 ## Output region: VT scrolling margins (researched 2026-10-14)
 
 Command output in session mode goes into a **scrollable region** of the
@@ -741,6 +918,8 @@ so `Set-Location .\app.db\Customers` works and `$PWD` follows the UI there.
 |---|---|
 | `src/PwrZTree.Terminal/` | The Terminal library (net8.0 + net10.0): transactions, scopes, terminal model, Vt layer. Independent of PwrZTree and PowerShell; meant to become its own NuGet package. |
 | `tests/PwrZTree.Terminal.Tests/` | xUnit tests: one per design rule, plus the architecture check (no escape sequences outside `Vt.cs`). |
+| `src/PwrZTree.Widgets/` | The UI component (net8.0 + net10.0): element tree, input dispatch, `LogicalFocus`, `UiThread`, views. No PowerShell, never writes to the terminal. |
+| `tests/PwrZTree.Widgets.Tests/` | xUnit tests for the element tree, routing, focus and the UI thread, plus the layering check. |
 | `docs/spec/` | The functional spec, in our words. Source of truth for behaviour. |
 | `tools/` | Helper scripts and prototypes (driving ZTreeWin through wmux, scroll-region and library smoke tests). Exempt from the Vt rule. |
 | `reference/` | **Gitignored.** Manual extract and screen captures of ZTreeWin. |

@@ -1,0 +1,327 @@
+using PwrZTree.Terminal;
+
+namespace PwrZTree.Widgets;
+
+/// <summary>
+/// A node of the UI element tree: a rectangle (relative to its parent) that
+/// draws itself (the View in MVC) and raises routed input events that
+/// controllers handle.
+/// </summary>
+/// <remarks>
+/// Elements never interpret input themselves: they raise
+/// <see cref="PreviewKeyPressed"/> / <see cref="KeyPressed"/> and
+/// <see cref="PreviewMouse"/> / <see cref="Mouse"/>, and controllers subscribe.
+/// The <see cref="Screen"/> at the root dispatches (hit testing for the mouse,
+/// logical focus for the keyboard).
+/// </remarks>
+public class Element
+{
+    private readonly List<Element> _children = [];
+    private bool _isVisible = true;
+
+    /// <summary>A name for diagnostics and tests.</summary>
+    public string? Name { get; init; }
+
+    /// <summary>Position and size in the parent's coordinates.</summary>
+    public Rect Bounds { get; set; }
+
+    /// <summary>Higher draws on top and is hit first; ties go to the later child.</summary>
+    public int ZIndex { get; set; }
+
+    /// <summary>Can receive logical focus (keyboard input).</summary>
+    public bool IsFocusable { get; set; }
+
+    /// <summary>Hidden elements are not drawn, not hit, and cannot hold focus.</summary>
+    public bool IsVisible
+    {
+        get => _isVisible;
+        set
+        {
+            Screen?.UiThread.VerifyAccess();
+            if (_isVisible == value)
+            {
+                return;
+            }
+
+            _isVisible = value;
+            if (!value)
+            {
+                Screen?.Focus.OnSubtreeUnavailable(this);
+            }
+        }
+    }
+
+    /// <summary>The parent, or null for the root or a detached element.</summary>
+    public Element? Parent { get; private set; }
+
+    /// <summary>Children in document order.</summary>
+    public IReadOnlyList<Element> Children => _children;
+
+    /// <summary>The screen this element is attached to, if any.</summary>
+    public Screen? Screen => this as Screen ?? Parent?.Screen;
+
+    /// <summary>Whether this element has logical focus.</summary>
+    public bool IsFocused => Screen?.Focus.Focused == this;
+
+    /// <summary>Whether this element or a descendant has logical focus.</summary>
+    public bool IsFocusWithin => Screen?.Focus.Focused is { } f && (f == this || f.IsDescendantOf(this));
+
+    /// <summary>Raised before <see cref="KeyPressed"/>, from the root down to the focused element.</summary>
+    public event EventHandler<KeyEventArgs>? PreviewKeyPressed;
+
+    /// <summary>Raised from the focused element up to the root until handled.</summary>
+    public event EventHandler<KeyEventArgs>? KeyPressed;
+
+    /// <summary>Raised before <see cref="Mouse"/>, from the root down to the hit element.</summary>
+    public event EventHandler<MouseEventArgs>? PreviewMouse;
+
+    /// <summary>Raw press, release and move: from the hit (or capturing) element up to the root until handled.</summary>
+    public event EventHandler<MouseEventArgs>? Mouse;
+
+    /// <summary>Raised before <see cref="Click"/>, from the root down to the clicked element.</summary>
+    public event EventHandler<ClickEventArgs>? PreviewClick;
+
+    /// <summary>A click (any button; <see cref="ClickEventArgs.ClickCount"/> 2 is a double-click), bubbling up.</summary>
+    public event EventHandler<ClickEventArgs>? Click;
+
+    /// <summary>Raised before <see cref="Wheel"/>, from the root down to the element under the pointer.</summary>
+    public event EventHandler<WheelEventArgs>? PreviewWheel;
+
+    /// <summary>The wheel turned over this element (or a descendant), bubbling up until handled.</summary>
+    public event EventHandler<WheelEventArgs>? Wheel;
+
+    /// <summary>Raised before <see cref="Navigate"/>, from the root down to the focused element.</summary>
+    public event EventHandler<NavigateEventArgs>? PreviewNavigate;
+
+    /// <summary>
+    /// A navigation intent (an unhandled arrow, Tab, Enter or Esc (Back) key, or a
+    /// gamepad), bubbling up from the focused element. A list handles Up/Down
+    /// to move its cursor; if nobody handles it, focus moves (Up/Down/Left/
+    /// Right geometrically, Next/Previous in focus order).
+    /// </summary>
+    public event EventHandler<NavigateEventArgs>? Navigate;
+
+    /// <summary>Explicit directional neighbours, overriding the automatic choice.</summary>
+    public DirectionalTargets Navigation { get; } = new();
+
+    /// <summary>This element received logical focus.</summary>
+    public event EventHandler? GotFocus;
+
+    /// <summary>This element lost logical focus.</summary>
+    public event EventHandler? LostFocus;
+
+    /// <summary>Adds a child at the end of the document order.</summary>
+    public T Add<T>(T child) where T : Element
+    {
+        ArgumentNullException.ThrowIfNull(child);
+        Screen?.UiThread.VerifyAccess();
+        if (child.Parent is not null)
+        {
+            throw new InvalidOperationException($"'{child}' already has a parent.");
+        }
+
+        if (child is Screen)
+        {
+            throw new InvalidOperationException("A Screen is always the root.");
+        }
+
+        _children.Add(child);
+        child.Parent = this;
+        return child;
+    }
+
+    /// <summary>Removes a child; focus moves on if it was inside it.</summary>
+    public void Remove(Element child)
+    {
+        ArgumentNullException.ThrowIfNull(child);
+        Screen?.UiThread.VerifyAccess();
+        if (!_children.Contains(child))
+        {
+            return;
+        }
+
+        var screen = Screen;
+        screen?.Focus.OnSubtreeUnavailable(child);
+        screen?.Dispatcher.OnSubtreeUnavailable(child);
+        _children.Remove(child);
+        child.Parent = null;
+    }
+
+    /// <summary>Whether this element is inside <paramref name="ancestor"/>.</summary>
+    public bool IsDescendantOf(Element ancestor)
+    {
+        for (var e = Parent; e is not null; e = e.Parent)
+        {
+            if (e == ancestor)
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    /// <summary>Visible here and in every ancestor.</summary>
+    public bool IsEffectivelyVisible
+    {
+        get
+        {
+            for (Element? e = this; e is not null; e = e.Parent)
+            {
+                if (!e.IsVisible)
+                {
+                    return false;
+                }
+            }
+
+            return true;
+        }
+    }
+
+    /// <summary>This element's rectangle in screen coordinates, before clipping.</summary>
+    public Rect ScreenBounds
+    {
+        get
+        {
+            var (row, col) = (Bounds.Row, Bounds.Column);
+            for (var e = Parent; e is not null; e = e.Parent)
+            {
+                row += e.Bounds.Row;
+                col += e.Bounds.Column;
+            }
+
+            return new Rect(row, col, Bounds.Height, Bounds.Width);
+        }
+    }
+
+    /// <summary>The visible part of this element on screen: its rectangle clipped by every ancestor.</summary>
+    public Rect VisibleBounds
+    {
+        get
+        {
+            var visible = ScreenBounds;
+            for (var e = Parent; e is not null; e = e.Parent)
+            {
+                visible = visible.Intersect(e.ScreenBounds);
+            }
+
+            return visible;
+        }
+    }
+
+    /// <summary>Children in drawing order: z-order ascending, then document order.</summary>
+    internal IEnumerable<Element> ChildrenBottomToTop =>
+        _children.Select((c, i) => (c, i)).OrderBy(x => x.c.ZIndex).ThenBy(x => x.i).Select(x => x.c);
+
+    /// <summary>
+    /// The View: draws this element into <paramref name="canvas"/>, which is
+    /// already clipped and translated to its bounds. Children draw after it.
+    /// </summary>
+    public virtual void Render(Canvas canvas)
+    {
+    }
+
+    /// <inheritdoc/>
+    public override string ToString() => Name ?? GetType().Name;
+
+    internal void RaisePreviewKey(KeyEventArgs e) => PreviewKeyPressed?.Invoke(this, e);
+
+    internal void RaiseKey(KeyEventArgs e) => KeyPressed?.Invoke(this, e);
+
+    internal void RaisePreviewMouse(MouseEventArgs e) => PreviewMouse?.Invoke(this, e);
+
+    internal void RaiseMouse(MouseEventArgs e) => Mouse?.Invoke(this, e);
+
+    internal void RaisePreviewClick(ClickEventArgs e) => PreviewClick?.Invoke(this, e);
+
+    internal void RaiseClick(ClickEventArgs e) => Click?.Invoke(this, e);
+
+    internal void RaisePreviewWheel(WheelEventArgs e) => PreviewWheel?.Invoke(this, e);
+
+    internal void RaiseWheel(WheelEventArgs e) => Wheel?.Invoke(this, e);
+
+    internal void RaisePreviewNavigate(NavigateEventArgs e) => PreviewNavigate?.Invoke(this, e);
+
+    internal void RaiseNavigate(NavigateEventArgs e) => Navigate?.Invoke(this, e);
+
+    internal void RaiseGotFocus() => GotFocus?.Invoke(this, EventArgs.Empty);
+
+    internal void RaiseLostFocus() => LostFocus?.Invoke(this, EventArgs.Empty);
+}
+
+/// <summary>An event routed through the element tree: a preview pass root → target, then a bubble pass back up.</summary>
+public abstract class RoutedEventArgs(Element target) : EventArgs
+{
+    /// <summary>The element the event is routed to.</summary>
+    public Element Target { get; } = target;
+
+    /// <summary>Set by a handler to stop the routing.</summary>
+    public bool Handled { get; set; }
+}
+
+/// <summary>A routed key event.</summary>
+public sealed class KeyEventArgs(KeyInput key, Element target) : RoutedEventArgs(target)
+{
+    /// <summary>The key.</summary>
+    public KeyInput Key { get; } = key;
+}
+
+/// <summary>A routed event that happened at a screen cell.</summary>
+public abstract class PointerEventArgs(int row, int column, KeyModifiers modifiers, Element target) : RoutedEventArgs(target)
+{
+    /// <summary>The pointer's row, in screen coordinates.</summary>
+    public int Row { get; } = row;
+
+    /// <summary>The pointer's column, in screen coordinates.</summary>
+    public int Column { get; } = column;
+
+    /// <summary>Modifier keys held.</summary>
+    public KeyModifiers Modifiers { get; } = modifiers;
+
+    /// <summary>The pointer position relative to <paramref name="element"/> (e.g. the sender).</summary>
+    public CellPosition PositionIn(Element element)
+    {
+        ArgumentNullException.ThrowIfNull(element);
+        var origin = element.ScreenBounds;
+        return new CellPosition(Row - origin.Row, Column - origin.Column);
+    }
+}
+
+/// <summary>A raw button press, release or pointer move.</summary>
+public sealed class MouseEventArgs(MouseInput mouse, Element target)
+    : PointerEventArgs(mouse.Row, mouse.Column, mouse.Modifiers, target)
+{
+    /// <summary>The event as the terminal reported it.</summary>
+    public MouseInput Input { get; } = mouse;
+
+    /// <summary>Press, release or move.</summary>
+    public MouseAction Action => Input.Action;
+
+    /// <summary>The button; <see cref="MouseButton.None"/> for motion without a button.</summary>
+    public MouseButton Button => Input.Button;
+}
+
+/// <summary>
+/// A click: a press and a release of the same button on the same element.
+/// Each click of a double-click raises its own event (count 1, then 2).
+/// </summary>
+public sealed class ClickEventArgs(MouseButton button, int clickCount, int row, int column, KeyModifiers modifiers, Element target)
+    : PointerEventArgs(row, column, modifiers, target)
+{
+    /// <summary>Left, middle or right.</summary>
+    public MouseButton Button { get; } = button;
+
+    /// <summary>1 for a single click, 2 for a double-click, 3 for a triple-click...</summary>
+    public int ClickCount { get; } = clickCount;
+
+    /// <summary>The second click of a double-click.</summary>
+    public bool IsDoubleClick => ClickCount == 2;
+}
+
+/// <summary>A wheel notch, routed to the element under the pointer.</summary>
+public sealed class WheelEventArgs(int delta, int row, int column, KeyModifiers modifiers, Element target)
+    : PointerEventArgs(row, column, modifiers, target)
+{
+    /// <summary>Notches turned: positive away from the user (scroll up), negative towards (scroll down).</summary>
+    public int Delta { get; } = delta;
+}

@@ -95,6 +95,26 @@ public sealed class Surface
     public string RowText(int row) =>
         string.Concat(Enumerable.Range(0, Width).Select(c => _cells[(row * Width) + c].Text));
 
+    /// <summary>The full style of a cell (every attribute set), for tests and diagnostics.</summary>
+    public Style StyleAt(int row, int column)
+    {
+        var a = Get(row, column).Attributes;
+        return new Style
+        {
+            Foreground = a.Foreground,
+            Background = a.Background,
+            UnderlineColor = a.UnderlineColor,
+            Bold = a.Bold,
+            Dim = a.Dim,
+            Italic = a.Italic,
+            Underline = a.Underline,
+            Blink = a.Blink,
+            Inverse = a.Inverse,
+            Hidden = a.Hidden,
+            Strikethrough = a.Strikethrough,
+            Overline = a.Overline,
+        };
+    }
     internal ref Cell At(int row, int column) => ref _cells[(row * Width) + column];
 
     internal Cell Get(int row, int column) => _cells[(row * Width) + column];

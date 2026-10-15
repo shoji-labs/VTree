@@ -1,0 +1,22 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!--
+    UI elements (the View in MVC), input dispatch (hit testing, logical
+    focus) and widgets. No PowerShell dependency: reusable, and testable by
+    drawing into a Surface. See CLAUDE.md, "Model-View-Controller" and
+    "Input dispatch".
+  -->
+  <PropertyGroup>
+    <TargetFrameworks>net8.0;net10.0</TargetFrameworks>
+    <RootNamespace>PwrZTree.Widgets</RootNamespace>
+    <GenerateDocumentationFile>true</GenerateDocumentationFile>
+    <IsPackable>true</IsPackable>
+    <PackageId>PwrZTree.Widgets</PackageId>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\PwrZTree.Terminal\PwrZTree.Terminal.csproj" />
+    <InternalsVisibleTo Include="PwrZTree.Widgets.Tests" />
+  </ItemGroup>
+
+</Project>

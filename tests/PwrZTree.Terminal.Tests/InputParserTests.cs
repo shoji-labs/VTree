@@ -63,19 +63,20 @@ public class InputParserTests
     }
 
     [Theory]
-    [InlineData("[<64;10;5M", MouseAction.WheelUp, 0, 4, 9)]
-    [InlineData("[<65;10;5M", MouseAction.WheelDown, 0, 4, 9)]
-    [InlineData("[<0;1;1M", MouseAction.Press, 0, 0, 0)]
-    [InlineData("[<2;3;4m", MouseAction.Release, 2, 3, 2)]
-    [InlineData("[<32;3;4M", MouseAction.Move, 0, 3, 2)]
-    public void Sgr_mouse_reports(string sequence, MouseAction action, int button, int row, int column) =>
+    [InlineData("[<64;10;5M", MouseAction.WheelUp, MouseButton.None, 4, 9)]
+    [InlineData("[<65;10;5M", MouseAction.WheelDown, MouseButton.None, 4, 9)]
+    [InlineData("[<0;1;1M", MouseAction.Press, MouseButton.Left, 0, 0)]
+    [InlineData("[<2;3;4m", MouseAction.Release, MouseButton.Right, 3, 2)]
+    [InlineData("[<32;3;4M", MouseAction.Move, MouseButton.Left, 3, 2)]
+    [InlineData("[<35;3;4M", MouseAction.Move, MouseButton.None, 3, 2)]
+    public void Sgr_mouse_reports(string sequence, MouseAction action, MouseButton button, int row, int column) =>
         Assert.Equal([new MouseInput(action, button, row, column)], Parse(E + sequence));
 
     [Fact]
     public void Mouse_modifiers()
     {
         // 64 wheel + 16 ctrl
-        Assert.Equal([new MouseInput(MouseAction.WheelUp, 0, 0, 0, KeyModifiers.Control)], Parse($"{E}[<80;1;1M"));
+        Assert.Equal([new MouseInput(MouseAction.WheelUp, MouseButton.None, 0, 0, KeyModifiers.Control)], Parse($"{E}[<80;1;1M"));
     }
 
     [Fact]

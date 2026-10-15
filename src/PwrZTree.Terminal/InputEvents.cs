@@ -48,6 +48,22 @@ public enum MouseAction
     WheelDown,
 }
 
+/// <summary>Which mouse button an event is about.</summary>
+public enum MouseButton
+{
+    /// <summary>The primary (left) button.</summary>
+    Left = 0,
+
+    /// <summary>The middle button (wheel click).</summary>
+    Middle = 1,
+
+    /// <summary>The secondary (right) button.</summary>
+    Right = 2,
+
+    /// <summary>No button: wheel events, and motion with no button held.</summary>
+    None = 3,
+}
+
 /// <summary>Something the user did: a key or a mouse event.</summary>
 public abstract record InputEvent;
 
@@ -69,11 +85,11 @@ public sealed record KeyInput(KeyCode Key, char Character = '\0', KeyModifiers M
 
 /// <summary>A mouse event (SGR-encoded reports). Coordinates are 0-based cells.</summary>
 /// <param name="Action">What happened.</param>
-/// <param name="Button">0 left, 1 middle, 2 right; 0 for wheel events.</param>
+/// <param name="Button">The button pressed or released; <see cref="MouseButton.None"/> for the wheel and for motion without a button.</param>
 /// <param name="Row">Row of the pointer.</param>
 /// <param name="Column">Column of the pointer.</param>
 /// <param name="Modifiers">Modifiers held.</param>
-public sealed record MouseInput(MouseAction Action, int Button, int Row, int Column, KeyModifiers Modifiers = KeyModifiers.None) : InputEvent;
+public sealed record MouseInput(MouseAction Action, MouseButton Button, int Row, int Column, KeyModifiers Modifiers = KeyModifiers.None) : InputEvent;
 
 /// <summary>An answer from the terminal to a query, before interpretation.</summary>
 internal abstract record TerminalReply;

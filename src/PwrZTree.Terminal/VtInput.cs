@@ -260,11 +260,11 @@ internal sealed class VtInputParser
         var column = n[1] - 1;
         if ((b & 64) != 0)
         {
-            return new MouseInput((b & 1) == 0 ? MouseAction.WheelUp : MouseAction.WheelDown, 0, row, column, mods);
+            return new MouseInput((b & 1) == 0 ? MouseAction.WheelUp : MouseAction.WheelDown, MouseButton.None, row, column, mods);
         }
 
         var action = (b & 32) != 0 ? MouseAction.Move : press ? MouseAction.Press : MouseAction.Release;
-        return new MouseInput(action, b & 3, row, column, mods);
+        return new MouseInput(action, (MouseButton)(b & 3), row, column, mods);
     }
 }
 
