@@ -56,10 +56,11 @@ one of them is wrong even if it works.
      cursor visibility, colours and console state on every exit path,
      including Ctrl-C and exceptions. The prompt, scrollback and anything
      oh-my-posh drew must be untouched afterwards.
-   - Never redefine `prompt`, PSReadLine options or key handlers. Offer an
-     opt-in key binding (e.g. `Set-PSReadLineKeyHandler`) that launches
-     PwrZTree and then calls `[Microsoft.PowerShell.PSConsoleReadLine]::InvokePrompt()`
-     so the prompt redraws for the new location.
+   - Never redefine `prompt` or PSReadLine options. The only key handlers
+     PwrZTree installs are its mode hotkey (configurable, and never taking a
+     chord the user has already bound) and, while the mode is active, its
+     navigation keys. The user's handlers for those keys are saved and
+     restored when the mode is left.
    - Expose state prompts can show (e.g. tagged count, active filespec)
      through a cmdlet and an environment variable, so an oh-my-posh or
      Starship segment can display it without PwrZTree knowing about either.
@@ -91,6 +92,47 @@ one of them is wrong even if it works.
    text, help, binaries, or raw screen captures: they live in `reference/`,
    which is gitignored.
 
+## Interaction model: a session mode, not a cmdlet
+
+PwrZTree is **not** a `Verb-Noun` command you run and that returns (no
+`Show-PwrZTree` / `Start-PwrZTree`; the spec's mentions of those are
+superseded). It is a different way of using the pwsh console:
+
+- Importing the module makes it available in the user's normal `pwsh`. A
+  **hotkey** switches the console into PwrZTree mode and back. No command
+  has to be typed to enter it.
+- In PwrZTree mode the tree, item and statistics windows fill the upper part
+  of the screen, and the bottom of the screen is the user's **real pwsh
+  prompt**: PSReadLine, tab completion, history, predictions, and the prompt
+  as drawn by oh-my-posh, Starship or the user's own `prompt` function.
+  Commands are typed and run exactly as in plain pwsh, while browsing.
+- `$PWD` is always the UI's current location (rule 4), so every command
+  typed at that prompt runs where the UI is.
+- The same hotkey leaves PwrZTree mode; the console is plain pwsh again,
+  at the location the UI was on.
+
+### How it can be built (proposed, to be proven by the first slice)
+
+- The hotkey is a PSReadLine key handler. Entering the mode reserves the top
+  of the screen for the UI with a VT scrolling region (`CSI t;b r`, DECSTBM),
+  so the prompt and command output scroll only in the bottom region while
+  the UI stays put.
+- Navigation keys in the mode are temporary PSReadLine key handlers that
+  move the UI selection, set the location and redraw the prompt
+  (`PSConsoleReadLine.InvokePrompt()`); the user's own handlers are saved
+  and restored on exit.
+- Nothing replaces PSReadLine or the prompt: the prompt line is literally
+  the user's prompt, which is what keeps oh-my-posh and friends working.
+
+### Open question: keys for the UI vs keys for the prompt
+
+ZTW's commands are single letters (`c` Copy, `d` Delete, `t` Tag...), but in
+session mode letters type into the prompt. This needs a deliberate answer
+before building commands, e.g.: navigation keys (arrows, PgUp/PgDn, Home,
+End, Enter on an empty line) drive the UI while ordinary typing goes to the
+prompt; ZTW letter commands move to Alt-letter, or apply only while the
+prompt line is empty, or a key toggles between browse focus and type focus.
+
 ## Decisions
 
 | Decision | Choice | Date |
@@ -98,6 +140,7 @@ one of them is wrong even if it works.
 | Implementation | **C# binary module** for pwsh 7 (one assembly, all platforms). Cmdlets, rendering, input and tree scanning in C#; configuration may be `.psd1`. | 2026-10-14 |
 | History | PowerShell's history only, for every prompt (rule 5) | 2026-10-14 |
 | Repository | **Private** GitHub repo `HomeOps/PwrZTree` | 2026-10-14 |
+| Interaction model | **Session mode** entered by hotkey, with the live pwsh prompt at the bottom; no `Show-`/`Start-` cmdlet | 2026-10-14 |
 | v1 scope | Core browser (tree + item list on any PSDrive, navigation, filespec, tagging, copy/move/delete/rename, eXecute with pwsh completion, tagged items to the pipeline, ZTW look) **plus browsing inside archives and extracting them** (`Expand-Archive`). Viewer, compare, F9 menu, macros, mirror/graft come later. | 2026-10-14 |
 
 ### Archives in v1
