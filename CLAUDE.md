@@ -266,7 +266,7 @@ screen that scrolls by itself by default and can be **maximised** or
 | `ESC [ t ; b r` | DECSTBM | Rows `t`..`b` (1-based, inclusive) become the scrolling region. A newline at row `b`, and RI, IL/DL, SU/SD, scroll only those rows. `ESC [ r` resets to the full screen. |
 | `ESC [ ? 69 h` then `ESC [ l ; r s` | DECLRMM + DECSLRM | Left/right margins, so the region can be a rectangle (e.g. beside the statistics panel). Not in Microsoft's VT doc, but **confirmed working in Windows Terminal** by the user. Check other terminals before relying on it; fall back to full-width. |
 | `ESC [ y ; x H` | CUP | Absolute, *not* confined by the margins (unless origin mode `?6h`), so the UI outside the region is drawn freely while the region scrolls. |
-| `ESC [ ! p` | DECSTR | Soft reset; also resets the margins. |
+| `ESC [ ! p` | DECSTR | Soft reset: resets margins **and** cursor visibility, keypad/cursor-key modes, character set and all attributes. Do not use it to reset only the margins; use `ESC [ r`. |
 
 Facts that shape the design:
 - **Maximise / restore** is just re-issuing DECSTBM with a different top
@@ -361,6 +361,40 @@ returns an `IDisposable`; disposing it emits the closing sequence. Rules:
   throws as well.
 - There are no unpaired "show"/"pop" methods to call by hand: the closing
   half only exists as the scope's `Dispose`.
+
+**Resets must be targeted, never global (pitfall).** Text attributes are
+independent, but some sequences reset more than one of them. A scope that
+changed only the foreground must restore only the foreground:
+
+| Attribute | Set | Targeted reset | Trap |
+|---|---|---|---|
+| Foreground | `30–37`, `90–97`, `38;5;n`, `38;2;r;g;b` | `39` | |
+| Background | `40–47`, `100–107`, `48;5;n`, `48;2;r;g;b` | `49` | erases (`2J`, `K`) fill with the *current* background, so set it deliberately before clearing |
+| Bold / Dim | `1` / `2` | `22` | **`22` clears bold *and* dim together**; restoring one means re-emitting the other |
+| Italic | `3` | `23` | |
+| Underline | `4` (styles `4:1`–`4:5`) | `24` | |
+| Underline colour | `58;…` | `59` | |
+| Blink | `5` | `25` | |
+| Inverse | `7` | `27` | |
+| Hidden | `8` | `28` | |
+| Strikethrough | `9` | `29` | |
+| Overline | `53` | `55` | |
+| **Everything** | — | **`0` / `ESC[m`** | resets all of the above |
+
+Rules:
+- A style is a set of **independent attributes**, each either set or
+  "inherit". `PushStyle` emits only the attributes it changes; its
+  `Dispose` restores **exactly those**, to their previous values, using the
+  targeted codes (or re-emitting the previous colour), never `0`.
+- The writer tracks the terminal's current value of *each* attribute (on
+  commit, like everything else) and emits minimal diffs.
+- `SGR 0` is used only at session-scope boundaries (entering and leaving
+  the mode), where resetting everything is the intent.
+- The same trap exists beyond SGR: **DECSTR (`ESC[!p`) and RIS (`ESC c`)
+  reset far more than they look like** (cursor visibility, keypad and
+  cursor-key modes, character sets, margins, attributes; RIS resets the
+  whole terminal). Never use them to undo one thing; reset margins with
+  `ESC[r`, the cursor with `?25h`, mouse modes with their own `l` codes.
 
 **Two levels of scope.** Some state is meant to outlive a single frame;
 it uses the same pattern one level up, on the session, not the
