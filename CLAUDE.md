@@ -190,31 +190,30 @@ Draft mapping, for review (Directory Window / File Window differ as in ZTW):
 | `X` | eXecute | the pwsh prompt (prompt focus) |
 | `B` / `S` / `G` | Branch / Showall / Global | `Get-ChildItem -Recurse` over branch / drive / all drives |
 
-### Tags are a real PowerShell variable (proposed; name open)
+### Tags are a real PowerShell variable: `$Tagged` (decided 2026-10-14)
 
 Tagging is not private UI state: the tag set **is** a global PowerShell
-variable, `$TAG` (name not final: `$TAG` vs `$Tagged`, see below).
+variable, `$Tagged`.
 
 - `T`ag, `U`ntag, `I`nvert and the tag-by-spec commands edit the variable;
   the UI draws tag marks from it.
 - Scripts and the prompt edit it too, and the UI follows:
-  `$TAG = Get-ChildItem *.log` tags those items.
+  `$Tagged = Get-ChildItem *.log` tags those items.
 - ZTW's Ctrl-layer "act on tagged items" commands are the same cmdlets fed
-  from the variable: Ctrl-C ⇒ `$TAG | Copy-Item -Destination …`,
-  Ctrl-D ⇒ `$TAG | Remove-Item`. No special tagging cmdlets are needed.
-- Prompt segments (oh-my-posh, Starship) can show `$TAG.Count`.
+  from the variable: Ctrl-C ⇒ `$Tagged | Copy-Item -Destination …`,
+  Ctrl-D ⇒ `$Tagged | Remove-Item`. No special tagging cmdlets are needed.
+- Prompt segments (oh-my-posh, Starship) can show `$Tagged.Count`.
 
 Implementation notes:
 - The variable holds a PwrZTree tag-collection object, and carries an
-  `ArgumentTransformationAttribute`, so any assignment (`$TAG = @(...)`,
-  `$TAG = Get-Item x`) is converted into that collection. The UI and the
+  `ArgumentTransformationAttribute`, so any assignment (`$Tagged = @(...)`,
+  `$Tagged = Get-Item x`) is converted into that collection. The UI and the
   prompt therefore always share one live object.
 - Items are keyed by `PSPath`, so one tag set can span providers and
   drives (files and registry keys together), as ZTW's Global mode does
   across disks.
-- Name: `$TAG` is short and familiar but may collide with a user variable;
-  if it exists on mode entry with a different type, warn rather than
-  overwrite. Decide between `$TAG` and `$Tagged`.
+- Name: `$Tagged`. If a variable of that name already exists on mode entry
+  with a different type, warn rather than overwrite.
 
 `F`ilter display and `Q`uit still change only UI state and stay UI actions.
 
@@ -263,6 +262,7 @@ Screens: `reference/screens/17-execute-prompt`, `30`–`34` (local only).
 | Implementation | **C# binary module** for pwsh 7 (one assembly, all platforms). Cmdlets, rendering, input and tree scanning in C#; configuration may be `.psd1`. | 2026-10-14 |
 | History | PowerShell's history only, for every prompt (rule 5) | 2026-10-14 |
 | Repository | **Private** GitHub repo `HomeOps/PwrZTree` | 2026-10-14 |
+| Tag set | Global variable `$Tagged` (live PwrZTree collection) | 2026-10-14 |
 | Interaction model | **Session mode** entered by hotkey, with the live pwsh prompt at the bottom; no `Show-`/`Start-` cmdlet | 2026-10-14 |
 | v1 scope | Core browser (tree + item list on any PSDrive, navigation, filespec, tagging, copy/move/delete/rename, eXecute with pwsh completion, tagged items to the pipeline, ZTW look) **plus browsing inside archives and extracting them** (`Expand-Archive`). Viewer, compare, F9 menu, macros, mirror/graft come later. | 2026-10-14 |
 

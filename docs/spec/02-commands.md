@@ -361,7 +361,7 @@ Flow (ZTW): 1. A shell window opens with a command input line and command histor
 Flow (PwrZTree):
 1. The TUI is suspended to the normal screen buffer (so output scrolls like a normal console) and a pwsh prompt is shown: `PwrZTree <provider-path>> ` — rendered with the user's `prompt` function if setting `UseUserPrompt` is on (TODO(verify) default).
 2. Input is read with PSReadLine (IL-00): pwsh history, completion, predictions, syntax colouring.
-3. Before invocation PwrZTree `Push-Location`s the caller's runspace to the current container (**any provider** — e.g. `HKCU:\Software`, `Env:\`), and binds `$_`/`$PSItem`, `$ZtItem`, `$ZtTagged`, `$ZtContainer`, `$ZtPanel`, `$ZtOther` (§15.6).
+3. Before invocation PwrZTree `Push-Location`s the caller's runspace to the current container (**any provider** — e.g. `HKCU:\Software`, `Env:\`), and binds `$_`/`$PSItem`, `$ZtItem`, `$Tagged`, `$ZtContainer`, `$ZtPanel`, `$ZtOther` (§15.6).
 4. The line is run as a script in the **caller's runspace** (not a child process), added to `Get-History` and PSReadLine history. Output is formatted with `Out-Default`; errors go to `$Error` *and* the PwrZTree error log.
 5. Enter → run and show the prompt again; **Ctrl-Enter** → run then return to the TUI immediately after completion (TODO(verify) whether to pause on error output); Esc on an empty line or `exit` → return. `Pop-Location` on return.
 6. Legacy `%`-style batch tokens (Batch Parameters spec) are expanded before parsing only when the line starts with `cmd /c` or setting `ExpandBatchTokens` is on.
@@ -1097,7 +1097,7 @@ PwrZTree:
 | Ctrl-E / V / P / O | | ● | | | | | READ |
 | Ctrl-S Search | | ● | | | | | READ |
 | Ctrl-B / Alt-B | | ● / ● item | | | | | — |
-| eXecute / Alt-X | ● (bound as `$_`) | ● (bound `$ZtTagged`) | ● (location) | | | | — |
+| eXecute / Alt-X | ● (bound as `$_`) | ● (bound `$Tagged`) | ● (location) | | | | — |
 | Compare (tree C) | | | ● | | | | NAV (+READ binary) |
 | Alt-C Compare (tree) | | | | ● | | | NAV |
 | Alt-F4 (file) | | | ○ Normal | ○ Branch filter | ○ Showall | ○ Global | NAV |
@@ -1163,7 +1163,7 @@ PSReadLine-hosted input with PowerShell completion and history in every path/nam
 ### 15.6 eXecute, Alt-eXecute, Alt-B, Ctrl-B
 - Bound variables for every command line:
   - `$_` / `$PSItem` / `$ZtItem` — current item (in the tree: the current container item);
-  - `$ZtTagged` — array of tagged listed items (also piped in as pipeline input when the line starts with `|`, e.g. `| Rename-Item -NewName { $_.Name.ToLower() }`, TODO(verify) syntax);
+  - `$Tagged` — array of tagged listed items (also piped in as pipeline input when the line starts with `|`, e.g. `| Rename-Item -NewName { $_.Name.ToLower() }`, TODO(verify) syntax);
   - `$ZtContainer` — current container item; `$ZtOther` — current container of the opposite panel; `$ZtSession` — API object.
 - eXecute = synchronous in the caller's runspace; Alt-eXecute = `Start-ThreadJob` with the same variables passed via `$using:` (or `Start-Process pwsh` with `-EncodedCommand` when the setting "detach to new window" is on).
 - Alt-B = `ForEach-Object` over the current item only; a PwrZTree extension "Ctrl-Alt-B" (TODO(verify) key) runs the line once per tagged item.
