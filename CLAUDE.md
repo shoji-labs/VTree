@@ -293,6 +293,49 @@ Facts that shape the design:
 Demo: `tools/Test-ScrollRegion.ps1` (fixed UI, streaming region, `M`
 maximise, `R` restore, `Q` quit, mouse wheel scrolls back).
 
+### Progress and result colours for long operations (requirement)
+
+Long-running operations PwrZTree performs (copy/move/delete of many items,
+logging a large tree, extracting an archive, a cmdlet bound to a key)
+report progress through the terminal's own progress indicator, and end with
+a **red / orange / green** result.
+
+The sequence is **OSC 9;4** (ConEmu's progress sequence), which Windows
+Terminal (1.6+) shows as a ring on the tab and as progress on the taskbar
+button:
+
+`ESC ] 9 ; 4 ; <state> ; <progress> BEL` — `<progress>` is 0–100.
+
+| State | Meaning | PwrZTree use |
+|---|---|---|
+| `0` | hidden | clear when idle |
+| `1` | normal, at `<progress>` | running; **green** success at 100 |
+| `2` | error, at `<progress>` | **red**: the operation failed or had errors |
+| `3` | indeterminate (ignores `<progress>`) | running, total unknown (e.g. still counting files) |
+| `4` | warning, at `<progress>` | **orange**: finished with warnings / partial success (skipped, cancelled) |
+
+Rules:
+- Inside PwrZTree's own UI, the same three colours mark the final result in
+  its status line (SGR colours), so the result is visible even in terminals
+  that ignore OSC 9;4. Terminals that do not understand OSC 9;4 ignore it
+  harmlessly.
+- Success clears the indicator (`9;4;0`) shortly after showing green; red
+  and orange stay until the next operation starts or the user acknowledges,
+  so a failure is not missed.
+- Report with **`Write-Progress`** semantics, not a private API, so it stays
+  PowerShell-native. pwsh 7 can emit OSC 9;4 itself
+  (`$PSStyle.Progress.UseOSCIndicator = $true`); respect the user's setting
+  and `$ProgressPreference`.
+- **Progress from cmdlets a key runs** (e.g. `Copy-Item` with many files):
+  the pwsh console host would draw `Write-Progress` bars at the top of the
+  window, over PwrZTree's UI. PwrZTree runs those cmdlets in a pipeline whose
+  progress stream it reads (`PowerShell.Streams.Progress`), and renders the
+  records in its own status area plus OSC 9;4 instead.
+- Reset to `0` on every exit path, like margins and mouse mode.
+
+Sources: [Windows Terminal: progress bar sequences](https://learn.microsoft.com/en-us/windows/terminal/tutorials/progress-bar-sequences),
+[about_ANSI_Terminals (`UseOSCIndicator`)](https://learn.microsoft.com/en-us/powershell/module/microsoft.powershell.core/about/about_ANSI_Terminals).
+
 ### Mouse: the scroll wheel must work (requirement)
 
 The wheel scrolls whatever is under the pointer: the output region (through
