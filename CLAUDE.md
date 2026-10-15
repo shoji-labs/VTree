@@ -34,6 +34,29 @@ one of them is wrong even if it works.
    Render with VT escape sequences only; read input with
    `[Console]::ReadKey`. Paths are case-sensitive on Linux; there are no drive
    letters on Unix; Unix permissions replace Windows attributes.
+   **Must work over SSH.** In an interactive SSH session (`ssh host`, then
+   pwsh with a terminal; Windows' OpenSSH server uses ConPTY), PwrZTree runs
+   on the remote machine and draws through the SSH terminal exactly as
+   locally. That rules out anything that assumes a local desktop:
+   - no local-only APIs: clipboard via **OSC 52** (works across SSH), not the
+     Windows clipboard; "open with default app" only when there is a desktop;
+   - terminal queries (device attributes for Sixel, cursor position) get a
+     **short timeout** and a fallback, since replies cross the network or
+     never come;
+   - window-size changes are picked up by polling the console size (SSH
+     forwards them as SIGWINCH / ConPTY resizes);
+   - the mode hotkey and every default binding must be keys that survive
+     SSH and common terminals: function keys and plain Ctrl/Alt chords, not
+     combinations VT cannot encode (Ctrl+Shift+letter, Win key);
+   - redraw efficiently (only changed cells), since every byte crosses the
+     link.
+
+   **Open question: PowerShell remoting.** `Enter-PSSession` (WinRM or
+   `-HostName` over SSH) gives the remote side no console: no PSReadLine,
+   no `ReadKey`, no full-screen control. Session mode cannot run *inside*
+   such a session. Possible answers, undecided: refuse with a clear
+   message, or run the UI locally and browse the remote machine through the
+   PSSession.
 4. **Plays well with prompt customisations** — oh-my-posh, Starship,
    posh-git, PSReadLine, or a hand-written `prompt` function:
    - Run **in-process** in the caller's runspace, never as a child process,
