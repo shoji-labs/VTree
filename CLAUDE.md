@@ -166,6 +166,11 @@ them.
 | File list | files | **values** (properties of a key, via `Get-ItemProperty`) — not child items | the items themselves (`Name`, `Value`) |
 | Size / date / attributes | `Length`, `LastWriteTime`, attributes or Unix mode | value kind and data | value length; no dates |
 
+Plug-in providers follow the same shape. SQLite (a plug-in module): the
+`.db` file and its tables/views are containers, rows are the items (keyed by
+rowid or primary key), and the table's columns are the item list's columns,
+so `Set-Location .\app.db\Customers` works and `$PWD` follows the UI there.
+
 ## Repository layout
 
 | Path | Contents |
