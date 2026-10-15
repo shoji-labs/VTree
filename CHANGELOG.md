@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.2.0](https://github.com/HomeOps/PwrZTree/compare/v0.1.0...v0.2.0) (2026-10-15)
+
+
+### Features
+
+* **widgets:** add element tree, input routing and the TreeView ([#5](https://github.com/HomeOps/PwrZTree/issues/5)) ([f529b14](https://github.com/HomeOps/PwrZTree/commit/f529b143024bed662d7ca2a8e8209a040989625a))
+
 ## 0.1.0 (2026-10-15)
 
 
