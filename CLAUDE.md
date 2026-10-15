@@ -290,8 +290,49 @@ Facts that shape the design:
   (it computes positions from buffer coordinates and may assume the whole
   screen scrolls).
 
+### Cursor discipline (critical: scrolling breaks without it)
+
+The region only scrolls when a newline is written **while the cursor is on
+the region's bottom row**. Anywhere else the same newline does something
+else: inside the region it just moves down; outside it, it moves the cursor
+through the fixed UI or, at the bottom of the screen, scrolls nothing and
+the output is lost. So PwrZTree controls the cursor position explicitly at
+all times:
+
+- **One owner of the output cursor.** PwrZTree tracks the output position
+  (row and column inside the region) itself and moves the cursor there with
+  CUP before *every* write of output. It never assumes the cursor is still
+  where output left it.
+- **Every UI draw restores the cursor.** Drawing the tree, the statistics or
+  the clock moves the cursor all over the screen; afterwards, put it back at
+  the tracked output position (or at the prompt when the prompt has focus).
+  Prefer explicit CUP from PwrZTree's own model over `ESC 7` / `ESC 8`
+  (DECSC/DECRC): those slots are shared with PSReadLine and other programs,
+  and also save attributes and origin mode.
+- **One writer.** All console output (UI redraws, command output, progress,
+  timers like the clock) goes through a single serialised writer, so a UI
+  redraw can never land in the middle of a line of output and leave the
+  cursor in the wrong place.
+- **Hide the cursor while drawing** (`ESC [ ? 25 l`), show it again
+  (`?25 h`) only once it is back at the output or prompt position: no
+  visible jumping, and the user never types "into" the UI.
+- **Setting margins homes the cursor** (to row 1, or the region's top in
+  origin mode). After every DECSTBM (start, maximise, restore, resize),
+  move the cursor back explicitly.
+- **Mind the last column.** Writing a character in the rightmost column
+  leaves a pending wrap; the next character wraps (and at the bottom row,
+  scrolls). Track it, or keep output one column narrower, so the tracked
+  position matches the terminal's.
+- **The prompt must live inside the region.** PSReadLine computes positions
+  from where it starts; if its line sits outside the scrolling rows, Enter
+  and multi-line input will not scroll correctly. Verify in the first slice.
+- **Re-sync after resize**: the terminal may move the cursor and clamp the
+  region; recompute the region, redraw, and move the cursor back.
+
 Demo: `tools/Test-ScrollRegion.ps1` (fixed UI, streaming region, `M`
-maximise, `R` restore, `Q` quit, mouse wheel scrolls back).
+maximise, `R` restore, `Q` quit, mouse wheel scrolls back). It follows these
+rules: every output line is written after a CUP to the region's bottom row,
+and the UI redraw is followed by a CUP back.
 
 ### Progress and result colours for long operations (requirement)
 
