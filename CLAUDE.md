@@ -30,7 +30,12 @@ one of them is wrong even if it works.
    does. File-system-only features (attributes, timestamps, free space, 8.3
    names, archives) must degrade cleanly on other providers: hidden,
    disabled, or mapped to the provider's equivalent.
-3. **Cross-platform pwsh 7.** No Win32 console API, no `conhost` assumptions.
+3. **Cross-platform pwsh 7 — PowerShell 7 only.** Windows PowerShell 5.1
+   (`powershell.exe`, .NET Framework) is not supported, not tested, and not
+   a reason to avoid any pwsh 7 / modern .NET feature. The manifest sets
+   `PowerShellVersion` and `CompatiblePSEditions = 'Core'` so it refuses to
+   load there. Minimum 7.x version (and so the .NET target) is chosen at the
+   scaffold. No Win32 console API, no `conhost` assumptions.
    Render with VT escape sequences only; read input with
    `[Console]::ReadKey`. Paths are case-sensitive on Linux; there are no drive
    letters on Unix; Unix permissions replace Windows attributes.
@@ -178,7 +183,7 @@ Draft mapping, for review (Directory Window / File Window differ as in ZTW):
 | `M` | Make dir (dir window) / Move (file window) | `New-Item -ItemType Directory` / `Move-Item` |
 | `N` | New date | `Set-ItemProperty` (`LastWriteTime`) |
 | `O` | Open | `Invoke-Item` |
-| `P` | Print | `Out-Printer` (Windows PowerShell only; no equivalent in pwsh 7, so needs a decision) |
+| `P` | Print | none: `Out-Printer` does not exist in pwsh 7 (and 5.1 is unsupported). Drop, or rebind to something useful; undecided |
 | `R` | Rename | `Rename-Item` |
 | `V` | View | `Get-Content` (through a viewer plug-in) |
 | `W` | sWitch | `Set-Location` |
