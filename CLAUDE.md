@@ -255,6 +255,50 @@ Observed ZTW details and how they translate:
 
 Screens: `reference/screens/17-execute-prompt`, `30`–`34` (local only).
 
+## Output region: VT scrolling margins (researched 2026-10-14)
+
+Command output in session mode goes into a **scrollable region** of the
+screen that scrolls by itself by default and can be **maximised** or
+**restored**. The terminal does the scrolling, via scrolling margins:
+
+| Sequence | Name | Effect |
+|---|---|---|
+| `ESC [ t ; b r` | DECSTBM | Rows `t`..`b` (1-based, inclusive) become the scrolling region. A newline at row `b`, and RI, IL/DL, SU/SD, scroll only those rows. `ESC [ r` resets to the full screen. |
+| `ESC [ ? 69 h` then `ESC [ l ; r s` | DECLRMM + DECSLRM | Left/right margins, so the region can be a rectangle (e.g. beside the statistics panel). Not in Microsoft's VT doc, but **confirmed working in Windows Terminal** by the user. Check other terminals before relying on it; fall back to full-width. |
+| `ESC [ y ; x H` | CUP | Absolute, *not* confined by the margins (unless origin mode `?6h`), so the UI outside the region is drawn freely while the region scrolls. |
+| `ESC [ ! p` | DECSTR | Soft reset; also resets the margins. |
+
+Facts that shape the design:
+- **Maximise / restore** is just re-issuing DECSTBM with a different top
+  row and redrawing the UI around it. Setting margins homes the cursor, so
+  reposition it afterwards.
+- **Margins are per buffer**: the alternate screen's margins never affect
+  the main screen's (Microsoft's doc says so explicitly).
+- **The terminal keeps no scrollback for the region**, especially on the
+  alternate screen, which has none at all. Lines scrolled off the top of the
+  region are gone. So PwrZTree keeps its own output buffer, and scrolling
+  *back* (PgUp, search) redraws the region from that buffer. The region is a
+  window onto PwrZTree's buffer, not the terminal's memory.
+- **Always reset** (`ESC [ r`) on every exit path, including Ctrl-C and
+  crashes: margins left behind break the user's console (a known Claude Code
+  statusline bug on Windows Terminal is exactly this).
+- **Re-apply after every resize**; the region's bottom is tied to the window
+  height.
+- DECSTBM is baseline VT100: it works in conhost, Windows Terminal, every
+  Unix terminal, and over SSH.
+- To verify with the first slice: PSReadLine running inside a margin region
+  (it computes positions from buffer coordinates and may assume the whole
+  screen scrolls).
+
+Demo: `tools/Test-ScrollRegion.ps1` (fixed UI, streaming region, `M`
+maximise, `R` restore, `Q` quit).
+
+Sources: [Microsoft, Console Virtual Terminal Sequences](https://learn.microsoft.com/en-us/windows/console/console-virtual-terminal-sequences)
+(scrolling margins, SU/SD, IL/DL, alternate buffer, DECSTR);
+[vt100.net DECSLRM](https://vt100.net/docs/vt510-rm/DECSLRM.html),
+[DECLRMM](https://vt100.net/docs/vt510-rm/DECLRMM.html);
+[Ghostty DECSTBM](https://ghostty.org/docs/vt/csi/decstbm).
+
 ## Decisions
 
 | Decision | Choice | Date |
