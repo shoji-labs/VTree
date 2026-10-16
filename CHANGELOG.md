@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.6.0](https://github.com/HomeOps/PwrZTree/compare/v0.5.0...v0.6.0) (2026-10-16)
+
+
+### Features
+
+* decorate folders with what their prompt adds ([#17](https://github.com/HomeOps/PwrZTree/issues/17)) ([1045f46](https://github.com/HomeOps/PwrZTree/commit/1045f4618fc3342684ea2747d462271dd0822911))
+
 ## [0.5.0](https://github.com/HomeOps/PwrZTree/compare/v0.4.0...v0.5.0) (2026-10-16)
 
 
