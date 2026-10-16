@@ -71,6 +71,7 @@ public sealed class OperationsTests : IDisposable
         Assert.Equal(job.Name, _engine.Invoke<string>($"(Get-Job -Id {job.Id}).Name"));
         Assert.Equal(7, _engine.Invoke<int>($"@(Receive-Job -Id {job.Id} -Keep).Count")); // src, a, deep, b and three files
         Assert.True(File.Exists(At("dst/src/a/deep/two.txt")));
+        await UntilAsync(() => model.Marks[At("dst")].Attention == Attention.Changed, "the destination marked changed");
     });
 
     [Fact]
@@ -92,6 +93,46 @@ public sealed class OperationsTests : IDisposable
         {
             job.StopJob();
         }
+    });
+
+    private string PSPathOf(string path) => _engine.Invoke<string>($"(Get-Item -LiteralPath '{path}').PSPath");
+
+    [Fact]
+    public Task A_running_job_marks_its_container_busy_with_its_percent_then_changed_until_seen() => _engine.OnUiThreadAsync(async () =>
+    {
+        var (model, _, live) = await LoggedTreeAsync();
+        var dst = model.Find(At("dst"))!;
+        var job = await new ThreadJobs(_space).StartAsync(
+            "probe", "Write-Progress -Activity copy -PercentComplete 40; Start-Sleep -Seconds 30", [], []);
+
+        live.Follow(job, [PSPathOf(At("dst"))]);
+        try
+        {
+            Assert.Equal(Attention.Busy, model.Marks[dst.Item.Path].Attention);
+            Assert.True(live.IsBusy);
+            await UntilAsync(() => model.Marks[dst.Item.Path].Progress == 0.4, "the job's percent on the node");
+        }
+        finally
+        {
+            job.StopJob();
+        }
+
+        await UntilAsync(() => model.Marks[dst.Item.Path].Attention == Attention.Changed, "the result mark");
+        Assert.False(live.IsBusy);
+
+        live.Seen(dst);
+        Assert.Equal(Attention.None, model.Marks[dst.Item.Path].Attention);
+    });
+
+    [Fact]
+    public Task A_job_that_writes_errors_leaves_an_error_mark() => _engine.OnUiThreadAsync(async () =>
+    {
+        var (model, _, live) = await LoggedTreeAsync();
+        var job = await new ThreadJobs(_space).StartAsync("probe", "Write-Error 'boom'", [], []);
+
+        live.Follow(job, [PSPathOf(At("src"))]);
+
+        await UntilAsync(() => model.Marks[At("src")].Attention == Attention.Error, "the error mark");
     });
 
     [Fact]

@@ -406,8 +406,10 @@ Right, Next, Previous, Accept, **Back**), routed as `Navigate`:
     (`│  `, `├──`, `└──`).
   - The highlight bar starts on the last connector cell and covers
     max(name, 12) + 2 cells. On the root it spans the line.
-  - Colours by role (`TreeViewColors`: yellow on blue, black on grey bar,
-    red for errors). Virtualised.
+  - Colours by role (`TreeViewColors`). **Dark by default** (user,
+    2026-10-16), matching the user's dark ZTW scheme: cyan on black, black
+    on bright-cyan bar, red errors; `TreeViewColors.Classic` (and
+    `InfoPanelColors.Classic`) keep ZTW's yellow-on-blue. Virtualised.
   - View state: `Cursor`, `Top`. PgUp/PgDn move to the edge first, then
     page; the wheel scrolls without moving the cursor.
   - `CursorMoved` is where the host syncs `$PWD`.
@@ -425,8 +427,29 @@ Right, Next, Previous, Accept, **Back**), routed as `Navigate`:
     - Left = parent, Right = first child;
     - Accept logs an unlogged node, otherwise raises `Activated`;
     - any move with nowhere to go stays unhandled, so focus moves on.
-  - Clicks: a click selects; a click on `+` logs; a double-click activates;
-    a right-click only selects.
+  - Clicks (user, 2026-10-16): a click selects; a **double-click expands
+    or collapses** (`TreeCommand.Toggle`: an unlogged node is read, a logged
+    one shows or hides its children); one click on the marker (`+`, `·`)
+    toggles too, and the second click of a double-click there does not undo
+    it. Enter still raises `Activated`.
+  - **Right click and Shift+F10 raise `ContextRequested`** (node + screen
+    position: the click, or the cursor's name). The host shows a
+    `ContextMenu`, usually `MenuFor(node)` (Expand/Collapse, Log branch `*`,
+    Re-log `+`, Release `-`) plus its operations.
+- **`ContextMenu`** (Widgets): framed list above everything (`ZIndex` max)
+  with the focus; Up/Down skip separators and disabled items, Enter or an
+  item's key chooses, Esc closes, a click chooses, a press or wheel outside
+  closes (the click still goes where aimed); placed at the point, moved up
+  or left to fit; focus returns where it was.
+- **`InfoPanel`** (Widgets): framed, titled label/value lines like ZTW's
+  statistics panel, values right-aligned, a value that does not fit goes on
+  the next line. The demo puts it **right of the tree**, where ZTW has its
+  statistics panel (user, 2026-10-16: "the pane is the other side").
+- **Nothing is drawn beyond an element's border** (user, 2026-10-16):
+  every element renders into a canvas clipped to its bounds (tested with
+  neighbours on both sides), and inside the tree the last column is
+  reserved for the badge (`TreeView.BadgeColumns`): names, details and the
+  bar stop before it, names cut with `…` by `TextCells.Truncate`.
 - Not built yet:
   - fixed highlight mode (line 4);
   - F5/F6 keys;
@@ -880,9 +903,35 @@ Gotchas found:
   silent failure. `ProviderSpace` raises the first `ErrorRecord` as a
   `RuntimeException`.
 
-Not built yet: the view's marks (heavy paths, badges, the jobs strip, OSC
-9;4), job errors surfaced in the UI, watchers and pulling, `$Tagged` in
-jobs, prompt decorations.
+**Marks (built 2026-10-16).** `TreeModel.Marks` (`TreeMarks`, keyed by node
+path so they survive re-logging) holds each node's `TreeMark`
+(`Attention`: `Changed` < `Busy` < `Error`, plus a progress for busy).
+`TreeView` draws them: every segment on the path from the root to a mark is
+heavy, coloured by the most severe mark beyond it (`TreeViewColors.Changed`
+bright white, `Busy` bright yellow, `Error` bright red; the dark scheme's
+tree text is cyan, so busy is not cyan; `Classic` uses cyan for busy); junctions pick the light/heavy variant
+per arm (`┠ ┡ ┢ ┣ ┗ ┖ ┕ ...`); the node's badge sits in the last column
+(`∆`, `!`, braille spinner by `TreeView.Frame`, or eighths for a percent);
+a node being read has a dashed run (`├┄┄`). Glyphs are data
+(`TreeGlyphs.Default`, `TreeGlyphs.Ascii`). `LiveTree` sets them: busy on
+the containers a job works on (destination, move/delete sources, and every
+container its output lands in), with the job's latest percent; when the job
+ends, `Changed`, or `Error` if it failed or wrote errors; `Seen(node)`
+clears changed and error (the host calls it when the cursor visits).
+`IsBusy` tells the host to keep advancing `Frame`.
+
+Try it: `pwsh -NoProfile -File tools\Show-LiveTree.ps1` (after `dotnet
+build`). It builds a throwaway sandbox under `%TEMP%` and hosts the module
+the way session mode will (pipeline thread = UI thread). Keys: `c` copy, `s`
+slow copy (item by item with `Write-Progress`, to watch the marks), `d`
+delete (sandbox only), `j` list `Get-Job`, `q` quit (deletes the sandbox).
+Verified through wmux: mid-copy the new folder appears under `dst` with the
+cyan path and the percent badge, then `∆` when done; visiting a node clears
+its mark; delete removes the folder; `Get-Job` lists both jobs.
+
+Not built yet: the jobs strip and OSC 9;4, job errors shown in detail,
+the host loop (spinner timer, `Seen` on cursor moves), watchers and
+pulling, `$Tagged` in jobs, prompt decorations.
 ## The UI thread (design rule, 2026-10-14)
 
 One real thread owns the element tree: only it changes elements, moves
@@ -917,6 +966,32 @@ drawing into a `Canvas`. Widgets never writes to the terminal: no
 (`SurfaceRenderer` + a transaction) is the host's job (the module's session
 loop, on `UiThread.Idle`). The dependency goes one way only, Widgets →
 Terminal, and tests enforce both directions.
+
+## Text width: cells, not characters (2026-10-16)
+
+- **`TextCells.Width` / `Truncate`** (Terminal) measure and cut **plain
+  text** in cells. `CellWidth` is generated from Unicode's
+  `EastAsianWidth.txt` (W and F wide, A narrow) by
+  `tools/Update-CellWidthTable.ps1` into `CellWidthTable.g.cs`; the old hand
+  table missed the wide emoji (`⌛ ⏳ ⚡ ⌚`) that ConPTY draws two cells wide.
+- **Pitfall (user): text with escape sequences is long in characters and
+  short, or empty, on screen** (a prompt's output is mostly SGR, OSC 8
+  hyperlinks with full URLs, a window title). Never measure it with
+  `TextCells`, string length or bytes.
+- **Decorations from the prompt are not measured at all: save and restore
+  instead** (user: "better to save the background and restore it"). The
+  renderer writes the sanitized raw text at its position with auto-wrap off
+  (`CSI ? 7 l`), then repaints the rest of that row, from the clip edge to
+  the right border, from its own surface, so whatever ran past the tree's
+  border is overwritten by what belongs there; the terminal's own width is
+  the one that counts. Sanitize first (Vt layer): keep SGR and text (OSC 8
+  maybe later), drop every other CSI/OSC/control (cursor moves, erases,
+  titles) and stop at the first newline. Those cells' contents are unknown
+  to the diff renderer: mark them so the next frame rewrites them (the same
+  mechanism as image cells), and skip the overlay when neither it nor its
+  row changed. "Only what differs" between folders: split each prompt at
+  its SGR resets and drop the segments that are equal (string comparison,
+  no widths) across the visible folders. Not built yet.
 
 ## Output region: VT scrolling margins (researched 2026-10-14)
 
@@ -1417,6 +1492,14 @@ CI (`.github/workflows/ci.yml`) builds and tests on Windows, Ubuntu and macOS.
 `main`**: branch (`<type>/<slug>`), open a PR, squash-merge. Branches are
 deleted automatically on merge (repo setting `delete_branch_on_merge`).
 
+**Every PR has an image** (user, 2026-10-16: "every pr from now on have
+an image"). Commit it under `docs/design/` on the branch and embed it at the
+top of the PR body (`![...](https://github.com/HomeOps/PwrZTree/blob/<branch>/docs/design/<file>.png?raw=true)`),
+and send it to the user too. Prefer a capture of PwrZTree itself running
+(wmux `capture --format json`, rendered to PNG); for docs or research PRs, a
+mockup or diagram. Never a ZTreeWin capture (rule 6): those stay in
+`reference/`.
+
 PR titles follow [Conventional Commits](https://www.conventionalcommits.org/)
 (`feat:`, `fix:`, `docs:`, `chore:`, `ci:`, `test:`, `refactor:`); release-please
 reads them from `main`. Pre-1.0, `feat` bumps the minor version
@@ -1499,6 +1582,21 @@ wmux capture -t ztw --format ansi | Write-Host   # look at it in colour
 
 Always point it at a throwaway sandbox tree, never at real data: the
 command keys include Delete, Move, Rename and Prune.
+
+The user's ZTreeWin now uses a dark scheme (`ZCOLORS.INI`, 2026-10-16, at
+their request; the original is `ZCOLORS.INI.before-dark-2026-10-16` next to
+it; Alt-F6 toggles it), so captures show black backgrounds, not ZTW's blue
+defaults. The default colours are in that file's comments.
+
+**Driving PwrZTree demos through wmux:**
+- `wmux send` **appends Enter** unless given `--no-enter`. In a menu,
+  that Enter chose the first item (it looked like a right-click bug).
+- Mouse input works by sending SGR reports as text:
+  `wmux send --no-enter -t s "$e[<2;39;4M$e[<2;39;4m"` (right press and
+  release at 1-based column 39, row 4; button 0 left, 2 right). They go
+  through the real input path (VT input, parser, dispatcher).
+- `wmux capture --format json` gives per-cell console attributes; prefer
+  it to `--format ansi` for screenshots.
 
 ---
 *Last garbage-collected: 2026-10-14*

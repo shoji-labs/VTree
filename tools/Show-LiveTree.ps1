@@ -1,0 +1,232 @@
+<#
+.SYNOPSIS
+    Interactive demo of the live tree: operations as thread jobs, the tree
+    following them, and the marks showing what they do.
+
+.DESCRIPTION
+    Builds a throwaway sandbox (never your data), then hosts the module the
+    way session mode will: this pwsh's pipeline thread is the UI thread, the
+    tree reads through PowerShell providers in the global space, and every
+    operation is a real Start-ThreadJob job in this session's Get-Job.
+
+    Keys:
+      arrows, Home/End, PgUp/PgDn, + * -   move, log, log branch, release
+      double-click / click on + or ·       expand or collapse
+      right click / Shift+F10              context menu (tree commands + c s d)
+      c   Copy-Item the cursor's folder into dst (fast: real Copy-Item -Recurse)
+      s   slow copy of the cursor's folder into dst (item by item, with
+          Write-Progress, so the busy marks and percent are visible)
+      d   Remove-Item the cursor's folder (only inside the sandbox)
+      j   show the jobs of this session in the status line
+      q / Esc   quit (the sandbox is deleted)
+
+    Build first (dotnet build), then run it in a child pwsh so the
+    libraries are not left loaded:
+      pwsh -NoProfile -File tools\Show-LiveTree.ps1
+#>
+[CmdletBinding()]
+param(
+    [string]$Bin = (Join-Path $PSScriptRoot '..\src\PwrZTree\bin\Debug\net10.0'),
+    [string]$Sandbox = (Join-Path ([IO.Path]::GetTempPath()) 'PwrZTree.LiveDemo')
+)
+
+Write-Verbose "Creating the sandbox at '$Sandbox'."
+if (Test-Path $Sandbox) { Remove-Item $Sandbox -Recurse -Force }
+foreach ($project in 'alpha', 'beta', 'gamma') {
+    foreach ($part in 'docs', 'src', 'tests') {
+        $dir = New-Item -ItemType Directory -Force (Join-Path $Sandbox "src\$project\$part")
+        1..6 | ForEach-Object { Set-Content -Path (Join-Path $dir "file$_.txt") -Value ("x" * 1000) }
+    }
+}
+New-Item -ItemType Directory (Join-Path $Sandbox 'dst') | Out-Null
+
+$shadow = Join-Path ([IO.Path]::GetTempPath()) ("PwrZTree.LiveDemo-" + [guid]::NewGuid().ToString('N'))
+New-Item -ItemType Directory $shadow | Out-Null
+Copy-Item (Join-Path $Bin 'PwrZTree*.dll') $shadow
+$dlls = 'PwrZTree.Terminal.dll', 'PwrZTree.Widgets.dll', 'PwrZTree.dll' | ForEach-Object { Join-Path $shadow $_ }
+Add-Type -Path $dlls
+
+$references = $dlls + @([psobject].Assembly.Location, 'System.Runtime', 'System.Linq', 'System.Collections',
+    'System.Collections.Concurrent', 'System.Threading', 'System.Console', 'System.Linq.Expressions')
+Add-Type -ReferencedAssemblies $references -TypeDefinition @'
+using System;
+using System.Collections.Generic;
+using System.Linq;
+using System.Management.Automation;
+using System.Threading;
+using System.Threading.Tasks;
+using PwrZTree;
+using PwrZTree.Terminal;
+using PwrZTree.Widgets;
+
+public static class LiveTreeDemo
+{
+    // A real Copy-Item per item, slowed down so the demo can be watched.
+    private const string SlowCopyScript = """
+        param($Source, $Destination)
+        $target = Join-Path $Destination (Split-Path $Source -Leaf)
+        $items = @(Get-ChildItem -LiteralPath $Source -Recurse)
+        Copy-Item -LiteralPath $Source -Destination $target -PassThru
+        $i = 0
+        foreach ($item in $items) {
+            $relative = $item.FullName.Substring($Source.Length).TrimStart('\', '/')
+            Copy-Item -LiteralPath $item.FullName -Destination (Join-Path $target $relative) -PassThru
+            $i++
+            Write-Progress -Activity 'Slow copy' -PercentComplete ($i * 100 / $items.Count)
+            Start-Sleep -Milliseconds 60
+        }
+        """;
+
+    public static void Run(SessionState session, string sandbox)
+    {
+        using var term = Terminal.ForConsole();
+        var ui = new UiThread();
+        var size = term.Size;
+        var screen = new Screen(size.Height, size.Width, ui);
+        using var space = new ProviderSpace();
+        var source = new ProviderTreeSource(session, space);
+        var model = new TreeModel(source, source.ItemFor(sandbox));
+        const int panelWidth = 26;
+        // The information panel on the right, where ZTW has its statistics.
+        var panel = screen.Add(new InfoPanel { Title = "Information", Bounds = new Rect(0, size.Width - panelWidth, size.Height - 1, panelWidth) });
+        var view = screen.Add(new TreeView(model) { Bounds = new Rect(0, 0, size.Height - 1, size.Width - panelWidth) });
+        var controller = new TreeController(view);
+        using var live = new LiveTree(model, ui);
+        var jobs = new ThreadJobs(space);
+        var operations = new Operations(session, jobs, live);
+        screen.Focus.Focus(view);
+
+        var status = "c copy · s slow copy · d delete · j jobs · q quit";
+        var dst = System.IO.Path.Combine(sandbox, "dst");
+        view.CursorMoved += (s, e) => live.Seen(view.Cursor);
+
+        async void Start(Func<Task<Job>> start, string what)
+        {
+            try
+            {
+                var job = await start();
+                status = $"started job {job.Id}: {what}";
+            }
+            catch (Exception ex)
+            {
+                status = "failed: " + ex.Message;
+            }
+        }
+
+        // Right click / Shift+F10: the tree's own commands, then the operations.
+        controller.ContextRequested += (s, e) =>
+        {
+            var path = e.Node.Item.Path;
+            var inside = path.StartsWith(sandbox + System.IO.Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase);
+            var items = controller.MenuFor(e.Node).ToList();
+            items.Add(MenuItem.Separator);
+            items.Add(new("Copy to dst", () => Start(() => operations.CopyAsync([path], dst), $"Copy-Item {path} → dst")) { Key = 'c', IsEnabled = inside });
+            items.Add(new("Slow copy to dst", () => SlowCopy(path)) { Key = 's', IsEnabled = inside });
+            items.Add(new("Delete", () => Start(() => operations.RemoveAsync([path]), $"Remove-Item {path}")) { Key = 'd', IsEnabled = inside });
+            new ContextMenu(items).Show(screen, e.Row, e.Column);
+        };
+
+        void SlowCopy(string path) => Start(async () =>
+        {
+            var job = await jobs.StartAsync("Slow copy", SlowCopyScript, [path, dst], []);
+            ThreadJobs.Register(session, job);
+            var target = session.InvokeProvider.Item.Get(dst).Single().Properties["PSPath"].Value as string;
+            live.Follow(job, [target!]);
+            return job;
+        }, $"slow copy {path} → dst");
+
+        screen.Navigate += (s, e) => { if (e.Action == NavigationAction.Back) { ui.Exit(); e.Handled = true; } };
+        screen.KeyPressed += (s, e) =>
+        {
+            if (e.Key.Key != KeyCode.Character)
+            {
+                return;
+            }
+
+            var path = view.Cursor.Item.Path;
+            var inside = path.StartsWith(sandbox + System.IO.Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase);
+            switch (e.Key.Character)
+            {
+                case 'q':
+                    ui.Exit();
+                    break;
+                case 'c':
+                    Start(() => operations.CopyAsync([path], dst), $"Copy-Item {path} → dst");
+                    break;
+                case 's':
+                    SlowCopy(path);
+                    break;
+                case 'd' when inside:
+                    Start(() => operations.RemoveAsync([path]), $"Remove-Item {path}");
+                    break;
+                case 'd':
+                    status = "delete works only inside the sandbox";
+                    break;
+                case 'j':
+                    status = string.Join("  ", session.InvokeCommand.InvokeScript("Get-Job")
+                        .Select(j => j.BaseObject).OfType<Job>()
+                        .Select(j => $"[{j.Id}] {j.Name}: {j.JobStateInfo.State}"));
+                    break;
+                default:
+                    return;
+            }
+
+            e.Handled = true;
+        };
+
+        var surface = new Surface(size.Height, size.Width);
+        var renderer = new SurfaceRenderer(term);
+        using var alt = term.UseAlternateScreen();
+        using var hidden = term.HideCursor();
+        using var mouse = term.EnableMouse();
+        ui.Idle += (s, e) =>
+        {
+            var node = view.Cursor;
+            var mark = model.Marks[node.Item.Path];
+            panel.Lines =
+            [
+                new("Path", node.Item.Path),
+                new("State", node.State.ToString()),
+                new("Folders", node.State == NodeState.Logged ? node.Children.Count.ToString() : "?"),
+                new("Mark", mark.Attention == Attention.None ? "none"
+                    : mark.Progress is { } p ? $"{mark.Attention} {p:P0}" : mark.Attention.ToString())
+                    { ValueStyle = view.Colors.For(mark.Attention) },
+                new("Error", node.Error?.Message ?? "none"),
+                new(""),
+                new("Jobs", live.IsBusy ? "running" : "idle"),
+            ];
+            surface.Clear();
+            screen.Render(surface);
+            var line = (" " + (live.IsBusy ? "working · " : "") + status);
+            surface.Canvas.Write(size.Height - 1, 0, line.Length > size.Width ? line[..size.Width] : line.PadRight(size.Width), Style.Colors(Color.BrightCyan, Color.Black));
+            renderer.Render(surface);
+        };
+
+        // Spinners turn while a job runs.
+        using var spinner = new Timer(_ => ui.Post(() => { if (live.IsBusy) { view.Frame++; } }), null, 120, 120);
+
+        _ = model.LogBranchAsync(model.Root);
+        using var stop = new CancellationTokenSource();
+        var reader = Task.Run(async () =>
+        {
+            while (!stop.IsCancellationRequested)
+            {
+                var input = await term.ReadInputAsync(stop.Token);
+                ui.Post(() => screen.Dispatch(input));
+            }
+        });
+        ui.Post(() => { });
+        ui.Run();
+        stop.Cancel();
+        try { reader.Wait(1000); } catch (AggregateException) { }
+    }
+}
+'@
+
+try {
+    [LiveTreeDemo]::Run($ExecutionContext.SessionState, (Resolve-Path $Sandbox).ProviderPath)
+}
+finally {
+    Get-Job | Remove-Job -Force -ErrorAction SilentlyContinue
+    Remove-Item $Sandbox, $shadow -Recurse -Force -ErrorAction SilentlyContinue
+}

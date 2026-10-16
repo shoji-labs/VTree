@@ -46,6 +46,12 @@ public enum TreeCommand
 
     /// <summary>Log if unlogged; otherwise raise <see cref="TreeController.Activated"/> (ZTW Enter).</summary>
     Activate,
+
+    /// <summary>Expand or collapse: log an unlogged node, otherwise show or hide its children (double-click).</summary>
+    Toggle,
+
+    /// <summary>Open the context menu on the cursor (Shift+F10, the right button).</summary>
+    ContextMenu,
 }
 
 /// <summary>A tree node event.</summary>
@@ -53,6 +59,19 @@ public sealed class TreeNodeEventArgs(TreeNode node) : EventArgs
 {
     /// <summary>The node.</summary>
     public TreeNode Node { get; } = node;
+}
+
+/// <summary>A context menu was asked for on a node, at a screen position.</summary>
+public sealed class TreeContextEventArgs(TreeNode node, int row, int column) : EventArgs
+{
+    /// <summary>The node (the cursor is on it).</summary>
+    public TreeNode Node { get; } = node;
+
+    /// <summary>Screen row where the menu should open.</summary>
+    public int Row { get; } = row;
+
+    /// <summary>Screen column where the menu should open.</summary>
+    public int Column { get; } = column;
 }
 
 /// <summary>
@@ -82,8 +101,15 @@ public sealed class TreeController
     /// <summary>Rows per wheel notch.</summary>
     public int WheelRows { get; set; } = 3;
 
-    /// <summary>Enter or a double-click on a logged container (the host opens its items).</summary>
+    /// <summary>Enter on a logged container (the host opens its items).</summary>
     public event EventHandler<TreeNodeEventArgs>? Activated;
+
+    /// <summary>
+    /// A right click or Shift+F10 on a node. The host shows a
+    /// <see cref="Widgets.ContextMenu"/>, typically <see cref="MenuFor"/>
+    /// plus its own operations.
+    /// </summary>
+    public event EventHandler<TreeContextEventArgs>? ContextRequested;
 
     /// <summary>ZTW's tree keys.</summary>
     public static Dictionary<KeyInput, TreeCommand> DefaultKeymap() => new()
@@ -101,7 +127,28 @@ public sealed class TreeController
         [new KeyInput(KeyCode.Character, '*')] = TreeCommand.LogBranch,
         [new KeyInput(KeyCode.Character, '-')] = TreeCommand.Release,
         [new KeyInput(KeyCode.Character, '_')] = TreeCommand.Release,
+        [new KeyInput(KeyCode.F10, '\0', KeyModifiers.Shift)] = TreeCommand.ContextMenu,
     };
+
+    /// <summary>The tree's own commands for a node, each with its key, for a context menu.</summary>
+    public IReadOnlyList<MenuItem> MenuFor(TreeNode node)
+    {
+        ArgumentNullException.ThrowIfNull(node);
+        var expanded = node.State == NodeState.Logged && !node.IsCollapsed && node.Children.Count > 0;
+        return
+        [
+            new(expanded ? "Collapse" : "Expand", () => Run(node, TreeCommand.Toggle)),
+            new("Log branch", () => Run(node, TreeCommand.LogBranch)) { Key = '*' },
+            new("Re-log", () => Run(node, TreeCommand.Log)) { Key = '+' },
+            new("Release", () => Run(node, TreeCommand.Release)) { Key = '-', IsEnabled = node.State != NodeState.Unlogged },
+        ];
+    }
+
+    private void Run(TreeNode node, TreeCommand command)
+    {
+        View.MoveTo(node);
+        Execute(command);
+    }
 
     /// <summary>Runs a command on the cursor; returns whether it applied (false lets navigation move focus on).</summary>
     public bool Execute(TreeCommand command)
@@ -163,6 +210,27 @@ public sealed class TreeController
                 return true;
             case TreeCommand.Release:
                 view.Model.Release(node);
+                return true;
+            case TreeCommand.Toggle:
+                if (node.State != NodeState.Logged)
+                {
+                    _ = view.Model.LogAsync(node);
+                }
+                else if (node.Children.Count > 0)
+                {
+                    view.Model.SetCollapsed(node, !node.IsCollapsed);
+                }
+
+                return true;
+            case TreeCommand.ContextMenu:
+                if (ContextRequested is null)
+                {
+                    return false;
+                }
+
+                var at = view.ScreenBounds;
+                var row = at.Row + view.CursorIndex - view.Top;
+                ContextRequested(this, new TreeContextEventArgs(node, row, at.Column + 1 + TreeView.Connectors(node).Length));
                 return true;
             case TreeCommand.Activate:
                 if (node.State != NodeState.Logged)
@@ -237,18 +305,29 @@ public sealed class TreeController
 
         View.MoveTo(node);
         e.Handled = true;
+        if (e.Button == MouseButton.Right)
+        {
+            ContextRequested?.Invoke(this, new TreeContextEventArgs(node, e.Row, e.Column));
+            return;
+        }
+
         if (e.Button != MouseButton.Left)
         {
             return;
         }
 
-        if (at.Column == 0 && node.State != NodeState.Logged)
+        if (at.Column == 0)
         {
-            Execute(TreeCommand.Log);                 // click on the + marker
+            // The marker (+, ·): one click expands or collapses. A double-click's
+            // second click must not undo it.
+            if (e.ClickCount == 1)
+            {
+                Execute(TreeCommand.Toggle);
+            }
         }
         else if (e.IsDoubleClick)
         {
-            Execute(TreeCommand.Activate);
+            Execute(TreeCommand.Toggle);
         }
     }
 }

@@ -3,20 +3,72 @@ using PwrZTree.Terminal;
 
 namespace PwrZTree.Widgets;
 
-/// <summary>The tree's colours, by role (ZTW defaults: yellow on blue, black-on-grey bar).</summary>
+/// <summary>The tree's colours, by role. Dark by default (ZTW's directory window in a dark scheme); <see cref="Classic"/> is ZTW's blue.</summary>
 public sealed record TreeViewColors
 {
     /// <summary>Lines, markers and names.</summary>
-    public Style Normal { get; init; } = Style.Colors(Color.BrightYellow, Color.Blue);
+    public Style Normal { get; init; } = Style.Colors(Color.BrightCyan, Color.Black);
 
     /// <summary>The highlight bar on the cursor.</summary>
-    public Style Highlight { get; init; } = Style.Colors(Color.Black, Color.White);
+    public Style Highlight { get; init; } = Style.Colors(Color.Black, Color.BrightCyan);
 
-    /// <summary>Names of nodes whose last log failed.</summary>
-    public Style Error { get; init; } = Style.Colors(Color.BrightRed, Color.Blue);
+    /// <summary>Names of nodes whose last log failed; the path to, and badge of, an <see cref="Attention.Error"/>.</summary>
+    public Style Error { get; init; } = Style.Colors(Color.BrightRed, Color.Black);
 
-    /// <summary>ZTW's look.</summary>
+    /// <summary>The path to, and badge of, a node whose contents changed.</summary>
+    public Style Changed { get; init; } = Style.Colors(Color.BrightWhite, Color.Black);
+
+    /// <summary>The path to, and badge of, a node a job is working on.</summary>
+    public Style Busy { get; init; } = Style.Colors(Color.BrightYellow, Color.Black);
+
+    /// <summary>The dark scheme.</summary>
     public static TreeViewColors Default { get; } = new();
+
+    /// <summary>ZTW's original blue: yellow on blue, black-on-grey bar.</summary>
+    public static TreeViewColors Classic { get; } = new()
+    {
+        Normal = Style.Colors(Color.BrightYellow, Color.Blue),
+        Highlight = Style.Colors(Color.Black, Color.White),
+        Error = Style.Colors(Color.BrightRed, Color.Blue),
+        Changed = Style.Colors(Color.BrightWhite, Color.Blue),
+        Busy = Style.Colors(Color.BrightCyan, Color.Blue),
+    };
+
+    /// <summary>The style for an attention level (<see cref="Normal"/> for none).</summary>
+    public Style For(Attention attention) => attention switch
+    {
+        Attention.Error => Error,
+        Attention.Busy => Busy,
+        Attention.Changed => Changed,
+        _ => Normal,
+    };
+}
+
+/// <summary>The tree's status glyphs (data, so a narrow or ASCII set can replace them).</summary>
+public sealed record TreeGlyphs
+{
+    /// <summary>The badge of a node whose contents changed.</summary>
+    public string Changed { get; init; } = "∆";
+
+    /// <summary>The badge of a node where something failed.</summary>
+    public string Error { get; init; } = "!";
+
+    /// <summary>A job without known progress: one frame per <see cref="TreeView.Frame"/>.</summary>
+    public IReadOnlyList<string> Spinner { get; init; } = ["⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏"];
+
+    /// <summary>A job's progress in one cell, in eighths.</summary>
+    public IReadOnlyList<string> Progress { get; init; } = ["▁", "▂", "▃", "▄", "▅", "▆", "▇", "█"];
+
+    /// <summary>Measured to be one cell and present in common terminal fonts (see CLAUDE.md, "Status marks").</summary>
+    public static TreeGlyphs Default { get; } = new();
+
+    /// <summary>For fonts or terminals without them.</summary>
+    public static TreeGlyphs Ascii { get; } = new()
+    {
+        Changed = "*",
+        Spinner = ["|", "/", "-", "\\"],
+        Progress = ["1", "2", "3", "4", "5", "6", "7", "8"],
+    };
 }
 
 /// <summary>
@@ -25,10 +77,19 @@ public sealed record TreeViewColors
 /// It neither reads input nor changes the model: <see cref="TreeController"/> does.
 /// </summary>
 /// <remarks>
+/// <para>
 /// Layout of a line: column 0 the log marker, column 1 onwards the
 /// connectors (3 columns per level: <c>│  </c>, <c>├──</c>, <c>└──</c>) and
 /// the name. The root's name starts at column 1. Only the rows on screen are
 /// drawn (virtualised).
+/// </para>
+/// <para>
+/// Marks (<see cref="TreeModel.Marks"/>) are drawn in the connectors and in a badge
+/// at the right edge: every line segment on the path from the root to a
+/// marked node is heavy (<c>┃ ┣ ┗ ━</c>), in the colour of the most severe
+/// mark beyond it; the node's own badge says what it is. A node being read
+/// has a dashed run (<c>├┄┄</c>).
+/// </para>
 /// </remarks>
 public sealed class TreeView : Element
 {
@@ -37,6 +98,9 @@ public sealed class TreeView : Element
 
     /// <summary>The highlight bar covers at least this many name cells (ZTW pads short names).</summary>
     public const int MinimumBarName = 12;
+
+    /// <summary>Columns reserved at the right edge for the badge; names never reach them.</summary>
+    public const int BadgeColumns = 1;
 
     /// <summary>A view of <paramref name="model"/>, cursor on the root.</summary>
     public TreeView(TreeModel model)
@@ -58,6 +122,13 @@ public sealed class TreeView : Element
 
     /// <summary>Colours by role.</summary>
     public TreeViewColors Colors { get; set; } = TreeViewColors.Default;
+
+    /// <summary>Status glyphs.</summary>
+    public TreeGlyphs Glyphs { get; set; } = TreeGlyphs.Default;
+
+
+    /// <summary>The animation frame (spinners); the host advances it while something is busy.</summary>
+    public int Frame { get; set; }
 
     /// <summary>Rows that fit on screen.</summary>
     public int PageSize => Math.Max(1, Bounds.Height);
@@ -141,14 +212,25 @@ public sealed class TreeView : Element
     public override void Render(Canvas canvas)
     {
         canvas.Clear(Colors.Normal);
+        var paths = new AttentionPaths(Model, Model.Marks);
         for (var row = 0; row < canvas.Height; row++)
         {
             if (NodeAt(row) is { } node)
             {
-                DrawLine(canvas, row, node);
+                DrawLine(canvas, row, node, paths);
             }
         }
     }
+
+    /// <summary>The badge glyph for a mark (empty for none).</summary>
+    public string Badge(TreeMark mark) => mark.Attention switch
+    {
+        Attention.Error => Glyphs.Error,
+        Attention.Changed => Glyphs.Changed,
+        Attention.Busy when mark.Progress is { } p => Glyphs.Progress[Math.Clamp((int)(p * Glyphs.Progress.Count), 0, Glyphs.Progress.Count - 1)],
+        Attention.Busy => Glyphs.Spinner[(int)((uint)Frame % (uint)Glyphs.Spinner.Count)],
+        _ => string.Empty,
+    };
 
     /// <summary>The connectors left of a node's name (empty for the root).</summary>
     public static string Connectors(TreeNode node)
@@ -180,7 +262,7 @@ public sealed class TreeView : Element
         _ => ' ',
     };
 
-    private void DrawLine(Canvas canvas, int row, TreeNode node)
+    private void DrawLine(Canvas canvas, int row, TreeNode node, AttentionPaths paths)
     {
         var isCursor = node == Cursor;
         var nameStyle = node.Error is null ? Colors.Normal : Colors.Error;
@@ -193,26 +275,157 @@ public sealed class TreeView : Element
         var lineStyle = isCursor && node.Depth == 0 ? Colors.Highlight : Colors.Normal;
         canvas.Write(row, 0, Glyph(node.Marker).ToString(), lineStyle);
 
-        var connectors = Connectors(node);
-        var nameColumn = 1 + connectors.Length;
-        if (!isCursor || node.Depth == 0)
+        var cells = ConnectorCells(node, paths);
+        var nameColumn = 1 + cells.Count;
+        for (var i = 0; i < cells.Count; i++)
         {
-            canvas.Write(row, 1, connectors, lineStyle);
-            var end = canvas.Write(row, nameColumn, node.Item.Name, isCursor ? Colors.Highlight : nameStyle);
-            if (node.Item.Detail is { Length: > 0 } detail)
-            {
-                canvas.Write(row, end + 1, detail, lineStyle);
-            }
-
-            return;
+            // The bar starts on the last connector cell.
+            var style = isCursor && node.Depth > 0 && i == cells.Count - 1 ? Colors.Highlight : Colors.For(cells[i].Attention);
+            canvas.Write(row, 1 + i, cells[i].Glyph, style);
         }
 
-        // The bar starts on the last connector cell and pads short names.
-        canvas.Write(row, 1, connectors[..^1], Colors.Normal);
-        canvas.Write(row, nameColumn - 1, connectors[^1..], Colors.Highlight);
-        var nameEnd = canvas.Write(row, nameColumn, node.Item.Name, Colors.Highlight);
-        var barEnd = nameColumn + Math.Max(nameEnd - nameColumn, MinimumBarName) + 2;
-        canvas.Fill(new Rect(row, nameEnd, 1, barEnd - nameEnd), ' ', Colors.Highlight);
+        // Text stops before the badge column, cut with an ellipsis: nothing
+        // runs into the badge, and nothing is drawn past the view's edge.
+        var limit = canvas.Width - BadgeColumns;
+        var name = TextCells.Truncate(node.Item.Name, limit - nameColumn);
+        if (!isCursor || node.Depth == 0)
+        {
+            var end = canvas.Write(row, nameColumn, name, isCursor ? Colors.Highlight : nameStyle);
+            if (node.Item.Detail is { Length: > 0 } detail && end + 1 < limit)
+            {
+                canvas.Write(row, end + 1, TextCells.Truncate(detail, limit - end - 1), lineStyle);
+            }
+        }
+        else
+        {
+            // The bar pads short names.
+            var nameEnd = canvas.Write(row, nameColumn, name, Colors.Highlight);
+            var barEnd = Math.Min(limit, nameColumn + Math.Max(nameEnd - nameColumn, MinimumBarName) + 2);
+            canvas.Fill(new Rect(row, nameEnd, 1, Math.Max(0, barEnd - nameEnd)), ' ', Colors.Highlight);
+        }
+
+        // The node's own badge, at the right edge.
+        var mark = Model.Marks[node.Item.Path];
+        if (mark.Attention != Attention.None && canvas.Width > nameColumn)
+        {
+            canvas.Write(row, canvas.Width - 1, Badge(mark), Colors.For(mark.Attention));
+        }
+    }
+
+    /// <summary>
+    /// The connector cells of a line, each with the attention it carries: a
+    /// segment is heavy when it lies on the path from the root to a marked
+    /// node, in that mark's colour (the most severe one beyond it).
+    /// </summary>
+    private static List<(string Glyph, Attention Attention)> ConnectorCells(TreeNode node, AttentionPaths paths)
+    {
+        var cells = new List<(string, Attention)>(node.Depth * Indent);
+        for (var depth = 1; depth < node.Depth; depth++)
+        {
+            // An ancestor's column: its parent's line continues down to later siblings, if any.
+            var ancestor = node.AncestorAt(depth);
+            if (ancestor.IsLastChild)
+            {
+                cells.Add((" ", Attention.None));
+            }
+            else
+            {
+                var below = paths.After(ancestor);
+                cells.Add((below > Attention.None ? "┃" : "│", below));
+            }
+
+            cells.Add((" ", Attention.None));
+            cells.Add((" ", Attention.None));
+        }
+
+        if (node.Depth > 0)
+        {
+            var up = paths.FromOnward(node);
+            var right = paths.Within(node);
+            var down = node.IsLastChild ? Attention.None : paths.After(node);
+            cells.Add((Junction(node.IsLastChild, up > Attention.None, right > Attention.None, down > Attention.None), Max(up, right, down)));
+            var run = right > Attention.None ? "━" : node.State == NodeState.Loading ? "┄" : "─";
+            cells.Add((run, right));
+            cells.Add((run, right));
+        }
+
+        return cells;
+    }
+
+    private static Attention Max(Attention a, Attention b, Attention c) => (Attention)Math.Max((int)a, Math.Max((int)b, (int)c));
+
+    // Light/heavy box-drawing junctions by which arms are heavy.
+    private static string Junction(bool last, bool up, bool right, bool down) => (last, up, right, down) switch
+    {
+        (true, false, false, _) => "└",
+        (true, false, true, _) => "┕",
+        (true, true, false, _) => "┖",
+        (true, true, true, _) => "┗",
+        (false, false, false, false) => "├",
+        (false, false, false, true) => "┟",
+        (false, false, true, false) => "┝",
+        (false, false, true, true) => "┢",
+        (false, true, false, false) => "┞",
+        (false, true, false, true) => "┠",
+        (false, true, true, false) => "┡",
+        (false, true, true, true) => "┣",
+    };
+
+    /// <summary>
+    /// Per render: the most severe mark within each node's subtree, so a
+    /// line segment knows whether a marked node lies beyond it.
+    /// </summary>
+    private sealed class AttentionPaths
+    {
+        private readonly Dictionary<TreeNode, Attention> _within = [];
+
+        public AttentionPaths(TreeModel model, TreeMarks marks)
+        {
+            foreach (var (path, mark) in marks.All)
+            {
+                for (var node = model.Find(path); node is not null; node = node.Parent)
+                {
+                    if (_within.TryGetValue(node, out var known) && known >= mark.Attention)
+                    {
+                        break;
+                    }
+
+                    _within[node] = mark.Attention;
+                }
+            }
+        }
+
+        /// <summary>The most severe mark on the node or below it.</summary>
+        public Attention Within(TreeNode node) => _within.GetValueOrDefault(node);
+
+        /// <summary>The most severe mark on this node, a later sibling, or below them: the parent's line reaches them through this row.</summary>
+        public Attention FromOnward(TreeNode node) => Siblings(node, includeSelf: true);
+
+        /// <summary>The most severe mark on a later sibling or below it: the parent's line continues past this node to reach it.</summary>
+        public Attention After(TreeNode node) => Siblings(node, includeSelf: false);
+
+        private Attention Siblings(TreeNode node, bool includeSelf)
+        {
+            if (node.Parent is not { } parent || Within(parent) == Attention.None)
+            {
+                return Attention.None;
+            }
+
+            var result = Attention.None;
+            var children = parent.Children;
+            for (var i = children.Count - 1; i >= 0; i--)
+            {
+                var child = children[i];
+                if (child == node)
+                {
+                    return includeSelf ? (Attention)Math.Max((int)result, (int)Within(child)) : result;
+                }
+
+                result = (Attention)Math.Max((int)result, (int)Within(child));
+            }
+
+            return result;
+        }
     }
 
     private void EnsureVisible()

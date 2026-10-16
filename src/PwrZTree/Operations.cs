@@ -81,15 +81,34 @@ public sealed class Operations
             .Select(p => DriveSpec.Of(_session, p)).OfType<DriveSpec>()
             .DistinctBy(d => d.Name, StringComparer.OrdinalIgnoreCase)
             .ToList();
-        var touched = touchesSources ? ParentsOf(paths) : [];
+        // Busy from the start, refreshed at the end: where it writes, and where it takes from.
+        var busy = touchesSources ? ParentsOf(paths) : [];
+        if (destination is not null && ContainerOf(destination) is { } target)
+        {
+            busy.Add(target);
+        }
         object?[] arguments = destination is null ? [paths.ToArray()] : [paths.ToArray(), destination];
         var label = destination is null ? $"{name} {string.Join(", ", paths)}" : $"{name} → {destination}";
 
         // No ConfigureAwait(false): registering needs the user's thread again.
         var job = await _jobs.StartAsync(label, script, arguments, drives, cancellationToken);
         ThreadJobs.Register(_session, job);
-        _live?.Follow(job, touched);
+        _live?.Follow(job, busy);
         return job;
+    }
+
+    // The destination itself when it is an existing container, else the container it will be created in.
+    private string? ContainerOf(string destination)
+    {
+        var path = _session.InvokeProvider.Item.Exists(destination, force: true, literalPath: true)
+            ? destination
+            : _session.Path.ParseParent(destination, string.Empty);
+        return path.Length == 0
+            ? null
+            : _session.InvokeProvider.Item.Get([path], force: true, literalPath: true)
+                .Where(item => item.Properties["PSIsContainer"]?.Value is true)
+                .Select(item => item.Properties["PSPath"]?.Value as string)
+                .FirstOrDefault();
     }
 
     private List<string> ParentsOf(IEnumerable<string> paths) =>

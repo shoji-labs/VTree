@@ -198,6 +198,9 @@ public sealed class TreeModel
     /// <summary>How siblings are sorted.</summary>
     public IComparer<TreeItem> Order { get; }
 
+    /// <summary>What nodes ask of the user's attention (changed, busy, failed), keyed by path.</summary>
+    public TreeMarks Marks { get; } = new();
+
     /// <summary>Raised after every change.</summary>
     public event EventHandler<TreeChangedEventArgs>? Changed;
 

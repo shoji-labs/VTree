@@ -266,6 +266,108 @@ public class TreeViewTests
     }
 
     [Fact]
+    public async Task The_path_to_a_marked_node_is_heavy_and_its_badge_at_the_right_edge()
+    {
+        var view = await LoggedView();
+        view.MoveTo(view.Model.Find("Z:/src")!);
+        view.Model.Marks.Set("Z:/build/bin/Debug", new TreeMark(Attention.Busy));
+        var s = Draw(view);
+
+        Assert.Equal(" ┠──.config", s.RowText(1).TrimEnd());     // the root's line passes through
+        Assert.Equal(" ┠──archive", s.RowText(2).TrimEnd());
+        Assert.Equal(" ┃  ├──2024", s.RowText(3).TrimEnd());
+        Assert.Equal(" ┃  └──2025", s.RowText(4).TrimEnd());
+        Assert.Equal(" ┡━━build", s.RowText(5).TrimEnd());       // into build, light on towards src
+        Assert.Equal(" │  ┗━━bin", s.RowText(6).TrimEnd());
+        Assert.StartsWith(" │     ┡━━Debug", s.RowText(7));
+        Assert.Equal(" │     └──Release", s.RowText(8).TrimEnd());
+        Assert.Equal("+└──src", s.RowText(9).TrimEnd());
+
+        var busy = view.Colors.Busy.Foreground;
+        Assert.Equal(busy, s.StyleAt(5, 1).Foreground);
+        Assert.Equal(busy, s.StyleAt(7, 8).Foreground);
+        Assert.Equal(view.Colors.Normal.Foreground, s.StyleAt(8, 7).Foreground);
+        Assert.Equal("⠋", s.RowText(7)[^1..]);                     // spinner frame 0, last column
+        Assert.Equal(busy, s.StyleAt(7, 39).Foreground);
+        Assert.Equal(' ', s.RowText(5)[^1]);                       // only the marked node has a badge
+    }
+
+    [Fact]
+    public async Task A_shared_segment_takes_the_most_severe_mark_beyond_it()
+    {
+        var view = await LoggedView();
+        view.Model.Marks.Set("Z:/build/bin/Debug", new TreeMark(Attention.Busy));
+        view.Model.Marks.Set("Z:/archive/2024", new TreeMark(Attention.Error));
+        var s = Draw(view);
+
+        Assert.Equal(view.Colors.Error.Foreground, s.StyleAt(1, 1).Foreground);  // .config row: both are beyond
+        Assert.Equal(view.Colors.Error.Foreground, s.StyleAt(2, 1).Foreground);  // into archive
+        Assert.Equal(view.Colors.Busy.Foreground, s.StyleAt(3, 1).Foreground);   // past archive, only build is left
+        Assert.Equal(" ┣━━archive", s.RowText(2).TrimEnd());
+        Assert.Equal("!", s.RowText(3)[^1..]);
+    }
+
+    [Fact]
+    public async Task Badges_show_progress_in_eighths_change_and_spinner_frames()
+    {
+        var view = await LoggedView();
+        Assert.Equal("▅", view.Badge(new TreeMark(Attention.Busy, 0.5)));
+        Assert.Equal("█", view.Badge(new TreeMark(Attention.Busy, 1.0)));
+        Assert.Equal("∆", view.Badge(new TreeMark(Attention.Changed)));
+        view.Frame = 11;
+        Assert.Equal("⠙", view.Badge(new TreeMark(Attention.Busy)));
+        view.Glyphs = TreeGlyphs.Ascii;
+        Assert.Equal("*", view.Badge(new TreeMark(Attention.Changed)));
+    }
+
+    [Fact]
+    public async Task A_node_being_read_has_a_dashed_run()
+    {
+        var source = new FakeTreeSource().Dir("Z:", "big", "small");
+        var model = new TreeModel(source, FakeTreeSource.Item("Z:"));
+        await model.LogAsync(model.Root);
+        var gate = source.Gates["Z:/big"] = new TaskCompletionSource<bool>();
+        var load = model.LogAsync(model.Root.Children[0]);
+        var view = new TreeView(model) { Bounds = new Rect(0, 0, 3, 20) };
+
+        var s = Draw(view);
+        gate.SetResult(true);
+        await load;
+
+        Assert.Equal("+├┄┄big", s.RowText(1).TrimEnd());   // still unlogged: ZTW's + marker, and dashes while reading
+        Assert.Equal("+└──small", s.RowText(2).TrimEnd());
+    }
+
+    [Fact]
+    public async Task Long_names_stop_before_the_badge_and_nothing_is_drawn_past_the_view()
+    {
+        var source = new FakeTreeSource().Dir("Z:", "a-very-long-folder-name-indeed", "日本語のフォルダ名前");
+        var model = new TreeModel(source, FakeTreeSource.Item("Z:"));
+        await model.LogAsync(model.Root);
+        model.Marks.Set("Z:/a-very-long-folder-name-indeed", new TreeMark(Attention.Changed));
+        var screen = new Screen(5, 40, new UiThread());
+        var left = screen.Add(new Fill('L') { Bounds = new Rect(0, 0, 5, 10) });
+        var view = screen.Add(new TreeView(model) { Bounds = new Rect(0, 10, 4, 20) });
+        var right = screen.Add(new Fill('R') { Bounds = new Rect(0, 30, 5, 10) });
+        view.MoveTo(model.Root.Children[0]);
+        var s = new Surface(5, 40);
+
+        screen.Render(s);
+
+        Assert.Equal("LLLLLLLLLL+┡━━a-very-long-fo…∆RRRRRRRRRR", s.RowText(1));   // unlogged +, heavy to its mark
+        Assert.Equal("LLLLLLLLLL+└──日本語のフォル… RRRRRRRRRR", s.RowText(2));     // wide: 7 characters, 14 cells + …
+        Assert.All(Enumerable.Range(0, 5), r => Assert.Equal(new string('L', 10), s.RowText(r)[..10]));
+        Assert.All(Enumerable.Range(0, 5), r => Assert.Equal(new string('R', 10), s.RowText(r)[^10..]));
+        Assert.Equal(view.Colors.Highlight.Background, s.StyleAt(1, 28).Background);  // the bar ends before the badge
+        Assert.NotEqual(view.Colors.Highlight.Background, s.StyleAt(1, 29).Background);
+    }
+
+    private sealed class Fill(char c) : Element
+    {
+        public override void Render(Canvas canvas) => canvas.Fill(new Rect(0, 0, canvas.Height, canvas.Width), c, Style.Colors(Color.White, Color.Black));
+    }
+
+    [Fact]
     public async Task On_the_root_the_bar_spans_the_line()
     {
         var view = await LoggedView();
@@ -499,26 +601,107 @@ public class TreeControllerTests
         Assert.Equal(NodeState.Logged, view.Model.Find("Z:/build")!.State);
     }
 
+    private static void ClickAt(Screen screen, MouseButton button, int row, int column = 10)
+    {
+        screen.Dispatch(new MouseInput(MouseAction.Press, button, row, column));
+        screen.Dispatch(new MouseInput(MouseAction.Release, button, row, column));
+    }
+
     [Fact]
-    public async Task Double_click_activates_and_right_click_only_selects()
+    public async Task Double_click_expands_and_collapses_a_folder()
     {
         var (screen, view, controller, _) = await Setup();
         var activated = 0;
         controller.Activated += (_, _) => activated++;
+        // Rows on screen: 1 Z:, 2 archive, 3 2024, 4 2025, 5 build, 6 src
+        var archive = view.Model.Find("Z:/archive")!;
+        var build = view.Model.Find("Z:/build")!;
 
-        void ClickAt(MouseButton b, int row)
-        {
-            screen.Dispatch(new MouseInput(MouseAction.Press, b, row, 10));
-            screen.Dispatch(new MouseInput(MouseAction.Release, b, row, 10));
-        }
+        ClickAt(screen, MouseButton.Left, 5);
+        ClickAt(screen, MouseButton.Left, 5);              // unlogged: read and expand
+        Assert.Equal(NodeState.Logged, build.State);
 
-        ClickAt(MouseButton.Right, 2);                     // archive (logged)
-        Assert.Equal("archive", view.Cursor.Item.Name);
+        ClickAt(screen, MouseButton.Left, 2);
+        ClickAt(screen, MouseButton.Left, 2);              // expanded: collapse
+        Assert.True(archive.IsCollapsed);
+        Assert.Equal(["Z:", "archive", "build", "bin", "src"], view.Model.Rows.Select(r => r.Item.Name));
+
+        ClickAt(screen, MouseButton.Left, 1);              // a click elsewhere: the next two are a new double-click
+        ClickAt(screen, MouseButton.Left, 2);
+        ClickAt(screen, MouseButton.Left, 2);              // collapsed: expand
+        Assert.False(archive.IsCollapsed);
         Assert.Equal(0, activated);
+    }
 
-        ClickAt(MouseButton.Left, 2);
-        ClickAt(MouseButton.Left, 2);
-        Assert.Equal(1, activated);
+    [Fact]
+    public async Task A_double_click_on_the_marker_toggles_once()
+    {
+        var (screen, view, _, _) = await Setup();
+        var archive = view.Model.Find("Z:/archive")!;
+
+        ClickAt(screen, MouseButton.Left, 2, column: 1);  // the marker column (screen col 1 = view col 0)
+        Assert.True(archive.IsCollapsed);
+        ClickAt(screen, MouseButton.Left, 2, column: 1);  // second click of a double-click
+        Assert.True(archive.IsCollapsed);
+    }
+
+    [Fact]
+    public async Task Right_click_asks_for_a_context_menu_where_clicked()
+    {
+        var (screen, view, controller, _) = await Setup();
+        TreeContextEventArgs? asked = null;
+        controller.ContextRequested += (_, e) => asked = e;
+
+        ClickAt(screen, MouseButton.Right, 2, column: 12);
+
+        Assert.Equal("archive", view.Cursor.Item.Name);
+        Assert.Same(view.Cursor, asked!.Node);
+        Assert.Equal((2, 12), (asked.Row, asked.Column));
+    }
+
+    [Fact]
+    public async Task A_right_click_opens_the_menu_and_changes_nothing_else()
+    {
+        var (screen, view, controller, _) = await Setup();
+        ContextMenu? menu = null;
+        controller.ContextRequested += (_, e) => (menu = new ContextMenu(controller.MenuFor(e.Node))).Show(screen, e.Row, e.Column);
+        var archive = view.Model.Find("Z:/archive")!;
+
+        ClickAt(screen, MouseButton.Right, 2, column: 12);
+
+        Assert.True(menu!.IsOpen);
+        Assert.Same(menu, screen.Focus.Focused);
+        Assert.False(archive.IsCollapsed);
+        Assert.Equal(new Rect(2, 12, 6, menu.Bounds.Width), menu.Bounds);
+    }
+
+    [Fact]
+    public async Task Shift_F10_asks_for_it_at_the_cursor_name()
+    {
+        var (screen, view, controller, _) = await Setup();
+        TreeContextEventArgs? asked = null;
+        controller.ContextRequested += (_, e) => asked = e;
+        screen.Dispatch(Key(KeyCode.Down));                // archive: view row 1, name at view column 4
+
+        screen.Dispatch(Key(KeyCode.F10, KeyModifiers.Shift));
+
+        Assert.Equal((2, 5), (asked!.Row, asked.Column));
+    }
+
+    [Fact]
+    public async Task The_tree_menu_toggles_and_names_its_keys()
+    {
+        var (_, view, controller, _) = await Setup();
+        var archive = view.Model.Find("Z:/archive")!;
+
+        var menu = controller.MenuFor(archive);
+
+        Assert.Equal(["Collapse", "Log branch", "Re-log", "Release"], menu.Select(m => m.Label));
+        Assert.Equal(['*', '+', '-'], menu.Skip(1).Select(m => m.Key!.Value));
+        menu[0].Invoke!();
+        Assert.True(archive.IsCollapsed);
+        Assert.Equal("Expand", controller.MenuFor(archive)[0].Label);
+        Assert.False(controller.MenuFor(view.Model.Find("Z:/build")!)[3].IsEnabled);  // unlogged: nothing to release
     }
 
     [Fact]
