@@ -444,7 +444,7 @@ Right, Next, Previous, Accept, **Back**), routed as `Navigate`:
   failure raises `Failed` and leaves `$PWD` where it was.
 - **Reads run in a global runspace off the UI thread (decided
   2026-10-15, user: "use powershell spaces and have a global space off
-  thread").** `ProviderSpace.Global` is one runspace for the whole module,
+  thread"; to become a pool, see "Background work").** `ProviderSpace.Global` is one runspace for the whole module,
   with its own thread (`PSThreadOptions.ReuseThread`), running one pipeline
   at a time in arrival order; cancelling a read stops its pipeline.
   `ModuleLifetime` (`IModuleAssemblyCleanup`) closes it on `Remove-Module`.
@@ -464,6 +464,171 @@ Right, Next, Previous, Accept, **Back**), routed as `Navigate`:
   - Still open: state other than drives (variables, functions, `$PWD`) is
     not in the space; provider cmdlets do not need it.
 
+## Background work: PowerShell's own thread pool (decided 2026-10-15)
+
+User: "By default everything runs in the background space, including
+tagged groups", and "a proper thread pool native to PowerShell" (thread
+jobs, `Start-ThreadJob`).
+
+- **By default, everything runs off the UI thread**: provider reads (tree,
+  item list), operations (the command letters, Ctrl- acting on `$Tagged`,
+  cmdlets bound to keys), tag-by-spec. The UI thread only draws, dispatches
+  input, and touches the user's runspace for the quick things that must
+  happen there (`$PWD`, resolving a typed path, snapshotting a drive).
+- **Tagged groups too.** `$Tagged` is one live collection object, referenced
+  from the user's runspace and from every background runspace (a reference
+  to the same object, never a copy). So it must be thread-safe, and it raises
+  change events that the UI posts to its own thread.
+
+### Measured: sharing, transferring and forking runspaces (pwsh 7.6.6)
+
+Probes (re-run them on a new pwsh): `tools/Probe-Spaces.ps1`,
+`tools/Probe-SpacesCrossThread.ps1`, `tools/Probe-ThreadJobs.ps1`.
+
+| Question | Result |
+|---|---|
+| Live objects across runspaces | **Shared by reference.** `SessionStateProxy.SetVariable`, `$using:` and `-ArgumentList` hand over the same object (a `List` added to in a thread job was changed in the caller). Same process, so no serialization. |
+| Environment variables | Process-wide: shared automatically. |
+| `$PWD` | Per runspace. `Start-ThreadJob` copies the caller's location; a plain runspace starts at the process directory. |
+| Drives, functions, aliases, modules | Per runspace. A thread job sees none of the caller's (verified: no `New-PSDrive` drive, no global function). |
+| Two pipelines in one runspace | Not allowed ("Pipelines cannot be run concurrently"). One runspace = one thing at a time. |
+| `SessionStateProxy` while the runspace runs a pipeline | Throws ("Concurrent SessionStateProxy method calls are not allowed"). |
+| **Bound script blocks** | **Hazard.** A block created in runspace A and called from B (or from a pool thread) runs against **A's session state on the caller's thread**, concurrently with A's own pipeline, without marshalling and without a lock. A bound block that sets `$global:x` writes the *user's* global. Module functions do the same with their module's state. Never pass a user's script block into the pool: pass text, or `$sb.Ast.GetScriptBlock()` (unbound: binds where it runs). |
+| Moving a runspace to another thread | Not possible: with `ReuseThread` every pipeline runs on the runspace's own thread, whoever invokes it. Objects move, runspaces do not. |
+| **Forking** (a new runspace seeded from a live one) | No native API. Possible by building an `InitialSessionState` from the live session: global variables (values by reference), functions (by definition), aliases, modules (by path), then drives and location. About 400 ms in a bare session. It is a snapshot: it diverges immediately afterwards. |
+| `Start-ThreadJob` (Microsoft.PowerShell.ThreadJob 2.2.0) | A **process-wide queue**, `-ThrottleLimit` (2 → 2 running, 6 `NotStarted`). Each job gets a **new runspace and thread** (about 20 ms each when warm; the first takes ~390 ms because the module loads). Jobs are `Job2`s: visible in `Get-Job`, with `Receive-Job`, `Wait-Job`, `Stop-Job`, and their `Progress` records kept on the job. Has `-InitializationScript`, `-StreamingHost`. |
+| `RunspacePool` | Reuses runspaces (8 tasks on a 1–4 pool used 4 runspaces); global state persists between uses of the same runspace. |
+| `ForEach-Object -Parallel` | A pool that reuses runspaces (`-UseNewRunspace` turns that off); `-AsJob`. |
+| Custom jobs | A cmdlet can add its own `Job2` to the session's repository (`PSCmdlet.JobRepository.Add`), so work that does not use `Start-ThreadJob` can still appear in `Get-Job`. |
+
+### Proposed shape (to be confirmed by the first slice)
+
+- **Operations are thread jobs.** The command letters and keys bound to
+  cmdlets start `Start-ThreadJob`, so every operation is a real PowerShell
+  job: `Get-Job` lists it, `Stop-Job` cancels it, `Receive-Job` returns its
+  objects, and its `Progress` stream feeds the status line and OSC 9;4. The
+  throttle is ThreadJob's own process-wide one, shared with the user's own
+  thread jobs.
+- **Each job is seeded with the shared state**: the drives it needs
+  (mirrored, as `DriveSpec` does today), `$Tagged` by reference, and the
+  location (ThreadJob copies `$PWD`).
+- **Reads stay in the global space** (`ProviderSpace.Global`, one
+  runspace, decided by the user over a `RunspacePool`): tree and item-list
+  reads are many small calls, where 20 ms of new runspace per thread job
+  would dominate. It is also where the shared state lives (mirrored
+  drives, `$Tagged`).
+- **The user's own functions and script blocks** (a key bound to a
+  function in their profile) are not in any background runspace. Open:
+  run those in the foreground (prompt focus), or fork per command (~400 ms),
+  or ship the function's definition text into the job.
+### Live views: the UI follows changes, no manual reload (design, 2026-10-15)
+
+User: a large copy runs in a job while the user looks at the folder it is
+changing. ZTW needs a manual re-log there; "we can do better, we can watch
+the file system or a pull model". The model is **one global space plus
+thread jobs**: the global space holds the shared state (mirrored drives,
+`$Tagged`) and does the reads; operations run as thread jobs.
+
+Three change sources, merged into one stream of "container X changed"
+(or "item Y added/removed"), from the most precise to the most general:
+
+1. **Our own jobs report what they touch (push, every provider).** The
+   operation cmdlets run with `-PassThru`, and their output stream is the
+   change feed: verified, `Copy-Item -Recurse -PassThru` in a thread job
+   emits each item as it is copied (the first after 42 ms), not at the end.
+   `Copy-Item`, `Move-Item`, `Rename-Item`, `New-Item` support `-PassThru`;
+   `Remove-Item` does not, so its inputs (known up front) are applied as
+   the job's progress advances and confirmed when it ends. The UI subscribes
+   to `job.Output.DataAdded`; it never calls `Receive-Job`, so the user's
+   own `Receive-Job` still sees everything.
+2. **Watching (push, FileSystem only).** A `FileSystemWatcher` on the
+   containers the UI shows (logged and visible), which works on Windows,
+   Linux (inotify) and macOS, and over SSH since it runs on the remote side.
+   This catches changes made outside PwrZTree (another program, a build,
+   the user's own `Copy-Item` at the prompt). Watching is not something a
+   provider cmdlet does, so it does not break rule 2; it is a FileSystem
+   feature that other providers lack. Its overflow event (too many changes)
+   falls back to a re-read. Network shares may not deliver events: the
+   pull model covers them.
+3. **Pulling (every provider).** Re-read what is on screen (the current
+   container's items, the visible expanded tree nodes) when a job touching
+   it ends, when the window regains focus, and on an idle timer with
+   backoff. Only visible containers, compared by name plus a cheap
+   signature (`LastWriteTime`, `Length` where the provider has them). Covers
+   Registry, Env:, Variable:, third-party providers and unreliable watches.
+   A provider plug-in may supply its own change source instead.
+
+Applying changes:
+- Events arrive on any thread; they are **coalesced per container** and
+  posted to the UI thread at a bounded rate (a few times a second during a
+  large copy, not once per file). The re-read runs in the global space.
+- The model **merges in place**, matched by path (as `TreeModel` re-logging
+  already does): subtrees, expansion and tags (`$Tagged`, keyed by
+  `PSPath`) survive. The cursor stays on its item; if that item went away,
+  it moves to the nearest neighbour, and `$PWD` follows (rule 4).
+- **Show that a container is being changed.** A tree row or item-list
+  header whose container is the target or source of a running job carries
+  that job's indicator (the same state colours as the jobs strip), so the
+  user sees *why* the list is moving. Newly arrived items may be marked
+  briefly.
+- Statistics (counts, bytes) update with the merges.
+
+Open:
+- **Job lists are per runspace** (verified): a thread job started inside
+  the global space is not in the user's `Get-Job` (not by name, Id or
+  InstanceId). There is no `Get-ThreadJob`; thread jobs are listed by
+  `Get-Job` (`PSJobTypeName` = `ThreadJob`). **Resolved:** start jobs in
+  the global space and add each job object to the user's repository
+  (`$PSCmdlet.JobRepository.Add`, from a cmdlet running in the user's
+  runspace); verified that `Get-Job` then shows it and `Receive-Job`
+  returns its output.
+- Watcher limits (Linux `max_user_watches`) when many containers are
+  logged: watch only visible ones, or each logged root recursively.
+### Jobs in the UI: indicators, maximise, drill in (requirement, 2026-10-15)
+
+User: "we need a nice way to have indications of running jobs, and a way
+to maximize a job and drill into it". Since background work is PowerShell
+jobs, the UI shows **the session's jobs** (`Get-Job`): PwrZTree's own and
+the user's (`Start-ThreadJob`, `Start-Job`, `-AsJob`), the same list.
+
+- **Indicators, always visible.** A compact jobs strip (in the statistics
+  panel or on a status line) shows the running count and, per job, name,
+  state, percent from its latest progress record, and elapsed time. It
+  updates live from job events (`StateChanged`, `Progress.DataAdded`),
+  posted to the UI thread, never by polling the user's runspace. Finished
+  jobs stay listed with their **result colour** (green done, orange
+  finished with warnings or errors in a non-terminating way, red failed or
+  stopped), using the same red/orange/green as OSC 9;4, until acknowledged
+  or removed.
+- **Tied to the console's progress indication.** Jobs are the single source
+  of the OSC 9;4 indicator (see "Progress and result colours"): the tab and
+  taskbar show the aggregate of all running jobs, so background work is
+  visible even while the user is in another window.
+  - running: state `1` at the average percent of the jobs that report one;
+    `3` (indeterminate) when none does;
+  - any job failed or stopped: `2` (red), kept until acknowledged;
+  - any finished with errors or warnings: `4` (orange), kept likewise;
+  - all succeeded: green (`1;100`), then cleared (`0`).
+  The jobs strip uses the same states and colours, so the console's
+  indicator and PwrZTree's always agree. A job that is maximised drives
+  the indicator alone while it is maximised.
+- **Maximise a job.** Selecting a job and maximising it gives it the
+  output region (or the whole UI area), like maximising the output pane:
+  its progress records as bars, and its output as it arrives. Restore
+  returns to the browsing layout; the job keeps running either way.
+- **Drill in.** A job opens to its streams, each its own view:
+  output objects, errors (`ErrorRecord`s with their details), warnings,
+  verbose, debug, information, progress, and child jobs (a parent job
+  drills into its children). Output objects can go straight to the
+  pipeline or to `$Tagged`, like items in the item list.
+- **Act on it** with the job cmdlets themselves: stop (`Stop-Job`),
+  wait, receive (`Receive-Job`, keeping or not), remove (`Remove-Job`).
+  Keys are rebindable like every other.
+- Reading a job's streams must not consume them: use the job's collections
+  (`$job.Output`, `.Error`, `.Progress`), not `Receive-Job`, so the user
+  can still `Receive-Job` at the prompt.
+- Open: where the strip lives in the ZTW layout, and whether a finished
+  job's output is kept after `Remove-Job`.
 ## The UI thread (design rule, 2026-10-14)
 
 One real thread owns the element tree: only it changes elements, moves
@@ -756,6 +921,9 @@ Rules:
   progress stream it reads (`PowerShell.Streams.Progress`), and renders the
   records in its own status area plus OSC 9;4 instead.
 - Reset to `0` on every exit path, like margins and mouse mode.
+- **The indicator is driven by jobs.** Every long operation is a job (see
+  "Background work"), and the indicator shows the aggregate of the running
+  jobs, as described in "Jobs in the UI".
 
 Sources: [Windows Terminal: progress bar sequences](https://learn.microsoft.com/en-us/windows/terminal/tutorials/progress-bar-sequences),
 [about_ANSI_Terminals (`UseOSCIndicator`)](https://learn.microsoft.com/en-us/powershell/module/microsoft.powershell.core/about/about_ANSI_Terminals).
@@ -975,7 +1143,7 @@ so `Set-Location .\app.db\Customers` works and `$PWD` follows the UI there.
 | `src/PwrZTree/` | The PowerShell module (net10.0, pwsh 7.6+): `PwrZTree.psd1`, provider-backed models (`ProviderTreeSource`), `$PWD` sync (`LocationSync`), later the session mode and cmdlet-running controllers. |
 | `tests/PwrZTree.Tests/` | Module tests against a real engine (`Microsoft.PowerShell.SDK`): FileSystem, PSDrives, Env:, Registry, `$PWD` and `LocationChangedAction`. |
 | `docs/spec/` | The functional spec, in our words. Source of truth for behaviour. |
-| `tools/` | Helper scripts and prototypes (driving ZTreeWin through wmux, scroll-region and library smoke tests). Exempt from the Vt rule. |
+| `tools/` | Helper scripts and prototypes (driving ZTreeWin through wmux, scroll-region and library smoke tests, runspace and thread-job probes). Exempt from the Vt rule. |
 | `reference/` | **Gitignored.** Manual extract and screen captures of ZTreeWin. |
 
 ## Commands
