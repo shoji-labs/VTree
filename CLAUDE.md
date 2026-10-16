@@ -135,6 +135,31 @@ one of them is wrong even if it works.
    text, help, binaries, or raw screen captures: they live in `reference/`,
    which is gitignored.
 
+## Nothing happens silently (design rule, 2026-10-15)
+
+User: "I want the user to always know what is going on." Every piece of
+work PwrZTree does, or sees happening, is visible while it happens and
+leaves a visible result:
+
+- **Background work is visible.** Every operation is a job in the user's
+  `Get-Job`, shown in the jobs strip and in the console's progress
+  indicator (OSC 9;4), from start to acknowledged result. A read that takes
+  noticeably long (logging a big branch, a slow network share or provider)
+  shows its own progress on the node or list it fills, instead of a frozen
+  or empty view.
+- **Changes are explained.** A list that changes under the cursor shows
+  which job (or outside change) is changing it, as in "Live views".
+- **Failures are never swallowed.** A failed read marks its node, a failed
+  location sync, mirroring or watcher setup says so in the status line,
+  and an operation that fails stays red until acknowledged. Errors keep
+  their `ErrorRecord`, reachable by drilling in.
+- **Waiting is visible.** If something cannot start yet (the job throttle
+  is full, the global space is busy with an earlier read), the UI shows it
+  as queued, not as nothing.
+- **Degraded features say so.** When a provider or terminal lacks
+  something (no watcher on this provider, so the view refreshes by
+  polling; no OSC 9;4; no mouse), the UI states it once, where it matters,
+  rather than silently behaving differently.
 ## Interaction model: a session mode, not a cmdlet
 
 PwrZTree is **not** a `Verb-Noun` command you run and that returns (no
