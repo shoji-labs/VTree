@@ -27,15 +27,15 @@ public sealed class Engine : IDisposable
     /// in the module: after an await, work resumes there, never on a pool
     /// thread (where the runspace's script blocks cannot run).
     /// </summary>
-    public Task OnUiThreadAsync(Func<Task> test)
-    {
-        _ui ??= UiThread.Start("Engine UI");
-        return _ui.InvokeAsync(() =>
+    public Task OnUiThreadAsync(Func<Task> test) =>
+        Ui.InvokeAsync(() =>
         {
             Runspace.DefaultRunspace = Runspace;
             return test();
         }).Unwrap();
-    }
+
+    /// <summary>The UI thread the tests run on (started on first use).</summary>
+    public UiThread Ui => _ui ??= UiThread.Start("Engine UI");
 
     public Runspace Runspace { get; }
 

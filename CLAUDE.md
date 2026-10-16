@@ -843,6 +843,46 @@ the user's (`Start-ThreadJob`, `Start-Job`, `-AsJob`), the same list.
   can still `Receive-Job` at the prompt.
 - Open: where the strip lives in the ZTW layout, and whether a finished
   job's output is kept after `Remove-Job`.
+### Operations as thread jobs, live tree (built 2026-10-16)
+
+The first slice of "Background work" and "Live views":
+
+| Class | Does |
+|---|---|
+| `Operations` | `CopyAsync` / `MoveAsync` / `RemoveAsync`: the real cmdlet (`Copy-Item -Recurse -PassThru`, `Move-Item -PassThru`, `Remove-Item -Recurse`) as a thread job. Called on the UI thread: snapshots drives and touched containers, starts the job off-thread, registers it, hands it to `LiveTree`. |
+| `ThreadJobs` | `StartAsync` runs `Start-ThreadJob` in the `ProviderSpace`; the job's script first re-creates the drives it needs (`DriveSpec` + the mirror script), then runs the work with its arguments by position. `Register` adds the job to the user's `Get-Job`. |
+| `LiveTree` | Follows a job: each output item's `PSParentPath` is a changed container (as it happens); containers changed without output (delete/move sources) are refreshed when the job ends. Coalesced per container (250 ms), posted to the UI thread, applied with `TreeModel.RefreshAsync` to logged nodes matched by `PSPath` (case-insensitive on Windows). Reads the job's collections, never `Receive-Job`. |
+| `ChangeCoalescer` | Thread-safe batching on a `TimeProvider` timer: the first change waits one interval, then one delivery; `Flush` delivers at once. |
+| `TreeModel.RefreshAsync` (Widgets) | Re-reads a logged node; leaves unlogged ones alone; a refresh asked for during a load runs once more after it (shared by further requests), so changes made during the read are not lost. |
+
+Verified by tests against a real engine: the job is a `ThreadJob` in the
+user's `Get-Job`, `Receive-Job` still returns all 7 copied items, a copied
+folder appears in the tree **while the job is still running**, delete and
+move update the tree, and a job on a user-created PSDrive gets that drive.
+
+Gotchas found:
+- **`Start-ThreadJob` is not in the Microsoft.PowerShell.SDK package, and
+  not on NuGet.** In a real pwsh it autoloads from `$PSHOME/Modules`. The
+  tests (`tests/PwrZTree.Tests/InstalledPwsh.cs`, a module initializer) have
+  the installed pwsh copy the module into the test output and put that copy
+  first on `PSModulePath`; CI runners have pwsh.
+- **A Store-installed pwsh lives under `WindowsApps`**, whose assemblies
+  only the packaged app may load: from the test host, loading
+  `Microsoft.PowerShell.ThreadJob.dll` there failed with "Access is denied".
+  pwsh itself can copy them.
+- **`pwsh -Command <text> <arg>` joins the extra arguments into the command
+  text**: `$args[0]` is not the argument. Embed values in the command.
+- **`$PSCmdlet` is null** when a `[CmdletBinding()]` script block is run
+  through `InvokeCommand.InvokeScript`; call it with `&` from a plain block.
+- **The space now throws on any error record.** A script-terminating error
+  (here: the module failing to load) used to come back as an empty result,
+  which `Single()` then reported as "Sequence contains no elements": a
+  silent failure. `ProviderSpace` raises the first `ErrorRecord` as a
+  `RuntimeException`.
+
+Not built yet: the view's marks (heavy paths, badges, the jobs strip, OSC
+9;4), job errors surfaced in the UI, watchers and pulling, `$Tagged` in
+jobs, prompt decorations.
 ## The UI thread (design rule, 2026-10-14)
 
 One real thread owns the element tree: only it changes elements, moves
@@ -1356,7 +1396,7 @@ so `Set-Location .\app.db\Customers` works and `$PWD` follows the UI there.
 | `src/PwrZTree.Widgets/` | The UI component (net8.0 + net10.0): element tree, input dispatch, `LogicalFocus`, `UiThread`, views. No PowerShell, never writes to the terminal. |
 | `tests/PwrZTree.Widgets.Tests/` | xUnit tests for the element tree, routing, focus and the UI thread, plus the layering check. |
 | `src/PwrZTree/` | The PowerShell module (net10.0, pwsh 7.6+): `PwrZTree.psd1`, provider-backed models (`ProviderTreeSource`), `$PWD` sync (`LocationSync`), later the session mode and cmdlet-running controllers. |
-| `tests/PwrZTree.Tests/` | Module tests against a real engine (`Microsoft.PowerShell.SDK`): FileSystem, PSDrives, Env:, Registry, `$PWD` and `LocationChangedAction`. |
+| `tests/PwrZTree.Tests/` | Module tests against a real engine (`Microsoft.PowerShell.SDK`): FileSystem, PSDrives, Env:, Registry, `$PWD` and `LocationChangedAction`, thread-job operations and the live tree. |
 | `docs/spec/` | The functional spec, in our words. Source of truth for behaviour. |
 | `tools/` | Helper scripts and prototypes (driving ZTreeWin through wmux, scroll-region and library smoke tests, runspace and thread-job probes, status-glyph measurements). Exempt from the Vt rule. |
 | `reference/` | **Gitignored.** Manual extract and screen captures of ZTreeWin. |

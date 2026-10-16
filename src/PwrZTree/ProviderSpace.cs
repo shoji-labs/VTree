@@ -116,6 +116,15 @@ public sealed class ProviderSpace : IDisposable
         {
             var results = await ps.InvokeAsync().ConfigureAwait(false);
             cancellationToken.ThrowIfCancellationRequested();
+
+            // Nothing fails silently: a script-terminating error (or any error
+            // record) comes back as an exception, not as an empty result.
+            if (ps.Streams.Error.Count > 0)
+            {
+                var error = ps.Streams.Error[0];
+                throw new RuntimeException(error.ToString(), error.Exception, error);
+            }
+
             return [.. results];
         }
         catch (PipelineStoppedException) when (cancellationToken.IsCancellationRequested)
@@ -126,7 +135,7 @@ public sealed class ProviderSpace : IDisposable
 
     // Creates the drive, or re-creates it when its provider or root changed.
     // The provider's module is imported first when the provider is missing.
-    private const string MirrorScript = """
+    internal const string MirrorScript = """
         param($Name, $Provider, $Root, $Description, $Credential, $Module)
         $existing = Get-PSDrive -Name $Name -ErrorAction Ignore
         if ($existing -and $existing.Provider.Name -eq $Provider -and $existing.Root -eq $Root) { return }
@@ -171,6 +180,9 @@ public sealed record DriveSpec(
             credential,
             provider.Module?.Path);
     }
+
+    // For splatting into the mirror script inside a job.
+    internal System.Collections.Hashtable ToHashtable() => new(Parameters(), StringComparer.OrdinalIgnoreCase);
 
     internal Dictionary<string, object?> Parameters() => new()
     {

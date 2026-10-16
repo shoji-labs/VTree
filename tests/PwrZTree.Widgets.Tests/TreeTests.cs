@@ -111,6 +111,43 @@ public class TreeModelTests
     }
 
     [Fact]
+    public async Task A_refresh_during_a_load_reads_once_more_afterwards()
+    {
+        var source = Sample();
+        var gate = source.Gates["Z:"] = new TaskCompletionSource<bool>();
+        var model = new TreeModel(source, FakeTreeSource.Item("Z:"));
+        var load = model.LogAsync(model.Root);
+
+        var refresh = model.RefreshAsync(model.Root);
+        Assert.Same(refresh, model.RefreshAsync(model.Root));  // requests meanwhile share the extra read
+        source.Dir("Z:", "src", "new");                        // changed while the first read ran
+        gate.SetResult(true);
+        await load;
+        await refresh;
+
+        Assert.Equal(["Z:", "Z:"], source.Calls);
+        Assert.Equal(["new", "src"], model.Root.Children.Select(c => c.Item.Name));
+    }
+
+    [Fact]
+    public async Task Refreshing_rereads_a_logged_node_and_leaves_an_unlogged_one_alone()
+    {
+        var source = Sample();
+        var model = new TreeModel(source, FakeTreeSource.Item("Z:"));
+        await model.LogAsync(model.Root);
+        var archive = model.Find("Z:/archive")!;
+
+        source.Dir("Z:", "archive", "new");
+        await model.RefreshAsync(model.Root);
+        await model.RefreshAsync(archive);
+
+        Assert.Equal(["archive", "new"], model.Root.Children.Select(c => c.Item.Name));
+        Assert.Same(archive, model.Root.Children[0]);
+        Assert.Equal(NodeState.Unlogged, archive.State);
+        Assert.DoesNotContain("Z:/archive", source.Calls);
+    }
+
+    [Fact]
     public async Task Failures_are_recorded_on_the_node_not_thrown()
     {
         var source = Sample();

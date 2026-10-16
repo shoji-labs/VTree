@@ -108,6 +108,8 @@ public sealed class TreeNode
 
     internal Task? LoadTask { get; set; }
 
+    internal Task? PendingRefresh { get; set; }
+
     /// <summary>Whether this node is inside <paramref name="ancestor"/>'s subtree.</summary>
     public bool IsDescendantOf(TreeNode ancestor)
     {
@@ -226,6 +228,24 @@ public sealed class TreeModel
         return node.LoadTask;
     }
 
+    /// <summary>
+    /// Re-reads a node because its children changed (live views). An unlogged
+    /// node is left alone: none of its children are shown. A refresh asked for
+    /// while the node is loading runs once more after that load, so a change
+    /// made during the read is not missed; further requests meanwhile share
+    /// that one extra read.
+    /// </summary>
+    public Task RefreshAsync(TreeNode node)
+    {
+        ArgumentNullException.ThrowIfNull(node);
+        return node.State switch
+        {
+            NodeState.Unlogged => Task.CompletedTask,
+            NodeState.Loading when node.LoadTask is { } running => node.PendingRefresh ??= RefreshAfterAsync(node, running),
+            _ => LogAsync(node),
+        };
+    }
+
     /// <summary>Logs a node and, recursively, its whole branch (ZTW <c>*</c>).</summary>
     public async Task LogBranchAsync(TreeNode node)
     {
@@ -271,6 +291,16 @@ public sealed class TreeModel
 
     /// <summary>The logged node with this path, or null.</summary>
     public TreeNode? Find(string path) => Find(Root, path);
+
+    private async Task RefreshAfterAsync(TreeNode node, Task running)
+    {
+        await running; // No ConfigureAwait(false): the model is mutated on the caller's (UI) context.
+        node.PendingRefresh = null;
+        if (node.State == NodeState.Logged)
+        {
+            await LogAsync(node);
+        }
+    }
 
     private async Task LoadCoreAsync(TreeNode node, CancellationTokenSource cancellation)
     {
