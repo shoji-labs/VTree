@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.7.0](https://github.com/HomeOps/PwrZTree/compare/v0.6.0...v0.7.0) (2026-10-16)
+
+
+### Features
+
+* ZTreeWin's screen and an information panel from PowerShell's list views ([#19](https://github.com/HomeOps/PwrZTree/issues/19)) ([0d6e8e0](https://github.com/HomeOps/PwrZTree/commit/0d6e8e0cc0ea7ae4eca9807ee9ec2b27d148b881))
+
 ## [0.6.0](https://github.com/HomeOps/PwrZTree/compare/v0.5.0...v0.6.0) (2026-10-16)
 
 
