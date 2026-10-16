@@ -1,5 +1,13 @@
 # Changelog
 
+## [0.12.0](https://github.com/HomeOps/PwrZTree/compare/v0.11.0...v0.12.0) (2026-10-16)
+
+
+### Features
+
+* E edits with ef, and the editor runs in a terminal pane ([#30](https://github.com/HomeOps/PwrZTree/issues/30)) ([01905dc](https://github.com/HomeOps/PwrZTree/commit/01905dcbada57aceb3dd0c4646682a1b69b99b09))
+* eXecute is a console in a terminal pane; programs run inside it ([#32](https://github.com/HomeOps/PwrZTree/issues/32)) ([978bd49](https://github.com/HomeOps/PwrZTree/commit/978bd4987cb788788c8a6f2148db978283b1858d))
+
 ## [0.11.0](https://github.com/HomeOps/PwrZTree/compare/v0.10.0...v0.11.0) (2026-10-16)
 
 
