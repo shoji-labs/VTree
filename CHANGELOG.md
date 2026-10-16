@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.8.0](https://github.com/HomeOps/PwrZTree/compare/v0.7.0...v0.8.0) (2026-10-16)
+
+
+### Features
+
+* file window with ZTreeWin's display formats ([#21](https://github.com/HomeOps/PwrZTree/issues/21)) ([ce057ce](https://github.com/HomeOps/PwrZTree/commit/ce057ce512c2accebb900bffc8b161c69c394877))
+
 ## [0.7.0](https://github.com/HomeOps/PwrZTree/compare/v0.6.0...v0.7.0) (2026-10-16)
 
 
