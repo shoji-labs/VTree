@@ -437,6 +437,168 @@ Right, Next, Previous, Accept, **Back**), routed as `Navigate`:
 - Demo: `pwsh -NoProfile -File tools\Show-TreeDemo.ps1 Z:\` (a
   prototype host: UiThread, input reader thread → `Post`, render on `Idle`).
 
+## Status marks: every cell counts (research, 2026-10-15)
+
+User: screen space is precious; find Unicode characters for a changed
+folder, a changed file, a changed subfolder, an active job, an error in one
+file, ..., "ideally integrate with the arrows of the treeview"; and in a
+git repository, show how each file and folder changed, "kind of like VS
+Code and oh-my-posh". Measured with `tools/Measure-StatusGlyphs.ps1`
+(Unicode 18.0 data, installed fonts) and by printing each glyph in a
+ConPTY session through wmux.
+
+### What makes a glyph safe
+
+| Check | Finding |
+|---|---|
+| Width in ConPTY | 219 of 223 candidates take one cell; exactly the four East-Asian-Wide emoji (`⚡ ⌛ ⏳ ⌚`) take two. |
+| Emoji property | Avoid any character with the Emoji property (`▶ ◀ ▪ ▫ ◼ ◻ ✔ ✳ ‼ ⁉ ⚠ ⏱`): terminals may draw them as two-cell colour emoji (always so with VS16). |
+| Ambiguous width (EAW `A`) | Box drawing, `● ○ ■ □ ▲ ▼ • · ← ↑ → ↓ ×` are ambiguous: one cell in Western setups, two in CJK-configured terminals. The tree already depends on box drawing, so this adds no new risk. |
+| Box drawing, block elements | **Windows Terminal draws them itself** (`font.builtinGlyphs`, on by default), pixel-perfect and joined across cells, whatever the font; so do Kitty, WezTerm, Ghostty, foot. Heavy, double, dashed and mixed light/heavy junctions are in Cascadia and Consolas; Lucida Console and Courier New lack heavy and dashed. |
+| Font coverage | In all of Cascadia Mono, Consolas, Lucida Console, Courier New: `○ • ∙ · ■ ▲ ▼ ► ◄ † ‡ § ¶ × ! ¡ ← ↑ → ↓ ∆ ± ≠ ≈ ▄ ▌ █ ░ ▒ ▓`, light and double box lines. Cascadia (and Nerd Fonts) also: `◐◑◒◓ ◴◵◶◷`, braille `⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏`, eighth blocks `▁▂▃▄▅▆▇`, `✓ ⨯ ⇡ ⇣`. Missing nearly everywhere: `✗ ✘ ↻ ⟳ ⧖ ★ ※ ⊗`. |
+
+### Proposed scheme (mockups sent 2026-10-15; to be confirmed)
+
+**1. The tree's connectors carry the path.** A node needing attention
+(changed, error, job, git change) is reached by a **heavy** line from the
+root: every rail and junction on the way is heavy (`┃ ┠ ┣ ┗ ━`), coloured
+by the most severe state below (red error > cyan job > yellow change >
+git colour). Zero extra columns, and it is drawn by the terminal itself.
+Light connectors (`│ ├ └ ─`) mean nothing to see. **Dashed** (`┄ ┆`)
+means not known yet: still reading, queued, or stale (pull pending).
+
+**2. One badge cell at the window's right edge** (next to the scrollbar),
+as VS Code does, says *what*. A mark right before the name was tried and
+rejected in the mockup: it reads as part of the name (`Msrc`, `!core`).
+
+| Badge | Meaning | Colour |
+|---|---|---|
+| `∆` | changed since the user last looked (live) | yellow |
+| `+` | new (live) | yellow |
+| `-` | removed (live; the row fades, then goes) | grey |
+| `!` | error here (failed read or operation); also git conflict | red |
+| spinner `⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏` | a job is working here, no percent known | cyan |
+| `▁▂▃▄▅▆▇█` | a job is working here, percent known: one cell, eighths | cyan |
+| `┄` | queued / still reading | grey |
+| git letter | as below | git colour |
+
+The item list has no connectors, so its badge cell is the first column
+(before the name), one cell.
+
+**3. Git state, like VS Code, with oh-my-posh's summary.**
+- Per item: VS Code's letters and colour roles (from its git extension:
+  `M` modified, `A` added, `D` deleted, `R` renamed, `C` copied, `T` type
+  changed, `U` untracked, `I` ignored, `!` conflict), and the **name** in
+  that colour, as VS Code's explorer does. Staged and unstaged use
+  different colours (VS Code's `stageModified` vs `modified`). Folders take
+  the colour of the most significant change inside, with the heavy path.
+- Per repository (the root of the repo in the tree, or a status line):
+  oh-my-posh's form, branch then `↑ahead ↓behind` (`≡` in sync, `≢` no
+  upstream), and counts `+added ~modified -deleted ?untracked xunmerged`,
+  working and staged.
+- Source: the `git` CLI (`git status --porcelain=v2 -z --branch`), as
+  oh-my-posh and posh-git do, in the background (a job, rule "Nothing
+  happens silently"), refreshed when the index or a watched file changes.
+  No libgit2 dependency.
+- It is a **plug-in** ("Decorators" below), not core: git is a FileSystem
+  concept, and other providers get nothing.
+
+**Priority when one cell must show several states:** error > job >
+live change > git. The name colour keeps the git state visible meanwhile.
+Colour is never the only signal: each state has its own shape.
+
+**Fallbacks.** A glyph set is data (like the keymap): Unicode (default),
+and ASCII for fonts or terminals without it (`=` heavy, `.` dashed, `|/-\`
+spinner, `%` digits). Nerd Font icons may be an optional set, never the
+default (not installed everywhere, and private-use code points).
+
+**Two-cell characters are allowed when the fit is clearly better** (user,
+2026-10-15), with rules:
+- Only characters that are wide **everywhere**: East Asian Width `W`
+  with `Emoji_Presentation` (e.g. `⏳`). Never a text-default emoji
+  (`⚠`, `✔`, `▶`): terminals disagree on whether those take one cell or
+  two, which breaks alignment.
+- The Surface already places wide characters (right half = `""`), but
+  `CellWidth` is a small hand table (its TODO). Before any wide mark ships,
+  generate it from `EastAsianWidth.txt` + `emoji-data.txt` so PwrZTree's
+  idea of a width matches the terminal's.
+- A wide mark makes the badge two cells, so it is a per-glyph-set choice
+  (the ASCII and narrow sets stay one cell).
+
+**Running jobs are the mark the user likes** (2026-10-15): keep the
+spinner (no percent) and the eighth-block percent in one cell, on the
+heavy cyan path from the root; consider `⏳` in a wide set.
+
+### Folders decorated by oh-my-posh (measured 2026-10-15)
+
+The user asked whether a folder's presentation can come from oh-my-posh or
+the prompt function. **oh-my-posh: yes.** `oh-my-posh print primary
+--pwd <folder> --config <cfg> --shell pwsh --escape=false` renders a
+prompt for any folder without changing location (oh-my-posh 29.2.0):
+
+| Folder | Time | Output (a git-only config) |
+|---|---|---|
+| a repo, clean | 84 ms | `docs/status-glyphs ≡` (truecolor SGR) |
+| a repo, one untracked file | 66 ms | `fix/legacy-hidden-desktop ≡ ~?1` |
+| not a repo | 36 ms | empty |
+
+- **`POSH_SESSION_ID` must be unset for the call**: while it is set (it is,
+  in a session where oh-my-posh is initialised), oh-my-posh ignores
+  `--config` and renders the session's cached theme.
+- PwrZTree would ship a small **folder config** (git segment, and any
+  segment that makes sense per folder: node/.NET project version,
+  terraform workspace, ...). Better still, build it from the user's own
+  theme (`oh-my-posh config export`), taking their segment templates,
+  icons and colours, so the tree looks like their prompt.
+- Cost: a process per folder, so it runs in the background (a job),
+  only for visible folders, cached per folder, invalidated by the same
+  change sources as "Live views". Shown as the folder's right-side
+  decoration, truncated to the space available.
+- Its output has truecolor SGR, OSC 8 hyperlinks and an OSC 0 title, and
+  Nerd Font private-use icons. Needs an **SGR text parser in the Vt layer**
+  (styled runs into the Surface; OSC dropped, hyperlinks maybe later).
+  PUA icons are East Asian Width `A`; acceptable because the user's prompt
+  already relies on their font having them.
+- Optional and degrades cleanly: no oh-my-posh, no decoration (the
+  built-in git decorator still works).
+
+**The user's own `prompt` function, per folder: `Push-Location`, call
+`prompt`, `Pop-Location`** (user, 2026-10-15: "simpler, just pushd then
+change pwd and finally popd"). Works with any prompt (oh-my-posh,
+Starship, posh-git, hand-written). Measured with the real profile
+(oh-my-posh's `prompt`), `tools/Probe-PromptPerFolder.ps1`:
+
+| Folder | Time |
+|---|---|
+| a repo | 117 ms (first), 89 ms |
+| another repo, untracked file | 77 ms |
+| not a repo | 53 ms |
+
+- **Nothing leaks:** afterwards `$PWD`, `$LASTEXITCODE` and the location
+  stack are unchanged (verified).
+- **Suspend `LocationChangedAction` during the render**: it fired twice
+  per folder (in and out), 8 times for 4 folders; set it to `$null` and
+  restore it in `finally` (verified: 0 calls). Otherwise hooks that record
+  visits (zoxide and similar) would log every row PwrZTree decorates.
+- `Push-Location -LiteralPath`, and `Pop-Location` in `finally`, so a
+  throwing prompt cannot leave the session elsewhere.
+- **It runs on the UI thread** (the `prompt` function belongs to the
+  user's runspace), at 50–120 ms each: one folder per idle frame, only
+  visible rows, cached per folder, invalidated by "Live views" changes.
+  Never in the background: the function is bound to the user's session.
+- **Capture everything it emits.** A prompt returns a string, but
+  hand-written ones often `Write-Host` (the information stream): call it
+  with `6>&1` so nothing reaches the screen, and collect both.
+- It is the **whole** prompt: user, host, path, git, time. For per-row
+  decoration that repeats the same parts on every row; showing only what
+  differs between folders, or the oh-my-posh folder config above, is
+  tighter. The cursor's own folder needs none of this: `$PWD` already
+  follows the cursor, so the real prompt at the bottom is already that
+  folder's.
+
+Open: whether "changed since you looked" clears when the cursor visits
+the node or after a time; how many columns the right-edge badge may grow
+to when two states matter (e.g. git `M` plus a running job).
 ## The module project (2026-10-15)
 
 - **Build references.** `src/PwrZTree` compiles against
@@ -1117,6 +1279,7 @@ format-specific arrives as a plug-in. Archives are the first one.
 | **Providers** | A PSProvider. Nothing PwrZTree-specific: importing the module makes its drives and provider paths browsable, because the UI works on any provider. | archives (zip, tar), later 7z/rar, cloud storage, SQLite |
 | **Viewers** | A renderer for an item: given the item and a viewport (rows, columns, cell pixel size, terminal graphics capabilities), it returns what to draw. Chosen by extension, content type or provider. | text/hex (built in), images, SVG, Markdown, PDF pages |
 | **Commands** | Extra keys or menu entries that act on the current or tagged items. | later |
+| **Decorators** | Per-item and per-container state shown as badges, name colours and heavy paths (see "Status marks"), computed in the background and refreshed on change. | git (status letters and colours, branch and ahead/behind), later e.g. sync status of cloud folders |
 
 Rules:
 - A plug-in is a module that declares itself in its manifest
@@ -1168,7 +1331,7 @@ so `Set-Location .\app.db\Customers` works and `$PWD` follows the UI there.
 | `src/PwrZTree/` | The PowerShell module (net10.0, pwsh 7.6+): `PwrZTree.psd1`, provider-backed models (`ProviderTreeSource`), `$PWD` sync (`LocationSync`), later the session mode and cmdlet-running controllers. |
 | `tests/PwrZTree.Tests/` | Module tests against a real engine (`Microsoft.PowerShell.SDK`): FileSystem, PSDrives, Env:, Registry, `$PWD` and `LocationChangedAction`. |
 | `docs/spec/` | The functional spec, in our words. Source of truth for behaviour. |
-| `tools/` | Helper scripts and prototypes (driving ZTreeWin through wmux, scroll-region and library smoke tests, runspace and thread-job probes). Exempt from the Vt rule. |
+| `tools/` | Helper scripts and prototypes (driving ZTreeWin through wmux, scroll-region and library smoke tests, runspace and thread-job probes, status-glyph measurements). Exempt from the Vt rule. |
 | `reference/` | **Gitignored.** Manual extract and screen captures of ZTreeWin. |
 
 ## Commands
