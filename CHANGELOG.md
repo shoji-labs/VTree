@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.4.0](https://github.com/HomeOps/PwrZTree/compare/v0.3.0...v0.4.0) (2026-10-16)
+
+
+### Features
+
+* run operations as thread jobs and keep the tree live while they run ([#13](https://github.com/HomeOps/PwrZTree/issues/13)) ([918f401](https://github.com/HomeOps/PwrZTree/commit/918f401246ada8431df5f8360a8e5938e21328d7))
+
 ## [0.3.0](https://github.com/HomeOps/PwrZTree/compare/v0.2.0...v0.3.0) (2026-10-16)
 
 
