@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.11.0](https://github.com/HomeOps/PwrZTree/compare/v0.10.0...v0.11.0) (2026-10-16)
+
+
+### Features
+
+* terminal pane proof of concept: PwrZTree.Pty and ViewportProxy ([#27](https://github.com/HomeOps/PwrZTree/issues/27)) ([bb8a96d](https://github.com/HomeOps/PwrZTree/commit/bb8a96d6abd915ed0b83a3f0b03b95ba888e8cd6))
+
 ## [0.10.0](https://github.com/HomeOps/PwrZTree/compare/v0.9.0...v0.10.0) (2026-10-16)
 
 
