@@ -31,6 +31,25 @@ public class UiThreadTests
     }
 
     [Fact]
+    public async Task RunUntil_keeps_the_ui_alive_while_ui_work_waits()
+    {
+        var ui = UiThread.Start();
+        var program = new TaskCompletionSource<int>();
+
+        // Work on the UI thread blocks until a "program" ends, as `ef` does;
+        // meanwhile other posted work still runs on the UI thread.
+        var blocked = ui.InvokeAsync(() =>
+        {
+            ui.RunUntil(program.Task);
+            return program.Task.Result;
+        });
+        var other = await ui.InvokeAsync(ui.CheckAccess).WaitAsync(Timeout);
+        program.SetResult(7);
+
+        Assert.True(other);
+        Assert.Equal(7, await blocked.WaitAsync(Timeout));
+    }
+    [Fact]
     public void Detached_elements_can_be_built_on_any_thread()
     {
         var built = OnOtherThread(() =>

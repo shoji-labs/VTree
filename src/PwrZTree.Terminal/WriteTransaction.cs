@@ -1,3 +1,4 @@
+using System.Buffers;
 using System.Runtime.CompilerServices;
 using System.Text;
 
@@ -290,6 +291,71 @@ public sealed class WriteTransaction : IDisposable
         State.Attributes = TextAttributes.Defaults;
         State.CursorKnown = false;
         State.PendingWrap = false;
+    }
+
+    /// <summary>
+    /// Writes a terminal pane's program output (CLAUDE.md, "Terminal pane"):
+    /// <paramref name="proxy"/> moves it into the pane, between its
+    /// <see cref="ViewportProxy.Begin"/> and <see cref="ViewportProxy.End"/>,
+    /// inside this transaction, so it never interleaves with the UI's own
+    /// frames. Answers to the program's queries go to
+    /// <paramref name="replies"/>. Afterwards the model is the UI's again:
+    /// default rendition, the session's scroll region restored, and the
+    /// cursor on the program's (shown as it wants) when
+    /// <paramref name="focused"/>, else hidden.
+    /// </summary>
+    public void WritePane(ViewportProxy proxy, ReadOnlySpan<byte> output, IBufferWriter<byte> replies, bool focused)
+    {
+        ArgumentNullException.ThrowIfNull(proxy);
+        ArgumentNullException.ThrowIfNull(replies);
+        ThrowIfEnded();
+        var bytes = new ArrayBufferWriter<byte>();
+        proxy.Begin(bytes);
+        proxy.Output(output, bytes, replies);
+        proxy.End(bytes, focused);
+        AppendPane(proxy, bytes, focused);
+    }
+
+    /// <summary>Erases a terminal pane's interior (before a program starts, after a resize), as <see cref="WritePane"/> would leave it.</summary>
+    public void ClearPane(ViewportProxy proxy, bool focused)
+    {
+        ArgumentNullException.ThrowIfNull(proxy);
+        ThrowIfEnded();
+        var bytes = new ArrayBufferWriter<byte>();
+        proxy.Begin(bytes);
+        proxy.Clear(bytes);
+        proxy.End(bytes, focused);
+        AppendPane(proxy, bytes, focused);
+    }
+
+    private void AppendPane(ViewportProxy proxy, ArrayBufferWriter<byte> bytes, bool focused)
+    {
+        if (State.Link is not null)
+        {
+            Vt.Hyperlink(_buffer, null, null);
+            State.Link = null;
+        }
+
+        // The proxy only emits whole characters (it holds back a split one).
+        _buffer.Append(Encoding.UTF8.GetString(bytes.WrittenSpan));
+        if (State.ScrollTop is not null || State.ScrollBottom is not null)
+        {
+            Vt.ScrollRegion(_buffer, State.ScrollTop, State.ScrollBottom); // End reset the margins to the whole screen
+        }
+
+        State.Attributes = TextAttributes.Defaults;
+        State.PendingWrap = false;
+        if (focused)
+        {
+            var (row, column) = proxy.TerminalCursor;
+            MoveTo(row, column);
+            State.CursorVisible = proxy.CursorVisible;
+        }
+        else
+        {
+            State.CursorKnown = false;
+            State.CursorVisible = false;
+        }
     }
 
     /// <summary>A character was written in the last column and the next one will wrap.</summary>

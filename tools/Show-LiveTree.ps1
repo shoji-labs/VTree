@@ -31,6 +31,12 @@
                 unless all are tagged, then untags them)
       i         file window: flip the current file's tag
       Ctrl+T / Ctrl+U   file window: tag / untag every file listed
+      e         file window: edit the file with `ef` (your Edit-File), in this
+                session; the program it starts (vim) runs in a terminal pane
+                over the file window. While it runs, F12 is the pane's prefix:
+                F12 Esc leave (F12 again goes back), F12 m minimise,
+                F12 z maximise, F12 f full screen (the whole terminal, no
+                frame), F12 k kill, F12 F12 sends F12.
 
     Tags are the global variable $Tagged, shared with this session: after
     quitting, $Tagged still holds them (the sandbox is gone by then).
@@ -93,7 +99,7 @@ else {
 $shadow = Join-Path ([IO.Path]::GetTempPath()) ("PwrZTree.LiveDemo-" + [guid]::NewGuid().ToString('N'))
 New-Item -ItemType Directory $shadow | Out-Null
 Copy-Item (Join-Path $Bin 'PwrZTree*.dll') $shadow
-$dlls = 'PwrZTree.Terminal.dll', 'PwrZTree.Widgets.dll', 'PwrZTree.dll' | ForEach-Object { Join-Path $shadow $_ }
+$dlls = 'PwrZTree.Terminal.dll', 'PwrZTree.Widgets.dll', 'PwrZTree.Pty.dll', 'PwrZTree.dll' | ForEach-Object { Join-Path $shadow $_ }
 Add-Type -Path $dlls
 
 $references = $dlls + @([psobject].Assembly.Location, 'System.Runtime', 'System.Linq', 'System.Collections',
@@ -331,6 +337,127 @@ public static class LiveTreeDemo
         using var alt = term.UseAlternateScreen();
         using var hidden = term.HideCursor();
         using var mouse = term.EnableMouse();
+
+        // E: edit with `ef`, run in this session as typed at the prompt. The
+        // program it starts (vim) runs in a terminal pane over the file
+        // window: a NativeCommandRoute sends it onto the pane's pseudo
+        // console, and the UI keeps running until it exits.
+        PaneSession editing = null;
+        var maximised = false;
+        Rect PaneBounds(TerminalPane pane) =>
+            pane.IsFullScreen ? new Rect(0, 0, size.Height, size.Width)
+            : pane.IsMinimised ? new Rect(frameHeight, 0, 1, frameWidth)
+            : maximised ? new Rect(1, 0, frameHeight, size.Width)
+            : expanded ? new Rect(1, 0, frameHeight, frameWidth)
+            : new Rect(1 + divider, 0, frameHeight - divider, frameWidth);
+
+        void Edit(FileEntry entry)
+        {
+            if (editing is not null)
+            {
+                status = "an editor is already running: F12 goes back to it";
+                return;
+            }
+
+            var pane = screen.Add(new TerminalPane { ZIndex = 10, Title = "ef " + entry.Name });
+            pane.Bounds = PaneBounds(pane);
+            var paneController = new TerminalPaneController(pane);
+            using var paneSession = new PaneSession(term, ui, paneController);
+            editing = paneSession;
+            paneController.PrefixChanged += (s, e) => status = paneController.IsPrefixPending ? "F12: Esc leave · m minimise · z maximise · f full screen · k kill · F12 send F12" : "";
+            paneController.Command += (s, e) =>
+            {
+                switch (e.Command)
+                {
+                    case PaneCommand.Leave:
+                        screen.Focus.Focus(expanded ? fileView : view);
+                        break;
+                    case PaneCommand.Minimise:
+                        pane.IsMinimised = !pane.IsMinimised;
+                        pane.Bounds = PaneBounds(pane);
+                        paneSession.Relayout();
+                        screen.Focus.Focus(pane.IsMinimised ? (expanded ? fileView : view) : pane);
+                        break;
+                    case PaneCommand.Maximise:
+                        maximised = !maximised;
+                        pane.IsMinimised = false;
+                        pane.Bounds = PaneBounds(pane);
+                        paneSession.Relayout();
+                        break;
+                    case PaneCommand.FullScreen:
+                        pane.IsFullScreen = !pane.IsFullScreen;
+                        pane.IsMinimised = false;
+                        pane.ZIndex = pane.IsFullScreen ? 1000 : 10; // above the header and menu too
+                        pane.Bounds = PaneBounds(pane);
+                        paneSession.Relayout();
+                        break;
+                    case PaneCommand.Kill:
+                        paneSession.Kill();
+                        break;
+                }
+            };
+            screen.Focus.Focus(pane);
+            try
+            {
+                var directory = session.Path.CurrentFileSystemLocation.ProviderPath;
+                var exitCode = 0;
+                using var route = NativeCommandRoute.Into(session, (program, arguments) => exitCode = paneSession.Run(program, arguments, directory));
+                session.InvokeCommand.InvokeScript(session, ScriptBlock.Create("param($file) ef $file"), entry.Path);
+                status = route.Launches == 0 ? $"ef opened {entry.Name} without a console program"
+                    : exitCode == 0 ? $"edited {entry.Name}"
+                    : $"the editor ended with exit code {exitCode} ({entry.Name})";
+            }
+            catch (Exception ex)
+            {
+                status = "ef failed: " + ex.Message;
+            }
+            finally
+            {
+                editing = null;
+                maximised = false;
+                screen.Remove(pane);
+                screen.Focus.Focus(expanded ? fileView : view);
+                if (files.Container is { } container)
+                {
+                    _ = files.LoadAsync(container); // the file may have changed
+                }
+            }
+        }
+
+        screen.KeyPressed += (s, e) =>
+        {
+            if (e.Handled)
+            {
+                return;
+            }
+
+            if (e.Key.Key == KeyCode.F12 && editing is { } running)
+            {
+                if (running.Pane.IsMinimised)
+                {
+                    running.Pane.IsMinimised = false;
+                    running.Pane.Bounds = PaneBounds(running.Pane);
+                    running.Relayout();
+                }
+
+                screen.Focus.Focus(running.Pane);
+                e.Handled = true;
+            }
+            else if (e.Key == new KeyInput(KeyCode.Character, 'e') || e.Key == new KeyInput(KeyCode.Character, 'E'))
+            {
+                if (expanded && fileView.Current is { } entry)
+                {
+                    Edit(entry);
+                }
+                else
+                {
+                    status = "E: open the file window (Enter), then E edits the file under the cursor";
+                }
+
+                e.Handled = true;
+            }
+        };
+
         ui.Idle += (s, e) =>
         {
             var current = expanded ? fileView.Current : null;
@@ -353,7 +480,7 @@ public static class LiveTreeDemo
             menu.Lines = expanded
                 ?
                 [
-                    new("FILE", ["{Alt+F} Format", "&Invert", "&Jobs", "&Tag", "&Untag", "&Quit"]),
+                    new("FILE", ["&Edit", "{Alt+F} Format", "&Invert", "&Jobs", "&Tag", "&Untag", "&Quit"]),
                     new("COMMANDS", ["{Ctrl+click} Open"]),
                     message.Length > 0 ? new("", [message]) : new("", ["{◄─┘} Tree", "{Esc} Tree"]),
                 ]

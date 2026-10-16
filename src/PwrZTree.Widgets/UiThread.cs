@@ -130,6 +130,32 @@ public sealed class UiThread
         }
     }
 
+    /// <summary>
+    /// Pumps work on this thread, from inside work it is already running,
+    /// until <paramref name="task"/> completes (or <see cref="Exit"/>, which
+    /// then also ends the outer <see cref="Run"/>). The UI stays alive while
+    /// something on the UI thread waits: in session mode the UI thread is the
+    /// pipeline thread, and a command run there (an editor started by
+    /// <c>ef</c>) blocks it until the program ends. Like WPF's
+    /// <c>PushFrame</c>; <see cref="Idle"/> still follows each batch.
+    /// </summary>
+    public void RunUntil(Task task)
+    {
+        ArgumentNullException.ThrowIfNull(task);
+        VerifyAccess();
+        _ = task.ContinueWith(_ => Post(() => { }), CancellationToken.None, TaskContinuationOptions.ExecuteSynchronously, TaskScheduler.Default);
+        while (!task.IsCompleted && !_exitRequested)
+        {
+            _queue.Reader.WaitToReadAsync().AsTask().GetAwaiter().GetResult();
+            while (!_exitRequested && _queue.Reader.TryRead(out var next))
+            {
+                next();
+            }
+
+            Idle?.Invoke(this, EventArgs.Empty);
+        }
+    }
+
     /// <summary>Starts a new dedicated UI thread and returns once it is pumping.</summary>
     public static UiThread Start(string name = "PwrZTree UI")
     {

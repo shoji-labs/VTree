@@ -46,12 +46,20 @@ internal struct Cell : IEquatable<Cell>
     /// <summary>The overlay drawn over this cell (1-based id), or 0. Any later write into the cell takes it back.</summary>
     public int Overlay;
 
+    /// <summary>
+    /// Written by someone else (a terminal pane's program, through its own
+    /// transactions): the renderer never draws or diffs it, and repaints it
+    /// once it stops being reserved.
+    /// </summary>
+    public bool Reserved;
+
     /// <summary>The right half of a wide character drawn in the cell to its left.</summary>
     public readonly bool IsContinuation => Text.Length == 0;
 
     public static Cell Blank(TextAttributes attributes) => new() { Text = " ", Attributes = attributes };
 
     public readonly bool Equals(Cell other) =>
+        Reserved == other.Reserved &&
         string.Equals(Text, other.Text, StringComparison.Ordinal) && Attributes == other.Attributes && Link == other.Link;
 
     public override readonly bool Equals(object? obj) => obj is Cell c && Equals(c);
@@ -257,6 +265,24 @@ public readonly struct Canvas
     }
 
     /// <summary>
+    /// Hands a rectangle (this canvas's coordinates, clipped) to another
+    /// writer: a terminal pane whose program draws there itself. The
+    /// renderer leaves those cells alone, and repaints them from the
+    /// surface in the first frame that no longer reserves them.
+    /// </summary>
+    public void Reserve(Rect area)
+    {
+        var target = new Rect(_bounds.Row + area.Row, _bounds.Column + area.Column, area.Height, area.Width).Intersect(_clip);
+        for (var r = target.Row; r < target.Bottom; r++)
+        {
+            for (var col = target.Column; col < target.Right; col++)
+            {
+                _surface.At(r, col) = new Cell { Text = " ", Attributes = TextAttributes.Defaults, Reserved = true };
+            }
+        }
+    }
+
+    /// <summary>
     /// Writes text at a position (this canvas's coordinates), clipped. Wide
     /// characters take two cells; combining marks join the previous cell.
     /// Control characters are not allowed. Returns the column after the text.
@@ -367,6 +393,12 @@ public sealed class SurfaceRenderer
                 while (c < surface.Width)
                 {
                     var cell = surface.Get(r, c);
+                    if (cell.Reserved)
+                    {
+                        c++; // another writer's cell
+                        continue;
+                    }
+
                     var changed = previous is null || !cell.Equals(previous.Get(r, c)) ||
                                   (c + 1 < surface.Width && surface.Get(r, c + 1).IsContinuation && !surface.Get(r, c + 1).Equals(previous.Get(r, c + 1)));
                     if (!changed || cell.IsContinuation)
@@ -386,6 +418,11 @@ public sealed class SurfaceRenderer
                     while (c < surface.Width)
                     {
                         var run = surface.Get(r, c);
+                        if (run.Reserved)
+                        {
+                            break;
+                        }
+
                         var runChanged = previous is null || !run.Equals(previous.Get(r, c)) ||
                                          (c + 1 < surface.Width && surface.Get(r, c + 1).IsContinuation && !surface.Get(r, c + 1).Equals(previous.Get(r, c + 1)));
                         if (!runChanged && !run.IsContinuation)
@@ -453,6 +490,16 @@ public sealed class SurfaceRenderer
         for (var c = from; c < surface.Width; c++)
         {
             var cell = surface.Get(r, c);
+            if (cell.Reserved)
+            {
+                continue; // another writer's cell: skip it, and move past it before the next one
+            }
+
+            if (c > from && surface.Get(r, c - 1).Reserved)
+            {
+                tx.MoveTo(origin.Row + r, origin.Column + c);
+            }
+
             if (!cell.IsContinuation)
             {
                 pen.Set(cell.Attributes, cell.Link);

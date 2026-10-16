@@ -1357,6 +1357,84 @@ Not built yet:
 - a non-Windows demo host: the demo reads raw VT through `ReadKey` with VT input mode;
 - forwarding the program's progress to the jobs strip and OSC 9;4.
 
+## Edit (`E`): `ef` in the session, the editor in a pane (built 2026-10-16)
+
+User: "implement the E command, use `ef` as the cmdlet command for edit that
+I like", then "use the new terminal control", then "ef is an alias for a
+func that eventually runs vim.exe, so when vim.exe is launched, it must get
+the new pseudoconsole inside our control", and "why? ... no need to create
+another process for pwsh".
+
+ZTW, from the manual:
+- **Directory window `E`:** edit a new or existing file; it prompts for the
+  name.
+- **File window `E`:** edit the highlighted file.
+- **`Ctrl-E`:** edit the tagged files, confirming above five; read-only
+  files are skipped when configured.
+- **`Alt-E`:** the alternate editor.
+- **Configuration:** an editor started with `START` runs separately.
+
+How PwrZTree does it:
+- **`ef <file>` runs in the user's own runspace**, on the UI thread (in
+  session mode, the pipeline thread), as if typed at the prompt. No
+  second pwsh is started.
+- **`NativeCommandRoute` (module)** sends the native programs the command
+  starts into the pane:
+  - While the route lives, the engine's `PostCommandLookupAction`
+    replaces any `ApplicationInfo` with a script block that calls
+    `NativeCommandRoute.Launch(id, path, $args)`, which runs the program
+    through `PaneSession.Run` and sets `$LASTEXITCODE`.
+  - Arguments are passed as a native program gets them: values as text,
+    arrays spread out.
+  - Other lookups reach the previous hook, which is restored on dispose.
+  - Verified: `& $exe` (`ef` does `& $vimExe $FilePath`), a bare name,
+    and calls inside functions are all routed; `Get-Command` is not.
+  - `Start-Process` and `Process.Start` are not routed. `ef`'s
+    redirected-stdin branch uses `Start-Process`, which does not apply
+    inside the UI.
+- **`PaneSession` (module)** runs the program:
+  - on a `PseudoConsole` the size of the pane's `ScreenInterior`, with the
+    working directory from `$PWD`;
+  - its output is posted to the UI thread and written with
+    `WriteTransaction.WritePane`, so it never interleaves with frames;
+  - keys and mouse events go through `ViewportProxy.Key`/`Mouse`
+    (re-encoded as VT for the program's modes);
+  - **`UiThread.RunUntil(exit)`** pumps the UI until the program ends,
+    since the UI thread is blocked inside `ef` (like WPF's `PushFrame`).
+- **`TerminalPane` + `TerminalPaneController` (Widgets)**: the frame shows
+  the program's title, focus and progress, and the interior is
+  `Canvas.Reserve`d, so the `SurfaceRenderer` never draws or diffs those
+  cells. They are repainted the first frame after they stop being
+  reserved. Every key goes to the program, except F12, the prefix:
+  - Esc or Tab: leave the pane (F12 from elsewhere goes back);
+  - `m`: minimise to a one-line strip;
+  - `z`: maximise over the tree and the panel;
+  - **`f`: full screen**, the whole terminal with no frame;
+  - `k`: kill the program;
+  - F12: send F12 itself.
+
+  The keymap is data.
+- **Demo:** `tools\Show-LiveTree.ps1`, run **with** your profile so `ef`
+  exists. Enter opens the file window, `e` edits. Verified through wmux:
+  - vim drew inside the frame;
+  - typing reached it;
+  - Ctrl-O `:wq` saved the file, and the pane closed and the list was
+    re-read;
+  - full screen and restore redrew;
+  - F12 k killed vim.
+
+  Screenshot: `docs/design/edit-in-pane.png`.
+- Status after the edit: "edited X", or the editor's exit code, or "ef
+  opened X without a console program" (for example, Visual Studio through
+  DTE).
+
+Not built yet:
+- `E` in the tree window (it needs the prompt line for the file name);
+- `Ctrl-E` (edit the tagged files);
+- `Alt-E` (the alternate editor);
+- the read-only option;
+- a session-level setting for the edit command (`ef` is fixed in the demo).
+
 ## Output region: VT scrolling margins (researched 2026-10-14)
 
 Command output in session mode goes into a **scrollable region** of the

@@ -59,6 +59,7 @@ public sealed class ViewportProxy
     private bool _originMode;
     private bool _autoWrap = true;
     private char _g0 = 'B';
+    private string? _link; // the program's open hyperlink (OSC 8 text), closed in End and reopened in Begin
     private Saved? _saved;
     private Saved? _alternateSaved;
     private int _mouseTracking;
@@ -196,6 +197,11 @@ public sealed class ViewportProxy
         }
 
         ReplayRendition();
+        if (_link is not null)
+        {
+            Emit($"\u001b]{_link}\u001b\\");
+        }
+
         MoveCursor();
     }
 
@@ -209,6 +215,11 @@ public sealed class ViewportProxy
         ArgumentNullException.ThrowIfNull(console);
         _console = console;
         Emit(Csi + "0m");
+        if (_link is not null)
+        {
+            Emit("\u001b]8;;\u001b\\");
+        }
+
         if (_g0 != 'B')
         {
             Emit("\u001b(B");
@@ -348,6 +359,97 @@ public sealed class ViewportProxy
         Write(program, token);
         return true;
     }
+
+    /// <summary>
+    /// Sends a key to the program, encoded the way a terminal would for its
+    /// modes (cursor keys in application mode after DECCKM). The UI parses
+    /// input into <see cref="KeyInput"/>s; this is the way back.
+    /// </summary>
+    public void Key(KeyInput key, IBufferWriter<byte> program)
+    {
+        ArgumentNullException.ThrowIfNull(key);
+        ArgumentNullException.ThrowIfNull(program);
+        var text = Encode(key);
+        if (text.Length > 0)
+        {
+            Write(program, text);
+        }
+    }
+
+    /// <summary>
+    /// Sends a mouse event (0-based terminal coordinates) to the program, if
+    /// it asked for mouse reports and the pointer is inside its viewport;
+    /// returns false when dropped.
+    /// </summary>
+    public bool Mouse(MouseInput mouse, IBufferWriter<byte> program)
+    {
+        ArgumentNullException.ThrowIfNull(mouse);
+        var code = mouse.Action switch
+        {
+            MouseAction.WheelUp => 64,
+            MouseAction.WheelDown => 65,
+            MouseAction.Move => 32 + (int)mouse.Button,
+            _ => (int)mouse.Button,
+        };
+        code |= (mouse.Modifiers.HasFlag(KeyModifiers.Shift) ? 4 : 0) | (mouse.Modifiers.HasFlag(KeyModifiers.Alt) ? 8 : 0) | (mouse.Modifiers.HasFlag(KeyModifiers.Control) ? 16 : 0);
+        var final = mouse.Action == MouseAction.Release ? 'm' : 'M';
+        return Input($"{Csi}<{code};{mouse.Column + 1};{mouse.Row + 1}{final}", program);
+    }
+
+    private string Encode(KeyInput key)
+    {
+        var m = 1 + (key.Modifiers.HasFlag(KeyModifiers.Shift) ? 1 : 0) + (key.Modifiers.HasFlag(KeyModifiers.Alt) ? 2 : 0) + (key.Modifiers.HasFlag(KeyModifiers.Control) ? 4 : 0);
+        var alt = key.Modifiers.HasFlag(KeyModifiers.Alt) ? "\u001b" : string.Empty;
+        string Cursor(char final) => m > 1 ? $"{Csi}1;{m}{final}" : (ApplicationCursorKeys ? "\u001bO" : Csi) + final;
+        string Tilde(int n) => m > 1 ? $"{Csi}{n};{m}~" : $"{Csi}{n}~";
+        string Function(char final) => m > 1 ? $"{Csi}1;{m}{final}" : "\u001bO" + final;
+        return key.Key switch
+        {
+            KeyCode.Character when key.Modifiers.HasFlag(KeyModifiers.Control) => alt + Control(key.Character),
+            KeyCode.Character => alt + key.Character,
+            KeyCode.Enter => alt + "\r",
+            KeyCode.Escape => alt + "\u001b",
+            KeyCode.Tab => key.Modifiers.HasFlag(KeyModifiers.Shift) ? Csi + "Z" : alt + "\t",
+            KeyCode.Backspace => alt + (key.Modifiers.HasFlag(KeyModifiers.Control) ? "\b" : "\u007f"),
+            KeyCode.Up => Cursor('A'),
+            KeyCode.Down => Cursor('B'),
+            KeyCode.Right => Cursor('C'),
+            KeyCode.Left => Cursor('D'),
+            KeyCode.Home => Cursor('H'),
+            KeyCode.End => Cursor('F'),
+            KeyCode.Insert => Tilde(2),
+            KeyCode.Delete => Tilde(3),
+            KeyCode.PageUp => Tilde(5),
+            KeyCode.PageDown => Tilde(6),
+            KeyCode.F1 => Function('P'),
+            KeyCode.F2 => Function('Q'),
+            KeyCode.F3 => Function('R'),
+            KeyCode.F4 => Function('S'),
+            KeyCode.F5 => Tilde(15),
+            KeyCode.F6 => Tilde(17),
+            KeyCode.F7 => Tilde(18),
+            KeyCode.F8 => Tilde(19),
+            KeyCode.F9 => Tilde(20),
+            KeyCode.F10 => Tilde(21),
+            KeyCode.F11 => Tilde(23),
+            KeyCode.F12 => Tilde(24),
+            _ => string.Empty,
+        };
+    }
+
+    // Ctrl+key as the C0 control a terminal sends: Ctrl-A is 0x01, Ctrl-Space 0x00, Ctrl-[ ESC.
+    private static string Control(char c) => char.ToLowerInvariant(c) switch
+    {
+        >= 'a' and <= 'z' => ((char)(char.ToLowerInvariant(c) - 'a' + 1)).ToString(),
+        ' ' or '@' or '2' => "\0",
+        '[' or '3' => "\u001b",
+        '\\' or '4' => "\u001c",
+        ']' or '5' => "\u001d",
+        '^' or '6' => "\u001e",
+        '_' or '7' or '/' => "\u001f",
+        '8' or '?' => "\u007f",
+        _ => c.ToString(),
+    };
 
     /// <summary>Tells the program it gained or lost focus, if it asked (mode 1004).</summary>
     public void Focus(bool focused, IBufferWriter<byte> program)
@@ -937,8 +1039,12 @@ public sealed class ViewportProxy
                 Title = argument;
                 _changed = true;
                 break;
-            case "8" or "52":
-                Emit($"\u001b]{text}\u001b\\"); // hyperlinks and the clipboard: the real terminal's job
+            case "8":
+                Emit($"\u001b]{text}\u001b\\"); // hyperlinks: the real terminal's job
+                _link = text.EndsWith(';') ? null : text; // "8;params;" with no address closes it
+                break;
+            case "52":
+                Emit($"\u001b]{text}\u001b\\"); // the clipboard: the real terminal's job
                 break;
             case "9" when argument == "4" || argument.StartsWith("4;", StringComparison.Ordinal):
                 ProgressReport(argument);

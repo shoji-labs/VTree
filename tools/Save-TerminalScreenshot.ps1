@@ -21,7 +21,9 @@ param(
     # The window's size in cells.
     [int]$Columns = 112,
     [int]$Rows = 26,
-    [string]$Keys = ''
+    [string]$Keys = '',
+    # Seconds to wait after sending -Keys (a program the keys start may need longer).
+    [int]$AfterKeys = 2
 )
 
 Add-Type -AssemblyName System.Drawing, System.Windows.Forms
@@ -50,7 +52,7 @@ if ($h -eq [IntPtr]::Zero) { throw "No Windows Terminal window titled '$Title' a
 Write-Verbose "Waiting $Wait s for the command to draw."
 Start-Sleep $Wait
 [PwrZTreeShot.Win]::SetForegroundWindow($h) | Out-Null
-if ($Keys) { [System.Windows.Forms.SendKeys]::SendWait($Keys); Start-Sleep 2 }
+if ($Keys) { [System.Windows.Forms.SendKeys]::SendWait($Keys); Start-Sleep $AfterKeys }
 
 $r = New-Object PwrZTreeShot.Win+RECT
 [PwrZTreeShot.Win]::GetWindowRect($h, [ref]$r) | Out-Null
