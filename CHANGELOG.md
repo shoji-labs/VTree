@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.10.0](https://github.com/HomeOps/PwrZTree/compare/v0.9.0...v0.10.0) (2026-10-16)
+
+
+### Features
+
+* Space tags or untags the current file ([#25](https://github.com/HomeOps/PwrZTree/issues/25)) ([4c9e9a1](https://github.com/HomeOps/PwrZTree/commit/4c9e9a1922d44b0416589acaeefb510efb8b34b4))
+
 ## [0.9.0](https://github.com/HomeOps/PwrZTree/compare/v0.8.0...v0.9.0) (2026-10-16)
 
 
