@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.5.0](https://github.com/HomeOps/PwrZTree/compare/v0.4.0...v0.5.0) (2026-10-16)
+
+
+### Features
+
+* tree marks, context menu, info panel and a live demo ([#15](https://github.com/HomeOps/PwrZTree/issues/15)) ([e03c84f](https://github.com/HomeOps/PwrZTree/commit/e03c84f17aea69fe55c19d5b263cf8a4953b669b))
+
 ## [0.4.0](https://github.com/HomeOps/PwrZTree/compare/v0.3.0...v0.4.0) (2026-10-16)
 
 
