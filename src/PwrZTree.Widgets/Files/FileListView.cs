@@ -1,0 +1,437 @@
+using System.Globalization;
+using PwrZTree.Terminal;
+
+namespace PwrZTree.Widgets;
+
+/// <summary>ZTW's file display formats (Alt-F cycles them), in its order.</summary>
+public enum FileListFormat
+{
+    /// <summary>Multi-column: name and extension.</summary>
+    Name,
+
+    /// <summary>Multi-column: name, extension, size and attributes.</summary>
+    NameSize,
+
+    /// <summary>One column: name, extension, size, attributes, date and time.</summary>
+    Details,
+
+    /// <summary>One column: the name with its extension attached.</summary>
+    LongName,
+}
+
+/// <summary>The file window's colours, by role (ZTW's normal file window in the dark scheme).</summary>
+public sealed record FileListColors
+{
+    /// <summary>Names and fields.</summary>
+    public Style Normal { get; init; } = Style.Colors(Color.BrightYellow, Color.Black);
+
+    /// <summary>The highlight bar.</summary>
+    public Style Highlight { get; init; } = Style.Colors(Color.Black, Color.BrightCyan);
+
+    /// <summary>"No files", "Reading…".</summary>
+    public Style Message { get; init; } = Style.Colors(Color.BrightBlue, Color.Black);
+
+    /// <summary>A failed read.</summary>
+    public Style Error { get; init; } = Style.Colors(Color.BrightRed, Color.Black);
+
+    /// <summary>The dark scheme.</summary>
+    public static FileListColors Default { get; } = new();
+}
+
+/// <summary>
+/// The file window's View (MVC): draws a <see cref="FileListModel"/> in one of
+/// ZTW's formats, and owns the cursor and scroll position. Multi-column
+/// formats fill column by column (ZTW): the first column holds the first
+/// rows of items, the next one the following rows. Only what is on screen is
+/// drawn.
+/// </summary>
+/// <remarks>
+/// Column 0 is the gutter (tag marks, later); names start at column 1. Every
+/// name is a terminal hyperlink when <see cref="Links"/> gives one.
+/// </remarks>
+public sealed class FileListView : Element
+{
+    /// <summary>Spaces between columns (ZTW: 3).</summary>
+    public const int ColumnGap = 3;
+
+    /// <summary>The size column's width (ZTW: 13, room for <c>1,234,567,890</c>).</summary>
+    public const int SizeWidth = 13;
+
+    /// <summary>A view of <paramref name="model"/>.</summary>
+    public FileListView(FileListModel model)
+    {
+        Model = model ?? throw new ArgumentNullException(nameof(model));
+        IsFocusable = true;
+        model.Changed += (_, _) => Clamp();
+    }
+
+    /// <summary>The model drawn.</summary>
+    public FileListModel Model { get; }
+
+    /// <summary>The display format.</summary>
+    public FileListFormat Format { get; set; }
+
+    /// <summary>The highlighted item's index.</summary>
+    public int Cursor { get; private set; }
+
+    /// <summary>The first item on screen.</summary>
+    public int Top { get; private set; }
+
+    /// <summary>Whether the cursor bar is drawn (the window has the focus, or shows the current file).</summary>
+    public bool ShowCursor { get; set; } = true;
+
+    /// <summary>Colours by role.</summary>
+    public FileListColors Colors { get; set; } = FileListColors.Default;
+
+    /// <summary>Where an item's name leads (a file's <c>file://</c> link), or null.</summary>
+    public Func<FileEntry, Hyperlink?>? Links { get; set; }
+
+    /// <summary>The highlighted item, or null when there is none.</summary>
+    public FileEntry? Current => Cursor < Model.Entries.Count ? Model.Entries[Cursor] : null;
+
+    /// <summary>Rows of items on screen.</summary>
+    public int Rows => Math.Max(1, Bounds.Height);
+
+    /// <summary>Columns of items on screen (1 for the single-column formats).</summary>
+    public int Columns => IsMultiColumn ? Math.Max(1, (Bounds.Width + ColumnGap) / (EntryWidth + ColumnGap)) : 1;
+
+    /// <summary>Items on one screen.</summary>
+    public int PageSize => Rows * Columns;
+
+    /// <summary>Raised after the cursor moved to another item.</summary>
+    public event EventHandler? CursorMoved;
+
+    // Values (Env:, registry values) are long: their size format is one column.
+    private bool IsMultiColumn => Format == FileListFormat.Name || (Format == FileListFormat.NameSize && !ValuesOnly);
+
+    private bool ValuesOnly => Model.Entries.Count > 0 && Model.Entries.All(e => e.Length is null && e.Value is not null);
+
+    private int ExtensionWidth => Math.Max(4, Model.Entries.Count == 0 ? 0 : Math.Min(10, Model.Entries.Max(e => e.Extension.Length)));
+
+    private int AttributesWidth => Model.Entries.Count == 0 ? 0 : Model.Entries.Max(e => e.Attributes?.Length ?? 0);
+
+    // The gutter, then the fields of the format.
+    private int EntryWidth => Format switch
+    {
+        FileListFormat.Name => 1 + 18 + ExtensionWidth,
+        FileListFormat.NameSize when !ValuesOnly => 1 + 23 + ExtensionWidth + 1 + SizeWidth + 1 + AttributesWidth,
+        _ => Bounds.Width,
+    };
+
+    /// <summary>The next format (Alt-F).</summary>
+    public void CycleFormat()
+    {
+        Format = (FileListFormat)(((int)Format + 1) % 4);
+        Top = 0;
+        EnsureVisible();
+    }
+
+    /// <summary>The item index drawn at a cell (view coordinates), or -1.</summary>
+    public int IndexAt(int row, int column)
+    {
+        var col = column / (EntryWidth + (IsMultiColumn ? ColumnGap : 0));
+        if (row < 0 || row >= Rows || col >= Columns)
+        {
+            return -1;
+        }
+
+        var index = Top + (col * Rows) + row;
+        return index < Model.Entries.Count ? index : -1;
+    }
+
+    /// <summary>Moves the cursor to an item (clamped) and scrolls it into view.</summary>
+    public void MoveTo(int index)
+    {
+        var before = Cursor;
+        Cursor = Math.Clamp(index, 0, Math.Max(0, Model.Entries.Count - 1));
+        EnsureVisible();
+        if (Cursor != before)
+        {
+            CursorMoved?.Invoke(this, EventArgs.Empty);
+        }
+    }
+
+    /// <summary>Moves by items; returns whether it moved.</summary>
+    public bool MoveBy(int items)
+    {
+        var before = Cursor;
+        MoveTo(Cursor + items);
+        return Cursor != before;
+    }
+
+    /// <summary>Moves one column left or right (multi-column formats); false when there is none.</summary>
+    public bool MoveColumn(int direction)
+    {
+        if (!IsMultiColumn)
+        {
+            return false;
+        }
+
+        var target = Cursor + (direction * Rows);
+        if (target < 0 || (target >= Model.Entries.Count && Cursor / Rows == (Model.Entries.Count - 1) / Rows))
+        {
+            return false; // already in the first or last column
+        }
+
+        MoveTo(target);
+        return true;
+    }
+
+    /// <summary>A screen down (ZTW PgDn: first to the last item on screen).</summary>
+    public void PageDown()
+    {
+        var last = Math.Min(Top + PageSize - 1, Model.Entries.Count - 1);
+        MoveTo(Cursor < last ? last : Cursor + PageSize);
+    }
+
+    /// <summary>A screen up (ZTW PgUp: first to the first item on screen).</summary>
+    public void PageUp() => MoveTo(Cursor > Top ? Top : Cursor - PageSize);
+
+    /// <summary>Scrolls without moving the cursor (the wheel): by rows, or by columns in multi-column formats.</summary>
+    public void ScrollBy(int steps)
+    {
+        var step = IsMultiColumn ? Rows : 1;
+        Top = ClampTop(Top + (steps * step));
+    }
+
+    /// <inheritdoc/>
+    public override void Render(Canvas canvas)
+    {
+        canvas.Clear(Colors.Normal);
+        if (Model.Entries.Count == 0)
+        {
+            var (text, style) = Model.State switch
+            {
+                FileListState.Loading => ("Reading…", Colors.Message),
+                FileListState.Failed => (Model.Error?.Message ?? "Failed", Colors.Error),
+                FileListState.None => ("Not logged", Colors.Message),
+                _ => ("No files", Colors.Message),
+            };
+            canvas.Write(0, 1, TextCells.Truncate(text.ReplaceLineEndings(" "), canvas.Width - 1), style);
+            return;
+        }
+
+        var width = EntryWidth;
+        for (var col = 0; col < Columns; col++)
+        {
+            var left = col * (width + ColumnGap);
+            for (var row = 0; row < Rows; row++)
+            {
+                var index = Top + (col * Rows) + row;
+                if (index >= Model.Entries.Count)
+                {
+                    return;
+                }
+
+                DrawEntry(canvas, row, left, Math.Min(width, canvas.Width - left), Model.Entries[index], ShowCursor && index == Cursor);
+            }
+        }
+    }
+
+    private void DrawEntry(Canvas canvas, int row, int left, int width, FileEntry entry, bool isCursor)
+    {
+        var style = isCursor ? Colors.Highlight : Colors.Normal;
+        var link = Links?.Invoke(entry);
+        if (isCursor)
+        {
+            canvas.Fill(new Rect(row, left + 1, 1, Math.Max(0, width - 1)), ' ', style);
+        }
+
+        var x = left + 1;
+        var room = width - 1;
+        if (Format == FileListFormat.LongName)
+        {
+            canvas.Write(row, x, TextCells.Truncate(entry.Name, room), style, link);
+            return;
+        }
+
+        var extension = ExtensionWidth;
+        var tail = Format switch
+        {
+            FileListFormat.Name => 0,
+            FileListFormat.NameSize => 1 + SizeWidth + 1 + AttributesWidth,
+            _ => 1 + SizeWidth + 1 + AttributesWidth + 1 + 10 + 1 + 11,
+        };
+        var nameWidth = Format switch
+        {
+            FileListFormat.Name => 18,
+            FileListFormat.NameSize => 23,
+            _ => Math.Max(8, room - extension - tail),
+        };
+        canvas.Write(row, x, TextCells.Truncate(entry.Stem, Math.Min(nameWidth, room)), style, link);
+        if (entry.Extension.Length > 0 && room > nameWidth)
+        {
+            canvas.Write(row, x + nameWidth, TextCells.Truncate(entry.Extension, Math.Min(extension, room - nameWidth)), style, link);
+        }
+
+        if (tail == 0)
+        {
+            return;
+        }
+
+        var at = x + nameWidth + extension;
+        var end = left + width;
+        if (entry.Length is null && entry.Value is { } value)
+        {
+            // Providers without sizes (Env:, Variable:, registry values): the value instead.
+            Write(canvas, row, at + 1, end, TextCells.Truncate(value.ReplaceLineEndings(" "), Math.Max(0, end - at - 1)), style);
+            return;
+        }
+
+        var size = entry.Length?.ToString("N0", CultureInfo.CurrentCulture) ?? string.Empty;
+        Write(canvas, row, at + 1 + SizeWidth - TextCells.Width(size), end, size, style);
+        at += 1 + SizeWidth;
+        Write(canvas, row, at + 1, end, entry.Attributes ?? string.Empty, style);
+        at += 1 + AttributesWidth;
+        if (Format == FileListFormat.Details && entry.Modified is { } when)
+        {
+            Write(canvas, row, at + 1, end, when.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture), style);
+            var time = when.ToString("h:mm:ss tt", CultureInfo.InvariantCulture).ToLowerInvariant();
+            Write(canvas, row, at + 1 + 10 + 1 + 11 - time.Length, end, time, style);
+        }
+    }
+
+    // Writes only what fits before `end`.
+    private static void Write(Canvas canvas, int row, int column, int end, string text, Style style)
+    {
+        if (column < end)
+        {
+            canvas.Write(row, column, TextCells.Truncate(text, end - column, string.Empty), style);
+        }
+    }
+
+    private void EnsureVisible()
+    {
+        if (IsMultiColumn)
+        {
+            // Scroll by whole columns.
+            var column = Cursor / Rows;
+            var first = Top / Rows;
+            if (column < first)
+            {
+                first = column;
+            }
+            else if (column >= first + Columns)
+            {
+                first = column - Columns + 1;
+            }
+
+            Top = first * Rows;
+            return;
+        }
+
+        if (Cursor < Top)
+        {
+            Top = Cursor;
+        }
+        else if (Cursor >= Top + Rows)
+        {
+            Top = Cursor - Rows + 1;
+        }
+    }
+
+    private int ClampTop(int top)
+    {
+        var count = Model.Entries.Count;
+        if (IsMultiColumn)
+        {
+            var lastColumn = Math.Max(0, (count - 1) / Rows);
+            return Math.Clamp(top / Rows, 0, Math.Max(0, lastColumn - Columns + 1)) * Rows;
+        }
+
+        return Math.Clamp(top, 0, Math.Max(0, count - Rows));
+    }
+
+    // After the list changed: keep the cursor and the scroll position inside it.
+    private void Clamp()
+    {
+        Cursor = Math.Clamp(Cursor, 0, Math.Max(0, Model.Entries.Count - 1));
+        Top = ClampTop(Top);
+        EnsureVisible();
+    }
+}
+
+/// <summary>
+/// The file window's Controller (MVC): arrows and gamepads arrive as
+/// <c>Navigate</c> (Up/Down by item, Left/Right by column), ZTW's keys
+/// through <see cref="Keymap"/>, clicks select, a double-click or Enter
+/// raises <see cref="Activated"/>.
+/// </summary>
+public sealed class FileListController
+{
+    /// <summary>Attaches to <paramref name="view"/>'s routed events.</summary>
+    public FileListController(FileListView view)
+    {
+        View = view ?? throw new ArgumentNullException(nameof(view));
+        view.KeyPressed += OnKey;
+        view.Navigate += OnNavigate;
+        view.Wheel += (_, e) => { View.ScrollBy(-e.Delta); e.Handled = true; };
+        view.Click += OnClick;
+    }
+
+    /// <summary>The view controlled.</summary>
+    public FileListView View { get; }
+
+    /// <summary>Key → action; data, so any key can be rebound.</summary>
+    public Dictionary<KeyInput, Action<FileListView>> Keymap { get; } = new()
+    {
+        [new KeyInput(KeyCode.Home)] = v => v.MoveTo(0),
+        [new KeyInput(KeyCode.End)] = v => v.MoveTo(int.MaxValue),
+        [new KeyInput(KeyCode.PageUp)] = v => v.PageUp(),
+        [new KeyInput(KeyCode.PageDown)] = v => v.PageDown(),
+        [new KeyInput(KeyCode.Character, ' ')] = v => v.MoveBy(1),
+        [new KeyInput(KeyCode.Character, 'f', KeyModifiers.Alt)] = v => v.CycleFormat(),
+    };
+
+    /// <summary>Enter or a double-click on an item (ZTW: back to the tree).</summary>
+    public event EventHandler? Activated;
+
+    private void OnKey(object? sender, KeyEventArgs e)
+    {
+        if (Keymap.TryGetValue(e.Key, out var action))
+        {
+            action(View);
+            e.Handled = true;
+        }
+    }
+
+    private void OnNavigate(object? sender, NavigateEventArgs e)
+    {
+        switch (e.Action)
+        {
+            case NavigationAction.Up:
+                e.Handled = View.MoveBy(-1);
+                break;
+            case NavigationAction.Down:
+                e.Handled = View.MoveBy(1);
+                break;
+            case NavigationAction.Left:
+                e.Handled = View.MoveColumn(-1);
+                break;
+            case NavigationAction.Right:
+                e.Handled = View.MoveColumn(1);
+                break;
+            case NavigationAction.Accept when Activated is not null:
+                Activated(this, EventArgs.Empty);
+                e.Handled = true;
+                break;
+        }
+    }
+
+    private void OnClick(object? sender, ClickEventArgs e)
+    {
+        var at = e.PositionIn(View);
+        var index = View.IndexAt(at.Row, at.Column);
+        if (index < 0 || e.Button != MouseButton.Left)
+        {
+            return;
+        }
+
+        View.MoveTo(index);
+        e.Handled = true;
+        if (e.IsDoubleClick)
+        {
+            Activated?.Invoke(this, EventArgs.Empty);
+        }
+    }
+}

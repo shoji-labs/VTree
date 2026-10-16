@@ -1461,6 +1461,96 @@ Open, to test in the first slice:
 - Verify: Windows Terminal's answer to `CSI 16 t`, and where it leaves the
   cursor after a Sixel image.
 
+## The file window (built 2026-10-16)
+
+ZTW's display modes were observed in the running program and are in the
+spec (§1.2.3, "Observed"): Alt-F cycles Name (multi-column, 18-cell name +
+extension), Name+size+attributes (multi-column, 23-cell name, 13-cell size
+with separators, attributes), Details (one column, + date and time
+`2026-09-26  6:00:00 pm`) and Long name (`name.ext`). Multi-column lists
+fill **column by column**; Left/Right move a whole column. Also F7
+Autoview (list narrows, the file's contents beside it: where thumbnails
+will go) and Ctrl-F7 Megaview (one summary line per file), not built yet.
+
+MVC, like the tree:
+- **Model** (`FileListModel`, Widgets): a container's `FileEntry`s from an
+  `IFileSource`, sorted (`FileSort`: name, extension, date, size,
+  unsorted; descending). A new `LoadAsync` cancels the read in progress, so
+  a list that arrives late for a folder already left is dropped. States
+  None / Loading / Loaded / Failed, shown as "Not logged", "Reading…",
+  "No files", the error in red.
+- **View** (`FileListView`): the four formats; column 0 the gutter (tag
+  marks later), names from column 1; the cursor bar; names are
+  hyperlinks (`Links`). A provider with values and no sizes (Env:,
+  registry values) shows the value instead of size and attributes, in one
+  column.
+- **Controller** (`FileListController`): Navigate Up/Down by item,
+  Left/Right by column; Home/End/PgUp/PgDn (ZTW: first to the screen's
+  edge); Alt+F format; wheel scrolls (by columns when multi-column); click
+  selects; Enter or double-click raises `Activated`.
+- **Source** (`ProviderFileSource`, module): `Get-ChildItem` leaf items in
+  the `ProviderSpace` (off the UI thread), with PowerShell's `Mode` read
+  there (an ETS member); for a **registry key, its values** (spec §5.1),
+  `(default)` included, with their kind as attributes.
+- **Layout** (demo): the small file window under the tree, sharing the
+  frame (`WindowFrame.JoinedAbove`, the panel's `LeftJoins`), the sort
+  label (`n`) on the divider and the ordinal (`1/9`) on the bottom border
+  (`BottomLabel`); it follows the tree's cursor. Enter opens the expanded
+  window (the tree hidden), Enter or Esc returns. The panel then shows the
+  folder's statistics and the current file through its list view.
+- Not built yet: tagging, filespec, sort keys (Alt-S), Branch/Showall/
+  Global, Autoview, Megaview, Shift-Left/Right for the extension column,
+  resizing the small window, live updates of the list from jobs (it is
+  re-read when a job changes the cursor's folder).
+
+## Thumbnails (measured and decided 2026-10-16)
+
+User: "a multi platform way of getting a thumbnail image of a file", fast.
+**Decoder: SkiaSharp**, the C# library the user's PwrSvg module already
+uses (it ships native `libSkiaSharp` for win, linux, osx, x64/arm64; PwrSvg's
+`NativeLibraryLoader` shows how to load it from a module's `runtimes`
+folder). In an images plug-in, never in the core.
+
+**Measured** (`tools/Measure-Thumbnails.ps1`, 80 of the user's photos,
+160 px target, Windows x64, medians, files already in the OS cache):
+
+| Format | Full decode + resize | Scaled decode (SKCodec) | EXIF preview |
+|---|---|---|---|
+| JPEG, 4.5 MB | 60 ms | 22 ms (decoded at 256×175) | **1.1 ms** (37 of 39 have one, 256×174) |
+| PNG, 208 KB | 8.4 ms | 8.4 ms (no shortcut) | none |
+
+The first, cold read of each file (OneDrive) took 400–800 ms: disk, not
+decoding, dominates, so **caching thumbnails matters most**.
+
+**The operating systems' own caches:**
+- Windows: `%LOCALAPPDATA%\Microsoft\Windows\Explorer\thumbcache_*.db`
+  (`CMMM` records; readable with a shared open while Explorer holds it), but
+  the key (thumbnail cache ID) is undocumented: the supported way in is COM
+  (`IShellItemImageFactory` / `IThumbnailCache`).
+- Linux: freedesktop spec, `~/.cache/thumbnails/{normal,large,x-large,
+  xx-large}/<md5 of the file URI>.png`, with `Thumb::URI` and
+  `Thumb::MTime` to detect stale entries; documented, plain file reads.
+  Thumbnailers for other formats are declared in
+  `/usr/share/thumbnailers/*.thumbnailer`.
+- macOS: QuickLook's cache (`com.apple.QuickLook.thumbnailcache` under
+  `getconf DARWIN_USER_CACHE_DIR`), undocumented; the supported way in is
+  `QLThumbnailGenerator` (or the `qlmanage -t` process).
+- They matter for what SkiaSharp cannot decode (video, PDF, Office, design
+  files): the OS's own handlers made those.
+
+**Native calls are allowed in the images plug-in** (user, 2026-10-16: "as
+long as we have all 3 platforms covered with a common api"): one
+cross-platform interface, an implementation per platform
+(`[SupportedOSPlatform]`, `OperatingSystem.Is…()` guards, CA1416), and no
+feature that only one platform has. The core keeps its one-native-call rule.
+
+**Order, cheapest first, first hit wins:** our own cache (keyed by path,
+length, last-write time) → the OS cache through its supported interface →
+EXIF preview → scaled decode → full decode. Only visible items, as
+background jobs, cancelled when they scroll away; decode to the size drawn
+(a cell is 10×20 px in Windows Terminal). Output: RGBA pixels, drawn by the
+Terminal layer (Sixel where supported, half blocks otherwise).
+
 ## Querying the terminal (design, 2026-10-14)
 
 Every answer arrives on the input stream, so queries live with the input

@@ -15,8 +15,17 @@ namespace PwrZTree.Widgets;
 /// </remarks>
 public sealed class WindowFrame : Element
 {
-    /// <summary>The counter on the top border, e.g. <c>1/8</c>; none when empty.</summary>
+    /// <summary>The label at the right of the top border (the tree's <c>1/8</c>, a file window's sort <c>n</c>); none when empty.</summary>
     public string Counter { get; set; } = string.Empty;
+
+    /// <summary>The label at the right of the bottom border (a file window's ordinal, <c>31/91</c>); none when empty.</summary>
+    public string BottomLabel { get; set; } = string.Empty;
+
+    /// <summary>
+    /// The top border is shared with a frame above (ZTW's divider between the
+    /// tree and the small file window): its corners are <c>├</c> and <c>┤</c>.
+    /// </summary>
+    public bool JoinedAbove { get; set; }
 
     /// <summary>The cursor's row index, for the scroll bar's thumb.</summary>
     public int Cursor { get; set; }
@@ -62,7 +71,7 @@ public sealed class WindowFrame : Element
             return;
         }
 
-        canvas.Write(0, 0, "┌" + new string('─', width - 2) + "┐", Style);
+        canvas.Write(0, 0, (JoinedAbove ? "├" : "┌") + new string('─', width - 2) + (JoinedAbove ? "┤" : "┐"), Style);
         canvas.Write(height - 1, 0, "└" + new string('─', width - 2) + "┘", Style);
         var rows = height - 2;
         var thumb = ThumbRow(Cursor, Top, Total, rows);
@@ -72,10 +81,16 @@ public sealed class WindowFrame : Element
             canvas.Write(r + 1, width - 1, "│", Style);
         }
 
-        if (Counter.Length > 0 && TextCells.Width(Counter) + 4 < width)
+        Label(canvas, 0, Counter);
+        Label(canvas, height - 1, BottomLabel);
+    }
+
+    private void Label(Canvas canvas, int row, string text)
+    {
+        if (text.Length > 0 && TextCells.Width(text) + 4 < canvas.Width)
         {
-            var label = "┤" + Counter + "├";
-            canvas.Write(0, width - 1 - TextCells.Width(label), label, Style);
+            var label = "┤" + text + "├";
+            canvas.Write(row, canvas.Width - 1 - TextCells.Width(label), label, Style);
         }
     }
 }

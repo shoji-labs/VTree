@@ -13,7 +13,7 @@ namespace PwrZTree;
 /// </summary>
 /// <remarks>
 /// Call on the user's pipeline thread. The drive and the item's view model
-/// are cached per node until <see cref="Invalidate"/>, so a frame redrawn
+/// are cached per node until <see cref="Invalidate(TreeNode)"/>, so a frame redrawn
 /// while a spinner turns does not evaluate format views again.
 /// </remarks>
 public sealed class InfoSections
@@ -35,28 +35,53 @@ public sealed class InfoSections
     /// <summary>Colours for marks and errors, by attention.</summary>
     public TreeViewColors Colors { get; set; } = TreeViewColors.Default;
 
-    /// <summary>The panel's lines for the tree's cursor.</summary>
-    public IReadOnlyList<InfoLine> For(TreeNode cursor, TreeModel model)
+    /// <summary>
+    /// The panel's lines: for the tree's cursor, or, when the file window has
+    /// the focus, for its current <paramref name="file"/>. <paramref name="files"/>
+    /// (the cursor folder's items) adds their count and bytes.
+    /// </summary>
+    public IReadOnlyList<InfoLine> For(TreeNode cursor, TreeModel model, FileListModel? files = null, FileEntry? file = null)
     {
         ArgumentNullException.ThrowIfNull(cursor);
         ArgumentNullException.ThrowIfNull(model);
-        var path = cursor.Item.Path;
+        var path = file?.Path ?? cursor.Item.Path;
         if (!_cache.TryGetValue(path, out var entry))
         {
-            entry = Describe(cursor);
+            entry = Describe(path, file is null ? cursor.Item.Data : file.Data);
             _cache[path] = entry;
         }
 
         var lines = new List<InfoLine> { InfoLine.Text("FILE " + FileSpec), InfoLine.Separator };
         lines.AddRange(entry.Drive);
         lines.Add(InfoLine.Separator);
-        lines.Add(InfoLine.Text("TREE Statistics"));
-        lines.Add(InfoLine.Heading("Logged"));
-        lines.Add(new InfoLine("Folders", Count(model.Root, n => n.State == NodeState.Logged).ToString("N0", CultureInfo.CurrentCulture)));
-        lines.Add(new InfoLine("Shown", model.Rows.Count.ToString("N0", CultureInfo.CurrentCulture)));
+        string Number(long n) => n.ToString("N0", CultureInfo.CurrentCulture);
+        if (file is null)
+        {
+            lines.Add(InfoLine.Text("TREE Statistics"));
+            lines.Add(InfoLine.Heading("Logged"));
+            lines.Add(new InfoLine("Folders", Number(Count(model.Root, n => n.State == NodeState.Logged))));
+            lines.Add(new InfoLine("Shown", Number(model.Rows.Count)));
+        }
+
+        if (files is { State: FileListState.Loaded })
+        {
+            if (file is not null)
+            {
+                lines.Add(InfoLine.Text("FOLDER Statistics"));
+            }
+
+            lines.Add(InfoLine.Heading(file is null ? "Current Folder" : "Logged"));
+            lines.Add(new InfoLine("Files", Number(files.Entries.Count)));
+            lines.Add(new InfoLine("Bytes", Number(files.Bytes)));
+        }
 
         lines.Add(InfoLine.Separator);
         lines.Add(entry.Path);
+        if (file is not null)
+        {
+            lines.AddRange(entry.Info.Lines);
+            return lines;
+        }
         if (cursor.Error is { } error)
         {
             lines.Add(new InfoLine("Error", error.Message) { ValueStyle = Colors.Error });
@@ -77,8 +102,11 @@ public sealed class InfoSections
     public void Invalidate(TreeNode node)
     {
         ArgumentNullException.ThrowIfNull(node);
-        _cache.Remove(node.Item.Path);
+        Invalidate(node.Item.Path);
     }
+
+    /// <summary>Forgets what was read about the item at <paramref name="path"/>.</summary>
+    public void Invalidate(string path) => _cache.Remove(path);
 
     /// <summary>Forgets everything (e.g. after <c>Update-FormatData</c>).</summary>
     public void Clear()
@@ -87,16 +115,15 @@ public sealed class InfoSections
         _views.Clear();
     }
 
-    private (IReadOnlyList<InfoLine>, InfoLine, ItemInfo) Describe(TreeNode node)
+    private (IReadOnlyList<InfoLine>, InfoLine, ItemInfo) Describe(string path, object? data)
     {
-        var path = node.Item.Path;
         var drive = new List<InfoLine>();
         Hyperlink? link = null;
         try
         {
             var native = _session.Path.GetUnresolvedProviderPathFromPSPath(path, out var provider, out var psDrive);
             var isFileSystem = provider.Name == "FileSystem";
-            link = ItemInfo.LinkFor(node.Item.Data);
+            link = ItemInfo.LinkFor(data);
             if (link is null && isFileSystem && Path.IsPathFullyQualified(native))
             {
                 link = Hyperlink.ForFile(native);
@@ -121,7 +148,7 @@ public sealed class InfoSections
         ItemInfo info;
         try
         {
-            info = ItemInfo.For(node.Item.Data as PSObject, path, _views);
+            info = ItemInfo.For(data as PSObject, path, _views);
         }
         catch (RuntimeException ex)
         {

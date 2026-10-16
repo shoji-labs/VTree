@@ -23,6 +23,8 @@
           Write-Progress, so the busy marks and percent are visible)
       d   Remove-Item the cursor's folder (only inside the sandbox)
       j   show the jobs of this session in the status line
+      Enter     the expanded file window (the folder's items); Enter or Esc: back
+      Alt+F     file display format: name, name+size, details, long name
       q / Esc   quit (the sandbox is deleted)
 
     Folders are decorated by your own prompt (oh-my-posh, Starship,
@@ -39,7 +41,9 @@ param(
     [string]$Bin = (Join-Path $PSScriptRoot '..\src\PwrZTree\bin\Debug\net10.0'),
     [string]$Sandbox = (Join-Path ([IO.Path]::GetTempPath()) 'PwrZTree.LiveDemo'),
     # Start with the cursor on this folder (relative to the sandbox), e.g. src\alpha.
-    [string]$Select = ''
+    [string]$Select = '',
+    # Start in the expanded file window (for screenshots).
+    [switch]$Expand
 )
 
 Write-Verbose "Creating the sandbox at '$Sandbox'."
@@ -51,6 +55,11 @@ foreach ($project in 'alpha', 'beta', 'gamma') {
     }
 }
 New-Item -ItemType Directory (Join-Path $Sandbox 'dst') | Out-Null
+# Files of every kind for the file window.
+$alpha = Join-Path $Sandbox 'src\alpha'
+foreach ($name in 'README.md', 'build.ps1', 'settings.json', 'notes.log', 'LICENSE', '.gitignore', 'app.config', 'a-rather-long-file-name-for-the-columns.txt') {
+    Set-Content -Path (Join-Path $alpha $name) -Value ("line`n" * (Get-Random -Minimum 5 -Maximum 400))
+}
 
 # Two repositories, so the prompt has something to show: alpha with changes, beta clean.
 if (Get-Command git -CommandType Application -ErrorAction SilentlyContinue) {
@@ -107,7 +116,7 @@ public static class LiveTreeDemo
         }
         """;
 
-    public static void Run(SessionState session, string sandbox, string select)
+    public static void Run(SessionState session, string sandbox, string select, bool expand)
     {
         using var term = Terminal.ForConsole();
         var ui = new UiThread();
@@ -122,14 +131,45 @@ public static class LiveTreeDemo
         const int panelWidth = 22; // ZTW's: 20 cells inside the frame
         const int menuRows = 3;
         var frameHeight = size.Height - 1 - menuRows;
+        var frameWidth = size.Width - panelWidth + 1;
+        var innerWidth = frameWidth - 2;
+        // The tree above, the small file window below it (ZTW's default), sharing a divider.
+        var fileRows = Math.Max(3, (frameHeight - 3) * 2 / 5);
+        var divider = frameHeight - fileRows - 1;   // frame-relative row of the divider
         var header = screen.Add(new HeaderLine { Bounds = new Rect(0, 0, 1, size.Width) });
-        var frame = screen.Add(new WindowFrame { Bounds = new Rect(1, 0, frameHeight, size.Width - panelWidth + 1) });
-        var panel = screen.Add(new InfoPanel { Joined = true, Bounds = new Rect(1, size.Width - panelWidth, frameHeight, panelWidth) });
+        var frame = screen.Add(new WindowFrame { Bounds = new Rect(1, 0, divider + 1, frameWidth) });
+        var fileFrame = screen.Add(new WindowFrame { JoinedAbove = true, Bounds = new Rect(1 + divider, 0, frameHeight - divider, frameWidth) });
+        var panel = screen.Add(new InfoPanel { Joined = true, LeftJoins = [divider], Bounds = new Rect(1, size.Width - panelWidth, frameHeight, panelWidth) });
 
         var menu = screen.Add(new CommandMenu { Bounds = new Rect(size.Height - menuRows, 0, menuRows, size.Width) });
         var sections = new InfoSections(session);
-        var view = screen.Add(new TreeView(model) { Bounds = new Rect(2, 1, frameHeight - 2, size.Width - panelWidth - 1) });
+        var view = screen.Add(new TreeView(model) { Bounds = new Rect(2, 1, divider - 1, innerWidth) });
         var controller = new TreeController(view);
+
+        // The file window: the cursor folder's items, read through the provider.
+        using var files = new FileListModel(new ProviderFileSource(session, space));
+        var fileView = screen.Add(new FileListView(files) { ShowCursor = false, Bounds = new Rect(2 + divider, 1, fileRows - 1, innerWidth) });
+        var fileController = new FileListController(fileView);
+        fileView.Links = entry => ItemInfo.LinkFor(entry.Data);
+        files.Changed += (s, e) => { foreach (var entry in files.Entries) { sections.Invalidate(entry.Path); } };
+        var expanded = false;
+
+        // Enter on a folder: the expanded file window (ZTW Normal); Enter or Esc: back to the tree.
+        void Expand(bool on)
+        {
+            expanded = on;
+            frame.IsVisible = view.IsVisible = !on;
+            fileFrame.JoinedAbove = !on;
+            fileFrame.Bounds = on ? new Rect(1, 0, frameHeight, frameWidth) : new Rect(1 + divider, 0, frameHeight - divider, frameWidth);
+            fileView.Bounds = on ? new Rect(2, 1, frameHeight - 2, innerWidth) : new Rect(2 + divider, 1, fileRows - 1, innerWidth);
+            panel.LeftJoins = on ? [] : [divider];
+            fileView.ShowCursor = on;
+            screen.Focus.Focus(on ? fileView : view);
+        }
+
+        controller.Activated += (s, e) => Expand(true);
+        fileController.Activated += (s, e) => Expand(false);
+        view.CursorMoved += (s, e) => _ = files.LoadAsync(view.Cursor.Item.Path);
         using var live = new LiveTree(model, ui);
         var jobs = new ThreadJobs(space);
         var operations = new Operations(session, jobs, live);
@@ -145,7 +185,18 @@ public static class LiveTreeDemo
         view.Decorations = prompts.DecorationFor;
         // Every file and folder is a link the terminal opens (file://).
         view.Links = node => ItemInfo.LinkFor(node.Item.Data);
-        live.Refreshed += (s, e) => { foreach (var node in e.Nodes) { prompts.Invalidate(node); sections.Invalidate(node); } };
+        live.Refreshed += (s, e) =>
+        {
+            foreach (var node in e.Nodes)
+            {
+                prompts.Invalidate(node);
+                sections.Invalidate(node);
+                if (node == view.Cursor)
+                {
+                    _ = files.LoadAsync(node.Item.Path); // a job changed the folder shown
+                }
+            }
+        };
 
         // Synchronized output, so a frame (and a decoration's overflow and
         // its repair) shows only when complete.
@@ -199,7 +250,14 @@ public static class LiveTreeDemo
             return job;
         }, $"slow copy {path} → dst");
 
-        screen.Navigate += (s, e) => { if (e.Action == NavigationAction.Back) { ui.Exit(); e.Handled = true; } };
+        screen.Navigate += (s, e) =>
+        {
+            if (e.Action == NavigationAction.Back)
+            {
+                if (expanded) { Expand(false); } else { ui.Exit(); }
+                e.Handled = true;
+            }
+        };
         screen.KeyPressed += (s, e) =>
         {
             if (e.Key.Key != KeyCode.Character)
@@ -245,20 +303,34 @@ public static class LiveTreeDemo
         using var mouse = term.EnableMouse();
         ui.Idle += (s, e) =>
         {
-            panel.Lines = sections.For(view.Cursor, model);
-            header.Path = view.Cursor.Item.Path;
+            var current = expanded ? fileView.Current : null;
+            panel.Lines = sections.For(view.Cursor, model, files, current);
+            header.Path = current?.Path ?? view.Cursor.Item.Path;
             header.Right = DateTime.Now.ToString("yyyy-MM-dd h:mm:sstt", System.Globalization.CultureInfo.InvariantCulture).ToLowerInvariant();
             frame.Counter = $"{view.CursorIndex + 1}/{model.Rows.Count}";
             frame.Cursor = view.CursorIndex;
             frame.Top = view.Top;
             frame.Total = model.Rows.Count;
+            // The sort label (n: by name, ascending) on the divider, the ordinal on the bottom border.
+            fileFrame.Counter = files.Descending ? files.Sort.ToString()[..1] : files.Sort.ToString()[..1].ToLowerInvariant();
+            fileFrame.BottomLabel = files.Entries.Count > 0 ? $"{fileView.Cursor + 1}/{files.Entries.Count}" : "";
+            fileFrame.Cursor = fileView.Cursor;
+            fileFrame.Top = fileView.Top;
+            fileFrame.Total = expanded ? files.Entries.Count : 0;
             var message = (live.IsBusy ? "working · " : "") + status;
-            menu.Lines =
-            [
-                new("TREE", ["&Copy to dst", "&Slow copy", "&Delete", "&Jobs", "&Quit"]),
-                new("COMMANDS", ["{+} Log", "{*} Branch", "{-} Release", "{Shift+F10} Menu", "{Ctrl+click} Open"]),
-                message.Length > 0 ? new("", [message]) : new("", ["{◄─┘} Log", "{Tab} Sibling", "{Esc} Quit"]),
-            ];
+            menu.Lines = expanded
+                ?
+                [
+                    new("FILE", ["{Alt+F} Format", "&Jobs", "&Quit"]),
+                    new("COMMANDS", ["{Ctrl+click} Open"]),
+                    message.Length > 0 ? new("", [message]) : new("", ["{◄─┘} Tree", "{Esc} Tree"]),
+                ]
+                :
+                [
+                    new("TREE", ["&Copy to dst", "&Slow copy", "&Delete", "&Jobs", "&Quit"]),
+                    new("COMMANDS", ["{+} Log", "{*} Branch", "{-} Release", "{Shift+F10} Menu", "{Ctrl+click} Open"]),
+                    message.Length > 0 ? new("", [message]) : new("", ["{◄─┘} File", "{Tab} Sibling", "{Esc} Quit"]),
+                ];
             surface.Clear();
             screen.Render(surface);
             renderer.Render(surface);
@@ -279,6 +351,12 @@ public static class LiveTreeDemo
             if (select.Length > 0 && model.Rows.FirstOrDefault(n => n.Item.Path.Equals(System.IO.Path.Combine(sandbox, select), StringComparison.OrdinalIgnoreCase)) is { } start)
             {
                 view.MoveTo(start);
+            }
+
+            _ = files.LoadAsync(view.Cursor.Item.Path);
+            if (expand)
+            {
+                Expand(true);
             }
         });
         // The clock in the header.
@@ -301,7 +379,7 @@ public static class LiveTreeDemo
 '@
 
 try {
-    [LiveTreeDemo]::Run($ExecutionContext.SessionState, (Resolve-Path $Sandbox).ProviderPath, $Select)
+    [LiveTreeDemo]::Run($ExecutionContext.SessionState, (Resolve-Path $Sandbox).ProviderPath, $Select, $Expand.IsPresent)
 }
 finally {
     Get-Job | Remove-Job -Force -ErrorAction SilentlyContinue

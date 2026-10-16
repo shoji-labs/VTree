@@ -113,6 +113,9 @@ public sealed class InfoPanel : Element
     /// </summary>
     public bool Joined { get; set; }
 
+    /// <summary>Rows (panel coordinates) where a rule from the window on the left meets the panel's side: drawn <c>┤</c>.</summary>
+    public IReadOnlyList<int> LeftJoins { get; set; } = [];
+
 
     /// <inheritdoc/>
     public override void Render(Canvas canvas)
@@ -131,6 +134,14 @@ public sealed class InfoPanel : Element
         {
             canvas.Write(r, 0, "│", Colors.Frame);
             canvas.Write(r, width - 1, "│", Colors.Frame);
+        }
+
+        foreach (var join in LeftJoins)
+        {
+            if (join > 0 && join < height - 1)
+            {
+                canvas.Write(join, 0, "┤", Colors.Frame);
+            }
         }
 
         if (Title.Length > 0 && width > 4)

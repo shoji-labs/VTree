@@ -265,6 +265,25 @@ The expanded window takes over both left panes. There are four kinds:
 
 * In formats 1 to 3 the extension is shown in its own aligned column. Shift-Left and Shift-Right move that
   column.
+* **Observed in the running program** (2026-10-16, a 96-column file window, 91 files):
+
+  | # | Row layout (cells) |
+  |---|---|
+  | 1 | gutter (1), name (18), extension |
+  | 2 | gutter (1), name (23), extension (5), size right-aligned with thousands separators (13), a space, attributes (4, e.g. `.a..`, `r...`) |
+  | 3 | gutter, name (all spare width), extension, size (13), attributes (4), date `2026-09-26`, time right-aligned `6:00:00 pm` |
+  | 4 | gutter, `name.ext` |
+
+  * Multi-column formats fill **column by column** (column-major): the first column holds items 1 to *rows*,
+    the next starts at *rows* + 1. Columns are 3 spaces apart. Left and Right move by one column (*rows* items).
+  * The ordinal (`┤31/91├`) is on the bottom border; the sort label (`┤n W├`) on the top border of an expanded
+    window. TODO(verify): what `W` means.
+* **Autoview (F7)**: the file list narrows to one column of name and extension, and the rest of the window
+  shows the current file's contents (the viewer); the statistics panel is hidden; the path line shows the
+  file's full path. In PwrZTree this is where an image's thumbnail is drawn.
+* **Megaview (Ctrl-F7)**: one line per file: name, extension, then a summary of the file by type (an
+  executable's version, a `.url` file's address, MP3 tags, an HTML title, a document's first text, otherwise
+  the first displayable data). Ctrl-F7 again turns it off.
 * The number of columns in multi-column formats = `floor(paneWidth / entryWidth)`. This is shown as
   "Files/page" in the Extended Statistics (§1.6.2).
 * There is a start-up default for the format (config "Initial file display mode").
