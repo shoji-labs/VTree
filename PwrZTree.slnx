@@ -1,9 +1,11 @@
 <Solution>
   <Folder Name="/src/">
     <Project Path="src/PwrZTree.Terminal/PwrZTree.Terminal.csproj" />
+    <Project Path="src/PwrZTree/PwrZTree.csproj" />
     <Project Path="src/PwrZTree.Widgets/PwrZTree.Widgets.csproj" />
   </Folder>
   <Folder Name="/tests/">
+    <Project Path="tests/PwrZTree.Tests/PwrZTree.Tests.csproj" />
     <Project Path="tests/PwrZTree.Terminal.Tests/PwrZTree.Terminal.Tests.csproj" />
     <Project Path="tests/PwrZTree.Widgets.Tests/PwrZTree.Widgets.Tests.csproj" />
   </Folder>

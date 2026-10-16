@@ -412,6 +412,58 @@ Right, Next, Previous, Accept, **Back**), routed as `Navigate`:
 - Demo: `pwsh -NoProfile -File tools\Show-TreeDemo.ps1 Z:\` (a
   prototype host: UiThread, input reader thread → `Post`, render on `Idle`).
 
+## The module project (2026-10-15)
+
+- **Build references.** `src/PwrZTree` compiles against
+  **System.Management.Automation 7.6.0** with
+  `PrivateAssets=all ExcludeAssets=runtime;native`, so it loads on any 7.6.x
+  and ships no engine. Without `native`, `libpsl-native` for every RID
+  landed in the output. The output holds only `PwrZTree.dll`, `.Widgets`,
+  `.Terminal` and the `.psd1`.
+- **Advisories.** The 7.6 SDKs pull in
+  `System.Security.Cryptography.Pkcs`/`.Xml` versions with advisories
+  (NU1902/NU1903, errors here). They are pinned to patched versions:
+  compile-only in the module, real in the tests.
+- **Versioning.** release-please bumps `ModuleVersion` in `PwrZTree.psd1`
+  (generic updater, `# x-release-please-version`).
+- **`ProviderTreeSource`** reads containers through provider cmdlets
+  (`Get-ChildItem`, never System.IO), in a `ProviderSpace` (below). Its
+  items carry
+  **drive-qualified** paths (`Z:\build`, `HKCU:\Software`, built with
+  `Path.Combine`), not provider-qualified ones, because a provider-qualified
+  `$PWD` would show `Microsoft.PowerShell.Core\FileSystem::…` in the prompt.
+  `Data` is the provider's PSObject.
+  - **Flat providers** (Env:, Variable:, Function:, Alias:) are
+    `ContainerCmdletProvider`s with no navigation: `ParseParent` throws
+    (`PSNotSupportedException`). The drive is the only container, with no
+    children.
+  - Read failures (a missing directory, access denied) arrive as
+    `RuntimeException` and end up on `node.Error`.
+- **`LocationSync`** calls `SessionState.Path.SetLocation` on every
+  `CursorMoved`. Verified: `$PWD` and `LocationChangedAction` follow. A
+  failure raises `Failed` and leaves `$PWD` where it was.
+- **Reads run in a global runspace off the UI thread (decided
+  2026-10-15, user: "use powershell spaces and have a global space off
+  thread").** `ProviderSpace.Global` is one runspace for the whole module,
+  with its own thread (`PSThreadOptions.ReuseThread`), running one pipeline
+  at a time in arrival order; cancelling a read stops its pipeline.
+  `ModuleLifetime` (`IModuleAssemblyCleanup`) closes it on `Remove-Module`.
+  - **Drives are mirrored on demand.** The space does not see the user's
+    session, so each read first snapshots its drive on the user's thread
+    (`DriveSpec.Of`: name, provider, root, credential, provider module) and
+    the space creates it, or re-creates it if the root changed, importing
+    the provider's module when needed. Paths are drive-qualified, so they
+    mean the same in both runspaces.
+  - **The user's runspace is only touched on its pipeline thread** (the UI
+    thread): `ItemFor`, `DriveSpec.Of`, `SetLocation`. Its script blocks
+    (e.g. `LocationChangedAction`) need `Runspace.DefaultRunspace`, which is
+    per thread: a pool thread fails with "There is no Runspace available".
+    Code after an `await` resumes on the UI thread through `UiThread`'s
+    `SynchronizationContext`; tests reproduce this with
+    `Engine.OnUiThreadAsync`.
+  - Still open: state other than drives (variables, functions, `$PWD`) is
+    not in the space; provider cmdlets do not need it.
+
 ## The UI thread (design rule, 2026-10-14)
 
 One real thread owns the element tree: only it changes elements, moves
@@ -920,6 +972,8 @@ so `Set-Location .\app.db\Customers` works and `$PWD` follows the UI there.
 | `tests/PwrZTree.Terminal.Tests/` | xUnit tests: one per design rule, plus the architecture check (no escape sequences outside `Vt.cs`). |
 | `src/PwrZTree.Widgets/` | The UI component (net8.0 + net10.0): element tree, input dispatch, `LogicalFocus`, `UiThread`, views. No PowerShell, never writes to the terminal. |
 | `tests/PwrZTree.Widgets.Tests/` | xUnit tests for the element tree, routing, focus and the UI thread, plus the layering check. |
+| `src/PwrZTree/` | The PowerShell module (net10.0, pwsh 7.6+): `PwrZTree.psd1`, provider-backed models (`ProviderTreeSource`), `$PWD` sync (`LocationSync`), later the session mode and cmdlet-running controllers. |
+| `tests/PwrZTree.Tests/` | Module tests against a real engine (`Microsoft.PowerShell.SDK`): FileSystem, PSDrives, Env:, Registry, `$PWD` and `LocationChangedAction`. |
 | `docs/spec/` | The functional spec, in our words. Source of truth for behaviour. |
 | `tools/` | Helper scripts and prototypes (driving ZTreeWin through wmux, scroll-region and library smoke tests). Exempt from the Vt rule. |
 | `reference/` | **Gitignored.** Manual extract and screen captures of ZTreeWin. |

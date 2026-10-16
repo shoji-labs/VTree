@@ -13,6 +13,10 @@
         {
           "type": "generic",
           "path": "Directory.Build.props"
+        },
+        {
+          "type": "generic",
+          "path": "src/PwrZTree/PwrZTree.psd1"
         }
       ]
     }
