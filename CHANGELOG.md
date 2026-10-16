@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.9.0](https://github.com/HomeOps/PwrZTree/compare/v0.8.0...v0.9.0) (2026-10-16)
+
+
+### Features
+
+* tag files into $Tagged, a live PowerShell variable ([#23](https://github.com/HomeOps/PwrZTree/issues/23)) ([ba7c678](https://github.com/HomeOps/PwrZTree/commit/ba7c678193bc9a67a54dd8cf7c695b026507a213))
+
 ## [0.8.0](https://github.com/HomeOps/PwrZTree/compare/v0.7.0...v0.8.0) (2026-10-16)
 
 
