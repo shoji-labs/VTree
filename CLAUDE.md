@@ -596,6 +596,33 @@ Starship, posh-git, hand-written). Measured with the real profile
   follows the cursor, so the real prompt at the bottom is already that
   folder's.
 
+### Folder decorations: placement and content (decided 2026-10-15)
+
+Mockup (real oh-my-posh output per folder, tree and marks mocked):
+`docs/design/folder-prompt-decorations.png`.
+
+- **Next to the name** (user: "show it next to the name of the
+  directory"): the decoration starts one cell after the folder name, so
+  name and repository state read as one unit, the way the prompt shows
+  them. The prompt's own leading separator becomes an arrow from the name
+  into the pill.
+- **Only where it differs from the parent.** A folder whose decoration
+  equals its parent's shows nothing; in practice only repository roots
+  (and folders whose state really differs, e.g. a submodule) carry one.
+  Without this, every folder inside a repo repeated the same `main` pill.
+- **Only the segments that vary per folder.** Drop what every rendered
+  folder shares (user, host, execution time: 11 cells in the mockup) and
+  the path, which the tree already shows. Computed by comparing the
+  rendered prompts of the visible folders, so it works with any prompt
+  without knowing its segments.
+- **The right edge stays for the one-cell badges** (spinner, eighths,
+  `∆`, `!`), which must line up down the window; decorations never cover
+  that column or the scrollbar.
+- **Width:** truncate the decoration from the right when the row runs out
+  (deep folders, long branch names), never the folder name.
+- **Highlight bar:** the bar is `max(name, 12) + 2` cells (ZTW); on a row
+  with a decoration the decoration starts after the bar, or the bar
+  shrinks to the name. Decide in the slice.
 Open: whether "changed since you looked" clears when the cursor visits
 the node or after a time; how many columns the right-edge badge may grow
 to when two states matter (e.g. git `M` plus a running job).
