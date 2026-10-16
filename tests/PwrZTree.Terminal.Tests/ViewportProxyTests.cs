@@ -242,6 +242,18 @@ public class ViewportProxyTests
     }
 
     [Fact]
+    public void A_hyperlink_cut_short_does_not_swallow_the_next_lines()
+    {
+        var proxy = Pane();
+
+        var (console, _) = Run(proxy, $"a{E}]8;;C:\\some\\long\\pa\r\nnext");
+
+        Assert.EndsWith("next", console, StringComparison.Ordinal);
+        Assert.DoesNotContain("long", console, StringComparison.Ordinal);
+        Assert.Equal((2, 5), proxy.Cursor);
+    }
+
+    [Fact]
     public void A_sequence_split_between_reads_is_carried_over()
     {
         var proxy = Pane();

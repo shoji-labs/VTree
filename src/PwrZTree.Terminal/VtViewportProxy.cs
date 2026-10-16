@@ -152,7 +152,7 @@ public sealed class ViewportProxy
     /// <summary>Whether the program asked for bracketed paste (mode 2004).</summary>
     public bool BracketedPaste { get; private set; }
 
-    /// <summary>Raised after <see cref="Output"/> when the title, progress, bell or cursor visibility changed.</summary>
+    /// <summary>Raised after <see cref="Output"/> when the title, progress, bell, cursor visibility or alternate screen changed.</summary>
     public event EventHandler? Changed;
 
     /// <summary>
@@ -241,6 +241,35 @@ public sealed class ViewportProxy
         {
             Emit($"{Csi}0 q{Csi}?25l");
         }
+    }
+
+    /// <summary>
+    /// Forgets the program's state (cursor home, margins, rendition, saved
+    /// cursor, modes, alternate screen) without drawing anything: before a
+    /// recorded stream is replayed into an erased pane, so it lands where it
+    /// first did.
+    /// </summary>
+    public void ResetState()
+    {
+        _rendition.Clear();
+        (_row, _column, _pendingWrap, _marginTop, _marginBottom, _originMode, _autoWrap, _g0) = (1, 1, false, 1, Rows, false, true, 'B');
+        (_horizontalMarginMode, _marginLeft, _marginRight) = (false, 1, Columns);
+        (_mouseTracking, _sgrMouse, WantsFocus, ApplicationCursorKeys, BracketedPaste, CursorShape) = (0, false, false, false, false, 0);
+        (_saved, _alternateSaved, _link, AlternateScreen, CursorVisible) = (null, null, null, false, true);
+        _state = State.Ground;
+        _utf8Expected = 0;
+    }
+
+    /// <summary>
+    /// The cursor moved without the proxy (the user's prompt, drawn by
+    /// PSReadLine straight on the console): take it from the terminal
+    /// (0-based terminal coordinates), clamped to the viewport.
+    /// </summary>
+    public void Place(int terminalRow, int terminalColumn)
+    {
+        _row = Math.Clamp(terminalRow - Top + 1, 1, Rows);
+        _column = Math.Clamp(terminalColumn - Left + 1, 1, Columns);
+        _pendingWrap = false;
     }
 
     /// <summary>Erases the pane (between <see cref="Begin"/> and <see cref="End"/>, or alone).</summary>
@@ -514,6 +543,17 @@ public sealed class ViewportProxy
                 {
                     _state = State.Ground;
                     OperatingSystemCommand(_sequence.ToString());
+                }
+                else if (b is 0x0A or 0x0D or 0x18 or 0x1A)
+                {
+                    // An OSC cut short (a formatter truncated a hyperlink in
+                    // the middle) would swallow the lines after it: drop it at
+                    // the line end and carry on with the line end.
+                    _state = State.Ground;
+                    if (b is 0x0A or 0x0D)
+                    {
+                        Control(b);
+                    }
                 }
                 else if (b == Esc)
                 {
@@ -1016,7 +1056,8 @@ public sealed class ViewportProxy
         }
 
         AlternateScreen = set;
-        EraseRows(1, Rows); // the pane is both screens: we keep no copy of the other
+        _changed = true;
+        EraseRows(1, Rows); // the pane is both screens: we keep no copy of the other (its host may)
         if (!set && mode == 1049)
         {
             Restore(_alternateSaved);

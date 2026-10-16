@@ -25,7 +25,16 @@ public sealed class PaneSession : IDisposable
     private readonly TerminalPaneController _controller;
     private readonly ViewportProxy _proxy;
     private readonly Lock _inputGate = new();
+
+    // What the pane showed recently (its VT stream, bounded): the proxy keeps
+    // no copy of the screen, so a pane coming back (restored from minimised,
+    // resized) replays it. ConPTY also repaints a running program on resize.
+    private const int HistoryLimit = 256 * 1024;
+    private readonly List<byte> _history = [];
     private PseudoConsole? _program;
+    private long _lastPump;
+    private int _alternateMark = -1; // history length when the program entered its alternate screen
+    private bool _alternateUsed;       // it did, and left it: restore the transcript when it ends
 
     /// <summary>A session drawing through <paramref name="terminal"/> into the pane <paramref name="controller"/> controls.</summary>
     public PaneSession(Terminal.Terminal terminal, UiThread ui, TerminalPaneController controller)
@@ -61,6 +70,7 @@ public sealed class PaneSession : IDisposable
             throw new InvalidOperationException("A program is already running in this pane.");
         }
 
+        var title = Pane.Title;
         Pane.Title = Path.GetFileNameWithoutExtension(fileName) + (arguments.Count > 0 ? " " + Path.GetFileName(arguments[^1]) : string.Empty);
         var area = Viewport();
         _proxy.Move(area.Row, area.Column, Math.Max(1, area.Height), Math.Max(1, area.Width));
@@ -70,11 +80,11 @@ public sealed class PaneSession : IDisposable
             Columns = _proxy.Columns,
             Rows = _proxy.Rows,
             WorkingDirectory = workingDirectory,
+            InheritCursor = true, // continue below what the pane shows, as in a terminal
         });
         _program = program;
         try
         {
-            ClearPane();
             var reading = Task.Factory.StartNew(() => Read(program), CancellationToken.None, TaskCreationOptions.LongRunning, TaskScheduler.Default);
             var exit = program.WaitForExitAsync();
             _ui.RunUntil(exit);
@@ -84,14 +94,119 @@ public sealed class PaneSession : IDisposable
             }
 
             var code = exit.Wait(TimeSpan.FromSeconds(5)) ? exit.Result : -1;
-            program.Dispose(); // ends the output (ConPTY keeps it open until closed)
+            // ConPTY sends the program's last frame just after it exits, and
+            // ends its output only when closed: wait a moment, close, and draw
+            // what is still queued before the caller writes anything else.
+            reading.Wait(TimeSpan.FromMilliseconds(300));
+            program.Dispose();
             reading.Wait(TimeSpan.FromSeconds(2));
+            _ui.Pump();
+            if (_alternateUsed)
+            {
+                // A full-screen program: its screens are gone, and so is what
+                // ConPTY repainted after it (its own, blank, main screen). The
+                // pane shows what it showed before, as a terminal does.
+                _history.RemoveRange(_alternateMark, _history.Count - _alternateMark);
+                ClearPane();
+                Replay();
+            }
+
             return code;
         }
         finally
         {
             _program = null;
+            _alternateMark = -1;
+            _alternateUsed = false;
+            Pane.Title = title;
         }
+    }
+
+    /// <summary>The pane's width in columns (what output is formatted for).</summary>
+    public int Columns => _proxy.Columns;
+
+    /// <summary>
+    /// Writes text into the pane as a program's output would be (line breaks
+    /// as CR LF, SGR colours kept): PowerShell's formatted output, a command
+    /// line's echo. On the UI thread.
+    /// </summary>
+    public void Write(string text)
+    {
+        ArgumentNullException.ThrowIfNull(text);
+        _ui.VerifyAccess();
+        var bytes = System.Text.Encoding.UTF8.GetBytes(text);
+        Remember(bytes);
+        if (Pane.IsMinimised || !Pane.IsEffectivelyVisible)
+        {
+            _proxy.Output(bytes, new ArrayBufferWriter<byte>(), new ArrayBufferWriter<byte>());
+        }
+        else
+        {
+            using var tx = _terminal.BeginWrite();
+            tx.WritePane(_proxy, bytes, new ArrayBufferWriter<byte>(), Pane.IsFocused);
+        }
+
+        // Output arrives while the UI thread runs a command: let the UI take
+        // its input and redraw now and then, so a long command (a build)
+        // can be minimised, and the tree browsed, while it runs.
+        var now = Environment.TickCount64;
+        if (now - _lastPump >= 50)
+        {
+            _lastPump = now;
+            _ui.Pump();
+        }
+    }
+
+    private void Remember(ReadOnlySpan<byte> bytes)
+    {
+        _history.AddRange(bytes);
+        if (_history.Count > HistoryLimit)
+        {
+            // Keep the newest, starting at a line, so the replay starts clean.
+            var cut = _history.Count - (HistoryLimit / 2);
+            var newline = _history.IndexOf((byte)'\n', cut);
+            _history.RemoveRange(0, newline >= 0 ? newline + 1 : cut);
+        }
+    }
+
+    // The recent stream again, through the proxy: what the pane showed comes back.
+    private void Replay()
+    {
+        if (_history.Count == 0 || Pane.IsMinimised)
+        {
+            return;
+        }
+
+        // From a fresh state, so the stream lands where it first did; a
+        // running program's state comes back with its own sequences.
+        var bytes = _history.ToArray();
+        _proxy.ResetState();
+        using var tx = _terminal.BeginWrite();
+        tx.WritePane(_proxy, bytes, new ArrayBufferWriter<byte>(), Pane.IsFocused);
+    }
+
+    /// <summary>
+    /// Text something else already drew in the pane (the prompt and the
+    /// typed line, drawn by PSReadLine on the console): kept in the history,
+    /// so a replay shows it, but not drawn again.
+    /// </summary>
+    public void Note(string text)
+    {
+        ArgumentNullException.ThrowIfNull(text);
+        Remember(System.Text.Encoding.UTF8.GetBytes(text));
+    }
+
+    /// <summary>The cursor moved without the pane (0-based terminal coordinates): output continues there.</summary>
+    public void Place(int terminalRow, int terminalColumn) => _proxy.Place(terminalRow, terminalColumn);
+
+    /// <summary>Where the pane's output continues (0-based terminal coordinates).</summary>
+    public (int Row, int Column) TerminalCursor => _proxy.TerminalCursor;
+
+    /// <summary>Erases the pane.</summary>
+    public void Clear()
+    {
+        _ui.VerifyAccess();
+        ClearPane();
     }
 
     /// <summary>The pane moved, was resized, minimised or restored: the program gets the new size and redraws.</summary>
@@ -107,6 +222,7 @@ public sealed class PaneSession : IDisposable
         _proxy.Move(area.Row, area.Column, Math.Max(1, area.Height), Math.Max(1, area.Width));
         _proxy.HorizontalMargins = area.Column > 0 || area.Width < _terminal.Size.Width;
         ClearPane();
+        Replay();
         if (_program is { } program)
         {
             // The same size again (a restore) does not make a program
@@ -147,6 +263,9 @@ public sealed class PaneSession : IDisposable
 
     private void Show(byte[] chunk)
     {
+        var before = _history.Count;
+        var wasAlternate = _proxy.AlternateScreen;
+        Remember(chunk);
         var replies = new ArrayBufferWriter<byte>();
         if (Pane.IsMinimised || !Pane.IsEffectivelyVisible)
         {
@@ -159,6 +278,18 @@ public sealed class PaneSession : IDisposable
         }
 
         ToProgram(replies.WrittenSpan);
+
+        // A full-screen program (vim) used the alternate screen, which in a
+        // pane is the pane itself: when it leaves it, what was there before
+        // comes back, as in a terminal. Its screens are dropped from the history.
+        if (!wasAlternate && _proxy.AlternateScreen && _alternateMark < 0)
+        {
+            _alternateMark = Math.Min(before, _history.Count);
+        }
+        else if (wasAlternate && !_proxy.AlternateScreen && _alternateMark >= 0)
+        {
+            _alternateUsed = true; // restored when the program ends (ConPTY repaints after this)
+        }
     }
 
     private void ClearPane()
@@ -201,9 +332,9 @@ public sealed class PaneSession : IDisposable
 
     private void ShowState()
     {
-        if (_proxy.Title is { Length: > 0 } title)
+        if (_program is not null && _proxy.Title is { Length: > 0 } title)
         {
-            Pane.Title = title;
+            Pane.Title = title; // a program's own title; text written to the pane (an echoed prompt) does not retitle it
         }
 
         Pane.Progress = _proxy.Progress;

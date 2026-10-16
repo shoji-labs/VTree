@@ -49,7 +49,7 @@ internal sealed unsafe class WindowsPseudoConsole : PseudoConsole
                 throw new Win32Exception(Marshal.GetLastPInvokeError(), "CreatePipe failed.");
             }
 
-            var result = CreatePseudoConsole(Coord(info.Columns, info.Rows), inputRead, outputWrite, 0, out console);
+            var result = CreatePseudoConsole(Coord(info.Columns, info.Rows), inputRead, outputWrite, info.InheritCursor ? InheritCursorFlag : 0, out console);
             if (result != 0)
             {
                 throw new Win32Exception(result, "CreatePseudoConsole failed (ConPTY needs Windows 10 1809 or later).");

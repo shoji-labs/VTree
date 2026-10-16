@@ -1,0 +1,218 @@
+using System.Management.Automation;
+using System.Management.Automation.Runspaces;
+using PSPowerShell = System.Management.Automation.PowerShell;
+
+namespace PwrZTree;
+
+/// <summary>
+/// ZTW's eXecute, PowerShell's way (CLAUDE.md, rule 5 and "Input: browse
+/// focus and prompt focus"): the user's real prompt and PSReadLine read a
+/// command line, and it runs in the user's runspace exactly as the console
+/// host runs what is typed at the prompt.
+/// </summary>
+/// <remarks>
+/// <para>
+/// Call on the runspace's pipeline thread (the UI thread), with the
+/// console's input lent (<c>Terminal.LendInput</c>): PSReadLine, and any
+/// program the command starts (<c>cmd.exe</c>, <c>vim.exe</c>), read the
+/// keyboard and write to the console directly.
+/// </para>
+/// <para>
+/// <see cref="Read"/> draws the user's <c>prompt</c> (oh-my-posh, Starship
+/// or their own function) and calls <c>PSConsoleReadLine.ReadLine</c>:
+/// their key bindings, history, Tab completion and predictions. While it
+/// reads, Esc on an empty line means "back to the tree"; the user's own Esc
+/// binding is put back afterwards. Without PSReadLine, a plain line is read.
+/// </para>
+/// <para>
+/// <see cref="Run(string)"/> is the host's own recipe: the line as a script in the
+/// current scope, then <c>Out-Default</c>, with every stream merged into
+/// output. Because <c>Out-Default</c> is downstream, a native program keeps
+/// the real console (verified: it reports neither input nor output
+/// redirected), so interactive programs work as at the prompt.
+/// </para>
+/// </remarks>
+public sealed class PromptLine
+{
+    // Set by the Esc handler; read and cleared after ReadLine returns.
+    private const string LeaveVariable = "global:__PwrZTreeLeavePrompt";
+
+    private const string ReadScript = """
+        $readLine = [Microsoft.PowerShell.PSConsoleReadLine]
+        $escape = Get-PSReadLineKeyHandler -Chord Escape | Select-Object -First 1
+        Set-PSReadLineKeyHandler -Chord Escape -BriefDescription 'PwrZTree' -Description 'Empty line: back to the tree' -ScriptBlock {
+            $line = $null; $cursor = $null
+            [Microsoft.PowerShell.PSConsoleReadLine]::GetBufferState([ref]$line, [ref]$cursor)
+            if ($line.Length -eq 0) {
+                Set-Variable -Name __PwrZTreeLeavePrompt -Scope Global -Value $true
+                [Microsoft.PowerShell.PSConsoleReadLine]::AcceptLine()
+            } else {
+                [Microsoft.PowerShell.PSConsoleReadLine]::RevertLine()
+            }
+        }
+        try {
+            # 2.1 has ReadLine(runspace, intrinsics); 2.3 has (runspace, intrinsics, lastRunStatus):
+            # take the shortest and pass $null for anything after the first two.
+            $method = $readLine.GetMethods() | Where-Object Name -eq ReadLine | Sort-Object { $_.GetParameters().Count } | Select-Object -First 1
+            $arguments = [object[]]::new($method.GetParameters().Count)
+            $arguments[0] = $Host.Runspace
+            $arguments[1] = $ExecutionContext
+            $method.Invoke($null, $arguments)
+        }
+        finally {
+            if ($escape -and $escape.Function -ne 'CustomAction') {
+                Set-PSReadLineKeyHandler -Chord Escape -Function $escape.Function
+            } else {
+                Remove-PSReadLineKeyHandler -Chord Escape
+            }
+        }
+        """;
+
+    private readonly SessionState _session;
+
+    /// <summary>A prompt line for the runspace of <paramref name="session"/>.</summary>
+    public PromptLine(SessionState session) => _session = session ?? throw new ArgumentNullException(nameof(session));
+
+    /// <summary>Whether PSReadLine reads the line (else a plain console line).</summary>
+    public bool UsesPSReadLine => _session.InvokeCommand.InvokeScript(
+        "[bool]('Microsoft.PowerShell.PSConsoleReadLine' -as [type]) -or [bool](Import-Module PSReadLine -PassThru -ErrorAction Ignore)")
+        .FirstOrDefault()?.BaseObject is true;
+
+    /// <summary>
+    /// Shows the user's prompt and reads one command line; null when the
+    /// user leaves (Esc on an empty line). The cursor must be where the
+    /// prompt goes.
+    /// </summary>
+    public string? Read()
+    {
+        LastPrompt = PromptText();
+        Console.Write(LastPrompt);
+        if (!UsesPSReadLine)
+        {
+            return Console.ReadLine();
+        }
+
+        _session.PSVariable.Remove(LeaveVariable);
+        var line = _session.InvokeCommand.InvokeScript(ReadScript).FirstOrDefault()?.BaseObject as string ?? string.Empty;
+        if (_session.PSVariable.GetValue(LeaveVariable) is true)
+        {
+            _session.PSVariable.Remove(LeaveVariable);
+            return null;
+        }
+
+        return line;
+    }
+
+    /// <summary>
+    /// Runs <paramref name="line"/> in the user's runspace as the console host
+    /// would, adds it to the session's history, and returns whether it
+    /// succeeded (<c>$?</c>). Ctrl-C stops the command, not the UI.
+    /// </summary>
+    public bool Run(string line) => Run(line, sink: null, error => Console.Error.WriteLine(error));
+
+    /// <summary>
+    /// Runs <paramref name="line"/> like <see cref="Run(string)"/>, with its
+    /// output, errors and other streams written into a terminal pane
+    /// (<paramref name="pane"/>, <paramref name="width"/> columns) by
+    /// <see cref="OutPaneCommand"/> instead of <c>Out-Default</c>, in colour
+    /// (<c>$PSStyle.OutputRendering</c> is <c>Ansi</c> meanwhile).
+    /// </summary>
+    public bool Run(string line, Action<string> pane, int width)
+    {
+        ArgumentNullException.ThrowIfNull(pane);
+        using var output = OutPaneCommand.To(pane, width);
+        var rendering = _session.InvokeCommand.InvokeScript("$PSStyle.OutputRendering").FirstOrDefault();
+        _session.InvokeCommand.InvokeScript("$PSStyle.OutputRendering = 'Ansi'");
+        try
+        {
+            return Run(line, new CmdletInfo("Out-PwrZTreePane", typeof(OutPaneCommand)), error => pane(error + "\r\n"));
+        }
+        finally
+        {
+            _session.InvokeCommand.InvokeScript("param($r) $PSStyle.OutputRendering = $r", rendering);
+        }
+    }
+
+    /// <summary>
+    /// The prompt shown for the last <see cref="Read"/>, as the user's prompt
+    /// function made it (colours and all): a pane echoes it with the command
+    /// line, so it reads like a console session.
+    /// </summary>
+    public string LastPrompt { get; private set; } = string.Empty;
+
+    /// <summary>Whether a command is running.</summary>
+    public bool IsRunning => _running is not null;
+
+    /// <summary>Stops the running command (from any thread): Ctrl-C.</summary>
+    public void Stop() => _running?.BeginStop(null, null);
+
+    private PSPowerShell? _running;
+
+    private bool Run(string line, CmdletInfo? sink, Action<string> showError)
+    {
+        ArgumentNullException.ThrowIfNull(line);
+        if (line.Trim().Length == 0)
+        {
+            return true;
+        }
+
+        var started = DateTime.Now;
+        using var ps = PSPowerShell.Create(RunspaceMode.CurrentRunspace);
+        ps.AddScript(line, useLocalScope: false);
+        if (sink is null)
+        {
+            ps.AddCommand("Out-Default");
+        }
+        else
+        {
+            ps.AddCommand(sink);
+        }
+
+        ps.Commands.Commands[0].MergeMyResults(PipelineResultTypes.All, PipelineResultTypes.Output);
+        ConsoleCancelEventHandler stop = (_, e) =>
+        {
+            e.Cancel = true; // the command stops; PwrZTree (and the script hosting it) does not
+            ps.BeginStop(null, null);
+        };
+        Console.CancelKeyPress += stop;
+        _running = ps;
+        var succeeded = true;
+        try
+        {
+            ps.Invoke();
+            succeeded = !ps.HadErrors;
+        }
+        catch (RuntimeException ex)
+        {
+            succeeded = false;
+            showError(ex.ErrorRecord.ToString());
+        }
+        finally
+        {
+            _running = null;
+            Console.CancelKeyPress -= stop;
+        }
+
+        AddToHistory(line, started, succeeded);
+        return succeeded;
+    }
+
+    private string PromptText()
+    {
+        try
+        {
+            var text = string.Concat(_session.InvokeCommand.InvokeScript("prompt").Select(o => o?.ToString()));
+            return text.Length > 0 ? text : $"PS {_session.Path.CurrentLocation}> ";
+        }
+        catch (RuntimeException)
+        {
+            return $"PS {_session.Path.CurrentLocation}> "; // a broken prompt function still leaves a prompt
+        }
+    }
+
+    // Get-History, as the console host records it (PSReadLine keeps its own file).
+    private void AddToHistory(string line, DateTime started, bool succeeded) =>
+        _session.InvokeCommand.InvokeScript(
+            "param($line, $started, $succeeded) [pscustomobject]@{ CommandLine = $line; ExecutionStatus = if ($succeeded) { 'Completed' } else { 'Failed' }; StartExecutionTime = $started; EndExecutionTime = Get-Date } | Add-History",
+            line, started, succeeded);
+}

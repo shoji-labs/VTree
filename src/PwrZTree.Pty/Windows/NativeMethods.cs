@@ -16,6 +16,7 @@ internal static unsafe partial class NativeMethods
     public const int StartfUseStdHandles = 0x0000_0100;
     public const nint ProcThreadAttributePseudoConsole = 0x0002_0016;
     public const uint Infinite = 0xFFFF_FFFF;
+    public const uint InheritCursorFlag = 0x1; // PSEUDOCONSOLE_INHERIT_CURSOR
 
     [StructLayout(LayoutKind.Sequential)]
     public struct StartupInfo

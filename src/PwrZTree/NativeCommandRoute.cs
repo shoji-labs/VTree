@@ -2,6 +2,7 @@ using System.Collections;
 using System.Collections.Concurrent;
 using System.Globalization;
 using System.Management.Automation;
+using System.Reflection;
 
 namespace PwrZTree;
 
@@ -24,8 +25,17 @@ namespace PwrZTree;
 /// <para>
 /// Only invocations through the engine are routed (<c>&amp; vim</c>,
 /// <c>vim file</c>); <c>Start-Process</c> and .NET's <c>Process.Start</c> are
-/// not. Every application is routed while the route lives, so it is
-/// installed only around one command.
+/// not.
+/// </para>
+/// <para>
+/// <see cref="RouteMode.Uncaptured"/> routes only what PowerShell itself
+/// would give the console: a program whose output goes straight to the
+/// host (<c>Out-Default</c>, or a pane's <see cref="OutPaneCommand"/>),
+/// however deep in scripts and functions it is called. Captured output
+/// (<c>git log | sls x</c>, <c>$x = git status</c>, <c>"$(cmd /c ver)"</c>)
+/// runs as usual. Decided at the call, from the engine's own pipeline:
+/// verified for standalone, piped, assigned and subexpression calls, at the
+/// prompt, in functions and in script blocks.
 /// </para>
 /// </remarks>
 public sealed class NativeCommandRoute : IDisposable
@@ -36,13 +46,15 @@ public sealed class NativeCommandRoute : IDisposable
     private readonly CommandInvocationIntrinsics _commands;
     private readonly EventHandler<CommandLookupEventArgs>? _previous;
     private readonly Func<string, IReadOnlyList<string>, int> _run;
+    private readonly RouteMode _mode;
     private readonly int _id;
     private bool _disposed;
 
-    private NativeCommandRoute(CommandInvocationIntrinsics commands, Func<string, IReadOnlyList<string>, int> run)
+    private NativeCommandRoute(CommandInvocationIntrinsics commands, Func<string, IReadOnlyList<string>, int> run, RouteMode mode)
     {
         _commands = commands;
         _run = run;
+        _mode = mode;
         _id = Interlocked.Increment(ref _lastId);
         _previous = commands.PostCommandLookupAction;
         Routes[_id] = this;
@@ -57,12 +69,59 @@ public sealed class NativeCommandRoute : IDisposable
     /// starts to <paramref name="run"/> (the program's path and arguments →
     /// its exit code), until disposed. Call on the runspace's pipeline thread.
     /// </summary>
-    public static NativeCommandRoute Into(SessionState session, Func<string, IReadOnlyList<string>, int> run)
+    public static NativeCommandRoute Into(SessionState session, Func<string, IReadOnlyList<string>, int> run, RouteMode mode = RouteMode.All)
     {
         ArgumentNullException.ThrowIfNull(session);
         ArgumentNullException.ThrowIfNull(run);
-        return new NativeCommandRoute(session.InvokeCommand, run);
+        return new NativeCommandRoute(session.InvokeCommand, run, mode);
     }
+
+    /// <summary>
+    /// Whether the program being invoked now (called from the replacement
+    /// script block, so the engine's current command is that block) should
+    /// be routed: always in <see cref="RouteMode.All"/>; in
+    /// <see cref="RouteMode.Uncaptured"/>, when its output goes to the host.
+    /// </summary>
+    public static bool Takes(int route, EngineIntrinsics engine)
+    {
+        ArgumentNullException.ThrowIfNull(engine);
+        if (!Routes.TryGetValue(route, out var target))
+        {
+            return false;
+        }
+
+        return target._mode == RouteMode.All || OutputGoesToHost(engine) != false;
+    }
+
+    // The engine's own answer, read where it keeps it: the current command's
+    // output pipe and the command downstream of it. Null when it cannot be
+    // read (a different engine version): then the program is routed.
+    internal static bool? OutputGoesToHost(EngineIntrinsics engine)
+    {
+        const BindingFlags Any = BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic;
+        try
+        {
+            var context = engine.GetType().GetField("_context", Any)?.GetValue(engine);
+            var processor = context?.GetType().GetProperty("CurrentCommandProcessor", Any)?.GetValue(context);
+            var runtime = processor?.GetType().GetProperty("CommandRuntime", Any)?.GetValue(processor);
+            var pipe = runtime?.GetType().GetProperty("OutputPipe", Any)?.GetValue(runtime);
+            if (pipe is null)
+            {
+                return null;
+            }
+
+            var downstream = pipe.GetType().GetProperty("DownstreamCmdlet", Any)?.GetValue(pipe);
+            var command = downstream?.GetType().GetProperty("Command", Any)?.GetValue(downstream);
+            return command is not null && HostOutputs.Contains(command.GetType().Name);
+        }
+        catch (Exception ex) when (ex is TargetInvocationException or MemberAccessException or InvalidOperationException)
+        {
+            return null;
+        }
+    }
+
+    // Commands that put output on the screen: the host's, and a pane's.
+    private static readonly HashSet<string> HostOutputs = new(StringComparer.Ordinal) { "OutDefaultCommand", nameof(OutPaneCommand) };
 
     /// <summary>The routed invocation: called by the script block that replaces an application.</summary>
     public static int Launch(int route, string path, object[] arguments)
@@ -95,13 +154,33 @@ public sealed class NativeCommandRoute : IDisposable
         if (!_disposed && e.Command is ApplicationInfo application)
         {
             var path = application.Path.Replace("'", "''", StringComparison.Ordinal);
-            e.CommandScriptBlock = ScriptBlock.Create(
-                $"$global:LASTEXITCODE = [PwrZTree.NativeCommandRoute]::Launch({_id.ToString(CultureInfo.InvariantCulture)}, '{path}', $args)");
+            var id = _id.ToString(CultureInfo.InvariantCulture);
+            // Not routed: run the program itself (invoking its CommandInfo
+            // does no lookup, so this hook is not reached again), with its
+            // pipeline input, exactly where the original call was.
+            e.CommandScriptBlock = ScriptBlock.Create($$"""
+                if ([PwrZTree.NativeCommandRoute]::Takes({{id}}, $ExecutionContext)) {
+                    $global:LASTEXITCODE = [PwrZTree.NativeCommandRoute]::Launch({{id}}, '{{path}}', $args)
+                } else {
+                    $__app = $ExecutionContext.InvokeCommand.GetCommand('{{path}}', 'Application')
+                    if ($MyInvocation.ExpectingInput) { $input | & $__app @args } else { & $__app @args }
+                }
+                """);
             e.StopSearch = true;
             return;
         }
 
         _previous?.Invoke(sender, e);
+    }
+
+    /// <summary>Which native programs a route takes.</summary>
+    public enum RouteMode
+    {
+        /// <summary>Every program started while the route lives (around one command, such as <c>ef</c>).</summary>
+        All,
+
+        /// <summary>Only programs whose output goes to the host: the ones PowerShell would give the console.</summary>
+        Uncaptured,
     }
 
     // Arguments as a native program gets them: each value as text, arrays spread out.

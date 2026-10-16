@@ -45,4 +45,27 @@ public sealed class NativeCommandRouteTests : IDisposable
         _engine.Run($"{Native} {(OperatingSystem.IsWindows() ? "/c exit 0" : "-c 'exit 0'")}");   // runs for real again
         Assert.Equal(0, routed);
     }
+
+    [Theory]
+    [InlineData("& $exe 'standalone'", true)]
+    [InlineData("function Run-It { & $exe 'in a function' }; Run-It", true)]
+    [InlineData("& { & $exe 'in a script block' }", true)]
+    [InlineData("& $exe 'piped' | Select-Object -First 1", false)]
+    [InlineData("$captured = & $exe 'assigned'", false)]
+    [InlineData("\"$(& $exe 'subexpression')\"", false)]
+    [InlineData("function Run-It { & $exe 'function assigned' }; $captured = Run-It", false)]
+    public void Uncaptured_routes_only_programs_whose_output_reaches_the_host(string line, bool routed)
+    {
+        var calls = 0;
+        _engine.Run($"$global:exe = (Get-Command {Native}).Source");
+        using (NativeCommandRoute.Into(_engine.Session, (_, _) => ++calls, NativeCommandRoute.RouteMode.Uncaptured))
+        {
+            // As the prompt runs a line: the line, then the host's output.
+            var escaped = line.Replace("'", "''", StringComparison.Ordinal);
+            _engine.Run($"$ps = [PowerShell]::Create('CurrentRunspace'); [void]$ps.AddScript('{escaped}', $false).AddCommand('Out-Null'); " +
+                $"$ps.Commands.Commands[-1] = [System.Management.Automation.Runspaces.Command]::new('Out-Default'); [void]$ps.Invoke()");
+        }
+
+        Assert.Equal(routed ? 1 : 0, calls);
+    }
 }

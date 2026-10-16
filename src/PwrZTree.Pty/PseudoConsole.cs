@@ -17,6 +17,15 @@ public sealed record PtyStartInfo(string FileName, IReadOnlyList<string> Argumen
     /// <summary>The console's height in cells.</summary>
     public int Rows { get; init; } = 24;
 
+    /// <summary>
+    /// Start drawing where the terminal's cursor is, instead of on a cleared
+    /// screen: the program continues below what is already shown, as in a
+    /// terminal. Windows: ConPTY's <c>PSEUDOCONSOLE_INHERIT_CURSOR</c> (it asks
+    /// for the cursor position on its output, and waits for the answer on its
+    /// input). A Unix pseudo terminal never clears, so it changes nothing there.
+    /// </summary>
+    public bool InheritCursor { get; init; }
+
     /// <summary>Where the program starts; null: this process's current directory.</summary>
     public string? WorkingDirectory { get; init; }
 

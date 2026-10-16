@@ -1435,6 +1435,192 @@ Not built yet:
 - the read-only option;
 - a session-level setting for the edit command (`ef` is fixed in the demo).
 
+## eXecute (`x`): a console in a terminal pane (built 2026-10-16)
+
+User, in order:
+- "we need to execute the eXecute command, this should bring us to a
+  prompt ... users may potentially launch new programs like cmd.exe or
+  vim.exe";
+- on a first version that lent the raw console: "we need to use a terminal
+  control in the middle of this, why we are not?";
+- "if my scripts execute vim.exe, I want that vim.exe to work inside the
+  terminal control";
+- "I should be able to start a very long cmake build, and minimize it, and
+  then come back to it";
+- on a version with a fixed prompt line under an output pane: "the prompt
+  behaves more like ZtreeWin and less like a normal prompt, we want the
+  eXecute to behave more like a traditional console app. ZtreeWin had this
+  design because of the limitations of that time, we don't".
+
+**Lessons:**
+- **The terminal control owns the middle of the screen.** Lending a raw
+  region of the real console lost output to repairs, and programs drew
+  over the UI.
+- **eXecute is a console, not ZTW's command line.** The prompt is inside the
+  same scrolling area as the output, right after the last line, and
+  scrolls up with it. No fixed prompt row, and no echo of the command line.
+
+**The layout.**
+- The eXecute pane (`TerminalPane.IsTitleBarOnly`) has a title bar and a
+  full-width interior. It runs from a third of the way down the tree to
+  the last row; `F12 z` maximises it.
+- Its interior is also the console's scrolling region
+  (`Terminal.SetScrollRegion`, re-set whenever the pane moves). The pane's
+  proxy and the console therefore scroll the same rows, which run to the
+  last row, as PSReadLine's own scrolling assumes. It is full width because
+  PSReadLine wraps at the console's width.
+
+**A turn of the console:**
+1. The real cursor goes to where the pane's output ended
+   (`PaneSession.TerminalCursor`).
+2. PSReadLine draws the user's prompt there and reads the line, with input
+   lent (`PromptLine.Read`).
+3. The cursor PSReadLine left is handed back to the pane
+   (`Console.CursorTop - WindowTop`, `PaneSession.Place` →
+   `ViewportProxy.Place`), and what it drew is kept in the pane's history
+   without being drawn again (`PaneSession.Note`), for replays.
+4. The command runs, its output and programs continuing from there.
+5. Esc on an empty line, or `exit`, returns to the tree.
+
+**PowerShell's output goes into the pane (`OutPaneCommand`,
+`Out-PwrZTreePane`).** `PromptLine.Run(line, pane, width)` puts it where the
+console host puts `Out-Default`:
+- objects are formatted by `Out-String -Stream` at the pane's width, so
+  tables fit it, with every stream merged;
+- `$PSStyle.OutputRendering` is `Ansi` during the run, so colours reach the
+  pane;
+- each line is written through the pane's proxy, as a program's output
+  would be.
+
+**Programs PowerShell would give the console run in the pane, wherever
+they are called (`NativeCommandRoute.RouteMode.Uncaptured`).** The route
+is installed for the whole prompt session. For each native call, the
+replacement script block asks the engine whether this call's output goes
+to the host:
+- the rule is that the command downstream of the current command's output
+  pipe is `Out-Default` or `Out-PwrZTreePane`;
+- it is read by reflection: `EngineIntrinsics._context.CurrentCommandProcessor.CommandRuntime.OutputPipe.DownstreamCmdlet.Command`;
+- that is PowerShell's own decision to give a program the console;
+- if the answer cannot be read, the program is routed.
+
+Verified at the prompt, in functions and in script blocks:
+
+| Call | Downstream | Result |
+|---|---|---|
+| standalone, or in a function or script block | `Out-Default` | routed: `cmd.exe` interactive, `vim.exe` in the pane |
+| piped | `Select-Object`, `Out-Null` | runs as usual |
+| assigned, or in `"$(…)"` | none | runs as usual, captured |
+
+- A program that is not routed runs itself, with no new lookup: its
+  `ApplicationInfo` is invoked, with `$input` when it expects input.
+- **The replacement is a plain script block taking `$args`.** With
+  `[CmdletBinding()]`, a native argument such as `-d` or `-v` would bind to
+  `-Debug` or `-Verbose`.
+
+**Programs continue the console.**
+- Text written to the pane never retitles it; only a program's own OSC
+  title does.
+- **Programs continue below the transcript**: `PtyStartInfo.InheritCursor`
+  sets ConPTY's `PSEUDOCONSOLE_INHERIT_CURSOR`. ConPTY then asks for the
+  cursor position (`CSI 6n`, answered by the proxy from the pane) instead
+  of clearing its screen. So `cmd`, a build or `git log` simply add to the
+  transcript.
+- **A full-screen program gives the transcript back when it ends.** Seen
+  in ConPTY's raw stream for vim:
+  - it enters `?1049h`;
+  - on quitting it sends `?1049l`, then repaints its own (blank) main
+    screen line by line over the whole viewport.
+
+  So `PaneSession` marks the history when the program enters the alternate
+  screen. When the program ends, it cuts the history back to that mark,
+  clears the pane, and replays it. Verified: `Get-Date`, an interactive
+  `cmd`, then `ef $profile` and `:q!` leave exactly the transcript of the
+  three commands.
+- **Replays start from a fresh state** (`ViewportProxy.ResetState`: cursor
+  home, margins, rendition, modes). Without it, a replay starting at the
+  bottom scrolled, and ConPTY's absolute positions landed in the wrong rows.
+- **A program's last output is drawn before `Run` returns.** ConPTY sends
+  its last frame just after the exit and ends its output only when closed.
+  So `Run` waits briefly, closes, and pumps the queued output; otherwise
+  "exit" showed as "e", with "xit" after the next prompt.
+- `ef $profile` at the prompt opens vim in the pane: `Edit-File`'s
+  `& $vimExe` has the pane's output downstream.
+
+**Long work stays usable: the build scenario.**
+- A routed program runs through `PaneSession.Run`, which pumps the UI
+  (`RunUntil`).
+- Output written by a PowerShell command pumps it too, every 50 ms
+  (`UiThread.Pump`).
+- `F12 m` minimises the pane to its strip and gives focus to the tree;
+  `F12` from anywhere comes back (`backToPane`).
+- **The pane keeps a bounded history of its VT stream (256 KB)**, replayed
+  on restore, since the proxy keeps no copy of the screen. ConPTY also
+  repaints a running program on resize.
+- A program that ends while minimised brings its pane back.
+- Ctrl-C during a PowerShell command (no program in the pane) stops it:
+  the reader thread calls `PromptLine.Stop`, because the UI thread is
+  running the command.
+
+Verified through wmux:
+- `dir` and a `Select-Object` table appear in the pane;
+- a 25-step `cmd /c for … ping` build ran in the pane; `F12 m` minimised
+  it, the tree cursor moved meanwhile, and `F12` brought it back at step 13
+  and still running.
+
+Gotchas:
+- type-ahead right after `x` can still be lost to PwrZTree's input reader;
+- `SendKeys` from the screenshot tool sometimes misses the window; the
+  demo's `-Execute` opens the prompt at the start for screenshots.
+
+Not built yet:
+- the taskbar and windows (next section);
+- mouse reports for a program in this pane (mouse reporting is off while
+  the prompt shows);
+- scrolling back through the pane's history with the wheel;
+- the current item as a variable.
+
+## Windows and the taskbar (requirement, 2026-10-16)
+
+User: "We need a full windowing system, and a 'MacOS' style BAR of active
+'jobs/apps' by default shows in the top, but we should configure this for
+bottom-center, or bottom-right (like Windows 7)". And: "the 'Log' command
+of ZTreeWin should create an entry in the TaskBar".
+
+Direction (to design in its own PR):
+- **Windows.** The tree, the file window, the panel, terminal panes and
+  job views are windows that can be moved, resized, minimised, maximised,
+  made full screen and focused. `TerminalPane`'s modes (minimise, maximise,
+  full screen) and its F12 prefix are the first of these. The element tree
+  and routed input already give z-order, hit testing and focus.
+- **The taskbar** lists what runs and what is open:
+  - terminal panes (a build, an editor);
+  - PowerShell jobs (`Get-Job`: copies, moves, deletes, the user's own);
+  - long reads such as **Log** (ZTW `L` / `+` / `*`, logging a branch).
+  Each entry has its state and progress (the same colours as OSC 9;4:
+  running, red, orange, green). Clicking an entry, or a key, brings the
+  window back.
+  - **Position is configurable:** top by default (macOS menu bar or Dock
+    style); bottom-centre; bottom-right (like Windows 7). It replaces the
+    "jobs strip" of "Jobs in the UI".
+  - **Every logged PSDrive is a taskbar entry** (user: "every Log PSDrive
+    must have a context pop up menu of the running jobs, each menu item
+    represents a job and each menu item has a progress and state
+    indication").
+    - Opening the entry (click, or its key) pops up a `ContextMenu` with one
+      item per job working on that drive: the Log reading it, copies, moves
+      and builds started there.
+    - Each item shows the job's name, its progress (the eighths bar or the
+      spinner of "Status marks") and its state in the OSC 9;4 colours.
+      **A failed job is shown as failed** (user: "if my build is red the
+      menu item must represent the failed build"): red, with its error,
+      until acknowledged.
+    - Choosing an item brings its window back (its terminal pane, or the
+      job's view, with drill-in to its streams).
+    - The entry itself shows the drive's overall state: the most severe of
+      its jobs (failed > warnings > running > done).
+- The taskbar is the single list of running work, so "Nothing happens
+  silently" holds: a minimised build, a Log of a large branch and a
+  background copy are all always visible there.
 ## Output region: VT scrolling margins (researched 2026-10-14)
 
 Command output in session mode goes into a **scrollable region** of the

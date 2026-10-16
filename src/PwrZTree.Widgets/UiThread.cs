@@ -156,6 +156,24 @@ public sealed class UiThread
         }
     }
 
+    /// <summary>
+    /// Runs the work queued so far, then <see cref="Idle"/>, and returns: a
+    /// long piece of UI work (a command producing output) keeps the UI
+    /// responsive by calling it now and then. Work queued meanwhile waits for
+    /// the next call.
+    /// </summary>
+    public void Pump()
+    {
+        VerifyAccess();
+        var pending = _queue.Reader.Count;
+        for (var i = 0; i < pending && !_exitRequested && _queue.Reader.TryRead(out var next); i++)
+        {
+            next();
+        }
+
+        Idle?.Invoke(this, EventArgs.Empty);
+    }
+
     /// <summary>Starts a new dedicated UI thread and returns once it is pumping.</summary>
     public static UiThread Start(string name = "PwrZTree UI")
     {

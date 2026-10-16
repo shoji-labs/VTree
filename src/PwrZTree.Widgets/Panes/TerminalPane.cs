@@ -31,6 +31,13 @@ public sealed class TerminalPane : Element
     /// <summary>No frame: the program has all of the pane (the host gives it the whole terminal).</summary>
     public bool IsFullScreen { get; set; }
 
+    /// <summary>
+    /// Only a title bar on top, no sides or bottom: the interior is full
+    /// width, as a console's is (the eXecute pane, where PSReadLine draws
+    /// the prompt inside the pane and wraps at the console's width).
+    /// </summary>
+    public bool IsTitleBarOnly { get; set; }
+
     /// <summary>The key that starts a pane command (shown on the frame).</summary>
     public string PrefixLabel { get; set; } = "F12";
 
@@ -52,6 +59,7 @@ public sealed class TerminalPane : Element
     /// <summary>Where the program draws, relative to the pane: inside the frame. Empty when minimised.</summary>
     public Rect Interior => IsMinimised ? default
         : IsFullScreen ? new Rect(0, 0, Bounds.Height, Bounds.Width)
+        : IsTitleBarOnly ? (Bounds.Height < 2 ? default : new Rect(1, 0, Bounds.Height - 1, Bounds.Width))
         : Bounds.Height < 3 || Bounds.Width < 3 ? default
         : new Rect(1, 1, Bounds.Height - 2, Bounds.Width - 2);
 
@@ -88,6 +96,16 @@ public sealed class TerminalPane : Element
 
         var w = canvas.Width;
         var h = canvas.Height;
+        if (IsTitleBarOnly)
+        {
+            RenderTitleBar(canvas, w);
+            if (!Interior.IsEmpty)
+            {
+                canvas.Reserve(Interior);
+            }
+
+            return;
+        }
         canvas.Fill(new Rect(0, 0, 1, w), '─', FrameStyle);
         canvas.Fill(new Rect(h - 1, 0, 1, w), '─', FrameStyle);
         canvas.Fill(new Rect(1, 0, h - 2, 1), '│', FrameStyle);
@@ -120,6 +138,27 @@ public sealed class TerminalPane : Element
         if (!Interior.IsEmpty)
         {
             canvas.Reserve(Interior);
+        }
+    }
+
+    private void RenderTitleBar(Canvas canvas, int w)
+    {
+        canvas.Fill(new Rect(0, 0, 1, w), '─', FrameStyle);
+        var right = 1 + RightLabels(out var labels);
+        var column = Math.Max(0, w - right);
+        canvas.Write(0, column, "┤", FrameStyle);
+        column++;
+        foreach (var (text, style) in labels)
+        {
+            column = canvas.Write(0, column, text, style);
+        }
+
+        var room = w - right - 6;
+        if (room > 0 && Title.Length > 0)
+        {
+            var end = canvas.Write(0, 1, "┤", FrameStyle);
+            end = canvas.Write(0, end, TextCells.Truncate(" " + Title + " ", room), TitleStyle);
+            canvas.Write(0, end, "├", FrameStyle);
         }
     }
 

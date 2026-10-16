@@ -23,6 +23,11 @@
           Write-Progress, so the busy marks and percent are visible)
       d   Remove-Item the cursor's folder (only inside the sandbox)
       j   show the jobs of this session in the status line
+      x   eXecute: your real pwsh prompt (PSReadLine, your prompt function,
+          history, Tab) in the lower part of the screen, starting in the
+          cursor's folder; commands run in this session, and programs
+          (cmd.exe, vim.exe) get the console. A cd moves the tree. Esc on an
+          empty line, or exit, goes back to the tree.
       Enter     the expanded file window (the folder's items); Enter or Esc: back
       Alt+F     file display format: name, name+size, details, long name
       t / u     tag / untag: in the file window the current file (then down),
@@ -60,7 +65,9 @@ param(
     # Start in the expanded file window (for screenshots).
     [switch]$Expand,
     # Tag these files of the selected folder at the start (wildcards, e.g. *.md).
-    [string[]]$Tag = @()
+    [string[]]$Tag = @(),
+    # Open the eXecute prompt at the start (for screenshots).
+    [switch]$Execute
 )
 
 Write-Verbose "Creating the sandbox at '$Sandbox'."
@@ -133,7 +140,7 @@ public static class LiveTreeDemo
         }
         """;
 
-    public static void Run(SessionState session, string sandbox, string select, bool expand, string[] tag)
+    public static void Run(SessionState session, string sandbox, string select, bool expand, string[] tag, bool execute)
     {
         using var term = Terminal.ForConsole();
         var ui = new UiThread();
@@ -335,15 +342,19 @@ public static class LiveTreeDemo
         var surface = new Surface(size.Height, size.Width);
         var renderer = new SurfaceRenderer(term);
         using var alt = term.UseAlternateScreen();
-        using var hidden = term.HideCursor();
-        using var mouse = term.EnableMouse();
+        // Session scopes the prompt gives back while it runs (closed LIFO, reopened after).
+        var hidden = term.HideCursor();
+        var mouse = term.EnableMouse();
 
         // E: edit with `ef`, run in this session as typed at the prompt. The
         // program it starts (vim) runs in a terminal pane over the file
         // window: a NativeCommandRoute sends it onto the pane's pseudo
         // console, and the UI keeps running until it exits.
-        PaneSession editing = null;
+        PaneSession editing = null;   // the pane E runs ef's editor in
+        PaneSession executing = null; // the output pane of x
         var maximised = false;
+        // F12 from anywhere: back to the pane that runs something (restored if minimised).
+        Action backToPane = null;
         Rect PaneBounds(TerminalPane pane) =>
             pane.IsFullScreen ? new Rect(0, 0, size.Height, size.Width)
             : pane.IsMinimised ? new Rect(frameHeight, 0, 1, frameWidth)
@@ -364,6 +375,17 @@ public static class LiveTreeDemo
             var paneController = new TerminalPaneController(pane);
             using var paneSession = new PaneSession(term, ui, paneController);
             editing = paneSession;
+            backToPane = () =>
+            {
+                if (pane.IsMinimised)
+                {
+                    pane.IsMinimised = false;
+                    pane.Bounds = PaneBounds(pane);
+                    paneSession.Relayout();
+                }
+
+                screen.Focus.Focus(pane);
+            };
             paneController.PrefixChanged += (s, e) => status = paneController.IsPrefixPending ? "F12: Esc leave · m minimise · z maximise · f full screen · k kill · F12 send F12" : "";
             paneController.Command += (s, e) =>
             {
@@ -397,6 +419,7 @@ public static class LiveTreeDemo
                 }
             };
             screen.Focus.Focus(pane);
+            paneSession.Clear(); // a fresh pane: nothing of the file window under it
             try
             {
                 var directory = session.Path.CurrentFileSystemLocation.ProviderPath;
@@ -414,6 +437,7 @@ public static class LiveTreeDemo
             finally
             {
                 editing = null;
+                backToPane = null;
                 maximised = false;
                 screen.Remove(pane);
                 screen.Focus.Focus(expanded ? fileView : view);
@@ -431,21 +455,18 @@ public static class LiveTreeDemo
                 return;
             }
 
-            if (e.Key.Key == KeyCode.F12 && editing is { } running)
+            if (e.Key.Key == KeyCode.F12 && backToPane is { } back)
             {
-                if (running.Pane.IsMinimised)
-                {
-                    running.Pane.IsMinimised = false;
-                    running.Pane.Bounds = PaneBounds(running.Pane);
-                    running.Relayout();
-                }
-
-                screen.Focus.Focus(running.Pane);
+                back();
                 e.Handled = true;
             }
             else if (e.Key == new KeyInput(KeyCode.Character, 'e') || e.Key == new KeyInput(KeyCode.Character, 'E'))
             {
-                if (expanded && fileView.Current is { } entry)
+                if (executing is not null)
+                {
+                    status = "a command is running: F12 goes to its pane";
+                }
+                else if (expanded && fileView.Current is { } entry)
                 {
                     Edit(entry);
                 }
@@ -458,7 +479,194 @@ public static class LiveTreeDemo
             }
         };
 
-        ui.Idle += (s, e) =>
+        // x: eXecute. The lower part of the screen becomes the user's real
+        // prompt (PSReadLine, their prompt function), in a scrolling region
+        // that runs to the last row; the tree stays visible above. Commands
+        // run in this session as the console host runs them, so programs
+        // (cmd.exe, vim.exe) get the real console. Esc on an empty line, or
+        // exit, comes back. ZTW's eXecute is persistent the same way.
+        var promptLine = new PromptLine(session);
+        void Execute()
+        {
+            if (editing is not null)
+            {
+                status = "an editor is running in a pane: finish it first (F12 goes back to it)";
+                return;
+            }
+
+            if (expanded)
+            {
+                Expand(false);
+            }
+
+            try
+            {
+                session.Path.SetLocation(view.Cursor.Item.Path); // ZTW: the command line starts in the cursor's folder
+            }
+            catch (Exception ex) when (ex is RuntimeException or ArgumentException)
+            {
+                status = $"could not go to {view.Cursor.Item.Path}: {ex.Message}";
+            }
+
+            // A console in the lower two thirds: one scrolling area, full
+            // width, under a title bar. The prompt is drawn there by
+            // PSReadLine, right after the last output, and scrolls up with
+            // it; a command's output and any program it starts continue
+            // from where the prompt left the cursor.
+            var top = 1 + Math.Max(4, divider / 3);
+            var pane = screen.Add(new TerminalPane { ZIndex = 10, Title = "eXecute", IsTitleBarOnly = true, Bounds = new Rect(top, 0, size.Height - top, size.Width) });
+            var paneController = new TerminalPaneController(pane);
+            using var paneSession = new PaneSession(term, ui, paneController);
+            executing = paneSession;
+            var maximisedOutput = false;
+            Rect OutputBounds() =>
+                pane.IsFullScreen ? new Rect(0, 0, size.Height, size.Width)
+                : pane.IsMinimised ? new Rect(size.Height - 1, 0, 1, size.Width)
+                : maximisedOutput ? new Rect(1, 0, size.Height - 1, size.Width)
+                : new Rect(top, 0, size.Height - top, size.Width);
+            ScrollRegion region = null;
+            // The console's scrolling rows are the pane's interior, wherever it is.
+            void Region()
+            {
+                region?.Dispose();
+                var inside = pane.ScreenInterior;
+                region = inside.Height >= 2 ? term.SetScrollRegion(inside.Row, inside.Bottom - 1) : null;
+            }
+
+            paneController.PrefixChanged += (s, e) => status = paneController.IsPrefixPending ? "F12: Esc leave · m minimise · z maximise · f full screen · k kill · F12 send F12" : "";
+            paneController.Command += (s, e) =>
+            {
+                switch (e.Command)
+                {
+                    case PaneCommand.Leave:
+                        screen.Focus.Focus(view);
+                        break;
+                    case PaneCommand.Minimise:
+                        pane.IsMinimised = !pane.IsMinimised;
+                        screen.Focus.Focus(pane.IsMinimised ? view : pane); // browse while it runs; F12 comes back
+                        break;
+                    case PaneCommand.Maximise:
+                        maximisedOutput = !maximisedOutput;
+                        pane.IsMinimised = false;
+                        break;
+                    case PaneCommand.FullScreen:
+                        pane.IsFullScreen = !pane.IsFullScreen;
+                        pane.IsMinimised = false;
+                        pane.ZIndex = pane.IsFullScreen ? 1000 : 10;
+                        break;
+                    case PaneCommand.Kill:
+                        paneSession.Kill();
+                        return;
+                }
+
+                pane.Bounds = OutputBounds();
+                Region();
+                paneSession.Relayout();
+            };
+            backToPane = () =>
+            {
+                if (pane.IsMinimised)
+                {
+                    pane.IsMinimised = false;
+                    pane.Bounds = OutputBounds();
+                    Region();
+                    paneSession.Relayout();
+                }
+
+                screen.Focus.Focus(pane);
+            };
+            DrawFrame();
+            paneSession.Clear(); // the console starts empty (the UI drew there before)
+            mouse.Dispose();
+            hidden.Dispose();
+            Region();
+            // Programs PowerShell would give the console (cmd.exe, vim.exe,
+            // also from scripts) run in the pane; captured ones run as usual.
+            using var route = NativeCommandRoute.Into(session, (program, arguments) =>
+            {
+                screen.Focus.Focus(pane);
+                try
+                {
+                    return paneSession.Run(program, arguments, session.Path.CurrentFileSystemLocation.ProviderPath);
+                }
+                finally
+                {
+                    if (pane.IsMinimised)
+                    {
+                        backToPane(); // it finished while minimised: show how it ended
+                    }
+
+                    DrawFrame();
+                }
+            }, NativeCommandRoute.RouteMode.Uncaptured);
+            try
+            {
+                while (true)
+                {
+                    // The prompt goes where the output ended, as in a console.
+                    using (var tx = term.BeginWrite())
+                    {
+                        var (row, column) = paneSession.TerminalCursor;
+                        tx.MoveTo(row, column);
+                    }
+
+                    string line;
+                    using (term.LendInput())
+                    {
+                        line = promptLine.Read();
+                    }
+
+                    // PSReadLine drew the prompt and the line and moved on:
+                    // the pane's output continues where it left the cursor,
+                    // and the history keeps what it drew for replays.
+                    paneSession.Note(promptLine.LastPrompt.Replace("\r\n", "\n").Replace("\n", "\r\n") + (line ?? string.Empty) + "\r\n");
+                    paneSession.Place(Console.CursorTop - Console.WindowTop, Console.CursorLeft);
+                    if (line is null || line.Trim() == "exit")
+                    {
+                        break;
+                    }
+
+                    promptLine.Run(line, paneSession.Write, paneSession.Columns);
+
+                    // $PWD → the tree (rule 4: both ways).
+                    var pwd = session.Path.CurrentLocation.Path.TrimEnd('\\', '/');
+                    if (model.Rows.FirstOrDefault(n => string.Equals(n.Item.Path.TrimEnd('\\', '/'), pwd, StringComparison.OrdinalIgnoreCase)) is { } here)
+                    {
+                        view.MoveTo(here);
+                    }
+
+                    DrawFrame();
+                }
+            }
+            finally
+            {
+                executing = null;
+                backToPane = null;
+                region?.Dispose();
+                screen.Remove(pane);
+                hidden = term.HideCursor();
+                mouse = term.EnableMouse();
+                screen.Focus.Focus(view);
+                renderer.Invalidate();
+            }
+        }
+        screen.KeyPressed += (s, e) =>
+        {
+            if (!e.Handled && (e.Key == new KeyInput(KeyCode.Character, 'x') || e.Key == new KeyInput(KeyCode.Character, 'X')))
+            {
+                e.Handled = true;
+                if (executing is not null)
+                {
+                    status = "a command is running: F12 goes to its pane";
+                }
+                else
+                {
+                    Execute();
+                }
+            }
+        };
+
+        void DrawFrame()
         {
             var current = expanded ? fileView.Current : null;
             panel.Lines = sections.For(view.Cursor, model, files, current);
@@ -480,13 +688,13 @@ public static class LiveTreeDemo
             menu.Lines = expanded
                 ?
                 [
-                    new("FILE", ["&Edit", "{Alt+F} Format", "&Invert", "&Jobs", "&Tag", "&Untag", "&Quit"]),
+                    new("FILE", ["&Edit", "{Alt+F} Format", "&Invert", "&Jobs", "&Tag", "&Untag", "e&Xecute", "&Quit"]),
                     new("COMMANDS", ["{Ctrl+click} Open"]),
                     message.Length > 0 ? new("", [message]) : new("", ["{◄─┘} Tree", "{Esc} Tree"]),
                 ]
                 :
                 [
-                    new("TREE", ["&Copy to dst", "&Slow copy", "&Delete", "&Jobs", "&Tag", "&Untag", "&Quit"]),
+                    new("TREE", ["&Copy to dst", "&Slow copy", "&Delete", "&Jobs", "&Tag", "&Untag", "e&Xecute", "&Quit"]),
                     new("COMMANDS", ["{+} Log", "{*} Branch", "{-} Release", "{Shift+F10} Menu", "{Ctrl+click} Open"]),
                     message.Length > 0 ? new("", [message]) : new("", ["{◄─┘} File", "{Tab} Sibling", "{Esc} Quit"]),
                 ];
@@ -499,7 +707,9 @@ public static class LiveTreeDemo
             {
                 ui.Post(() => { });
             }
-        };
+        }
+
+        ui.Idle += (s, e) => DrawFrame();
 
         // Spinners turn while a job runs.
         using var spinner = new Timer(_ => ui.Post(() => { if (live.IsBusy) { view.Frame++; } }), null, 120, 120);
@@ -519,6 +729,11 @@ public static class LiveTreeDemo
             {
                 Expand(true);
             }
+
+            if (execute)
+            {
+                ui.Post(Execute);
+            }
         });
         // The clock in the header.
         using var clock = new Timer(_ => ui.Post(() => { }), null, 1000, 1000);
@@ -528,11 +743,26 @@ public static class LiveTreeDemo
             while (!stop.IsCancellationRequested)
             {
                 var input = await term.ReadInputAsync(stop.Token);
+                if (input is KeyInput { Key: KeyCode.Character, Character: 'c', Modifiers: KeyModifiers.Control } && promptLine.IsRunning && executing is { IsRunning: false })
+                {
+                    promptLine.Stop(); // Ctrl-C stops the command; the UI thread is busy running it
+                    continue;
+                }
+
                 ui.Post(() => screen.Dispatch(input));
             }
         });
         ui.Post(() => { });
-        ui.Run();
+        try
+        {
+            ui.Run();
+        }
+        finally
+        {
+            mouse.Dispose();
+            hidden.Dispose();
+        }
+
         stop.Cancel();
         try { reader.Wait(1000); } catch (AggregateException) { }
     }
@@ -540,7 +770,7 @@ public static class LiveTreeDemo
 '@
 
 try {
-    [LiveTreeDemo]::Run($ExecutionContext.SessionState, (Resolve-Path $Sandbox).ProviderPath, $Select, $Expand.IsPresent, $Tag)
+    [LiveTreeDemo]::Run($ExecutionContext.SessionState, (Resolve-Path $Sandbox).ProviderPath, $Select, $Expand.IsPresent, $Tag, $Execute.IsPresent)
 }
 finally {
     Get-Job | Remove-Job -Force -ErrorAction SilentlyContinue
