@@ -1520,7 +1520,10 @@ MVC, like the tree:
   the ordinal) once anything in the list is tagged; the panel adds
   `Tagged` Files/Bytes. Keys (`FileListController`): `T`/`U` tag/untag
   and move down, `I` flips the current tag and moves down (ZTW first asks
-  tags or filespec; no filespec yet), Ctrl-T/Ctrl-U the whole list,
+  tags or filespec; no filespec yet), **Space flips the current tag and
+  moves down** (user, 2026-10-16: a departure from ZTW, where Space only
+  moves down; in the demo's tree Space tags the folder's files unless all
+  are tagged, then untags them), Ctrl-T/Ctrl-U the whole list,
   Ctrl-I inverts it. **Open: Ctrl-I is Tab on the wire** (VT sends both as
   `0x09`); it only works in terminals that encode modified keys. Pick
   another default or wait for a keyboard protocol. In the tree (demo

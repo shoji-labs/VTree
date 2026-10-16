@@ -399,7 +399,7 @@ public sealed class FileListController
         [new KeyInput(KeyCode.End)] = v => v.MoveTo(int.MaxValue),
         [new KeyInput(KeyCode.PageUp)] = v => v.PageUp(),
         [new KeyInput(KeyCode.PageDown)] = v => v.PageDown(),
-        [new KeyInput(KeyCode.Character, ' ')] = v => v.MoveBy(1),
+        [new KeyInput(KeyCode.Character, ' ')] = InvertCurrent, // user: Space tags or untags, as in most file managers
         [new KeyInput(KeyCode.Character, 'f', KeyModifiers.Alt)] = v => v.CycleFormat(),
         [new KeyInput(KeyCode.Character, 't')] = v => TagCurrent(v, tagged: true),
         [new KeyInput(KeyCode.Character, 'T')] = v => TagCurrent(v, tagged: true),
@@ -422,6 +422,7 @@ public sealed class FileListController
         }
     }
 
+    // I and Space: flip the current item's tag, then the next one.
     private static void InvertCurrent(FileListView view)
     {
         if (view.Current is { } entry && view.Model.Tags is not null)

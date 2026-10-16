@@ -218,6 +218,20 @@ public class FileListTests
     }
 
     [Fact]
+    public void Space_flips_the_current_tag_and_moves_down()
+    {
+        var (model, view, _, screen) = Tagging(File("a.txt"), File("b.txt"));
+
+        screen.Dispatch(new KeyInput(KeyCode.Character, ' '));
+        Assert.Equal(["a.txt"], TaggedNames(model));
+        Assert.Equal(1, view.Cursor);
+
+        view.MoveTo(0);
+        screen.Dispatch(new KeyInput(KeyCode.Character, ' '));
+        Assert.Empty(TaggedNames(model));
+    }
+
+    [Fact]
     public void Ctrl_T_tags_the_whole_list_Ctrl_U_untags_it_and_Ctrl_I_inverts_it()
     {
         var (model, _, _, screen) = Tagging(File("a.txt", 10), File("b.txt", 20), File("c.txt", 30));

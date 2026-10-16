@@ -27,6 +27,8 @@
       Alt+F     file display format: name, name+size, details, long name
       t / u     tag / untag: in the file window the current file (then down),
                 in the tree every file of the folder (then the next folder)
+      Space     flip the tag the same way (tree: tags the folder's files
+                unless all are tagged, then untags them)
       i         file window: flip the current file's tag
       Ctrl+T / Ctrl+U   file window: tag / untag every file listed
 
@@ -158,6 +160,7 @@ public static class LiveTreeDemo
         var sections = new InfoSections(session);
         var view = screen.Add(new TreeView(model) { Bounds = new Rect(2, 1, divider - 1, innerWidth) });
         var controller = new TreeController(view);
+        controller.Keymap.Remove(new KeyInput(KeyCode.Character, ' ')); // Space tags here, not ZTW's Down
 
         // The file window: the cursor folder's items, read through the provider.
         using var files = new FileListModel(new ProviderFileSource(session, space)) { Tags = tags };
@@ -297,11 +300,13 @@ public static class LiveTreeDemo
                 case 'd':
                     status = "delete works only inside the sandbox";
                     break;
-                case 't' or 'u':
+                case 't' or 'u' or ' ':
                     // ZTW: the folder's files, then the next folder, so the key can be held down the tree.
+                    // Space flips: tags them unless all are tagged already.
                     if (files.State == FileListState.Loaded && files.Container == path)
                     {
-                        files.SetTagged(files.Entries, e.Key.Character == 't');
+                        var tag = e.Key.Character == ' ' ? files.TaggedCount < files.Entries.Count : e.Key.Character == 't';
+                        files.SetTagged(files.Entries, tag);
                         view.MoveBy(1);
                     }
                     else
