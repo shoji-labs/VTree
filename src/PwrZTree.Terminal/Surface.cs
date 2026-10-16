@@ -167,6 +167,10 @@ public sealed class Surface
             Overline = a.Overline,
         };
     }
+
+    /// <summary>The hyperlink of a cell, if any (for tests and diagnostics).</summary>
+    public Hyperlink? LinkAt(int row, int column) => Get(row, column).Link;
+
     internal ref Cell At(int row, int column) => ref _cells[(row * Width) + column];
 
     internal Cell Get(int row, int column) => _cells[(row * Width) + column];

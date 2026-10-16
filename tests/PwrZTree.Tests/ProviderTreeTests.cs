@@ -16,7 +16,14 @@ public sealed class Engine : IDisposable
 
     public Engine()
     {
-        Runspace = RunspaceFactory.CreateRunspace(InitialSessionState.CreateDefault2());
+        // Bypass, so format files the tests write load on Windows runners,
+        // whose default policy (Restricted) refuses them as scripts.
+        var state = InitialSessionState.CreateDefault2();
+        if (OperatingSystem.IsWindows())
+        {
+            state.ExecutionPolicy = Microsoft.PowerShell.ExecutionPolicy.Bypass; // Linux and macOS have no policy: setting one throws
+        }
+        Runspace = RunspaceFactory.CreateRunspace(state);
         Runspace.Open();
         Runspace.DefaultRunspace = Runspace;
         Session = Invoke<SessionState>("$ExecutionContext.SessionState");

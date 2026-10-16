@@ -134,6 +134,13 @@ public sealed class TreeView : Element
     /// </summary>
     public Func<TreeNode, ForeignText?>? Decorations { get; set; }
 
+    /// <summary>
+    /// Where a node's name leads (a folder's <c>file://</c> link), or null.
+    /// The name's cells are a terminal hyperlink (OSC 8), which the terminal
+    /// opens itself. Called for visible rows only.
+    /// </summary>
+    public Func<TreeNode, Hyperlink?>? Links { get; set; }
+
     /// <summary>The animation frame (spinners); the host advances it while something is busy.</summary>
     public int Frame { get; set; }
 
@@ -296,9 +303,10 @@ public sealed class TreeView : Element
         var limit = canvas.Width - BadgeColumns;
         var name = TextCells.Truncate(node.Item.Name, limit - nameColumn);
         var decoration = Decorations?.Invoke(node) is { IsBlank: false } d ? d : null;
+        var link = Links?.Invoke(node);
         if (!isCursor || node.Depth == 0)
         {
-            var end = canvas.Write(row, nameColumn, name, isCursor ? Colors.Highlight : nameStyle);
+            var end = canvas.Write(row, nameColumn, name, isCursor ? Colors.Highlight : nameStyle, link);
             if (decoration is null && node.Item.Detail is { Length: > 0 } detail && end + 1 < limit)
             {
                 canvas.Write(row, end + 1, TextCells.Truncate(detail, limit - end - 1), lineStyle);
@@ -309,7 +317,7 @@ public sealed class TreeView : Element
             // The bar pads short names; on a decorated row it stops one cell
             // after the name, so the decoration sits beside the name as on
             // every other row.
-            var nameEnd = canvas.Write(row, nameColumn, name, Colors.Highlight);
+            var nameEnd = canvas.Write(row, nameColumn, name, Colors.Highlight, link);
             var padded = decoration is null ? Math.Max(nameEnd - nameColumn, MinimumBarName) + 2 : nameEnd - nameColumn + 1;
             var barEnd = Math.Min(limit, nameColumn + padded);
             canvas.Fill(new Rect(row, nameEnd, 1, Math.Max(0, barEnd - nameEnd)), ' ', Colors.Highlight);

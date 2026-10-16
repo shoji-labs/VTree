@@ -1,0 +1,132 @@
+using System.Text;
+using PwrZTree.Terminal;
+
+namespace PwrZTree.Widgets;
+
+/// <summary>One line of a <see cref="CommandMenu"/>: a title column and its commands.</summary>
+/// <param name="Title">The first column (<c>TREE</c>, <c>COMMANDS</c>), or empty.</param>
+/// <param name="Commands">
+/// Each command's text; its key is marked with <c>&amp;</c> before one
+/// character (<c>&amp;Copy</c>, <c>s&amp;Witch</c>) or in braces for a longer
+/// key (<c>{F1} Help</c>, <c>{◄─┘} File</c>).
+/// </param>
+public sealed record CommandLine(string Title, IReadOnlyList<string> Commands);
+
+/// <summary>
+/// ZTW's command menu at the bottom of the screen: a title column, then the
+/// commands, two spaces apart, each with its key in the key colour
+/// (<c>TREE      Avail  Branch  Compare ...</c>).
+/// </summary>
+public sealed class CommandMenu : Element
+{
+    /// <summary>The width of the title column (ZTW: 10).</summary>
+    public const int TitleWidth = 10;
+
+    /// <summary>The lines, top to bottom.</summary>
+    public IReadOnlyList<CommandLine> Lines { get; set; } = [];
+
+    /// <summary>Words.</summary>
+    public Style Text { get; set; } = Style.Colors(Color.BrightBlue, Color.Black);
+
+    /// <summary>Keys.</summary>
+    public Style Key { get; set; } = Style.Colors(Color.BrightYellow, Color.Black);
+
+    /// <inheritdoc/>
+    public override void Render(Canvas canvas)
+    {
+        canvas.Clear(Text);
+        for (var row = 0; row < Math.Min(Lines.Count, canvas.Height); row++)
+        {
+            var line = Lines[row];
+            var column = 0;
+            if (line.Title.Length > 0)
+            {
+                canvas.Write(row, 0, line.Title, Text);
+                column = Math.Max(TitleWidth, TextCells.Width(line.Title) + 1);
+            }
+
+            for (var i = 0; i < line.Commands.Count; i++)
+            {
+                if (i > 0)
+                {
+                    column += 2;
+                }
+
+                foreach (var (text, isKey) in Parse(line.Commands[i]))
+                {
+                    column = canvas.Write(row, column, text, isKey ? Key : Text);
+                }
+            }
+        }
+    }
+
+    /// <summary>A command's text split into runs, each marked key or not.</summary>
+    public static IReadOnlyList<(string Text, bool IsKey)> Parse(string command)
+    {
+        ArgumentNullException.ThrowIfNull(command);
+        var runs = new List<(string, bool)>();
+        var plain = new StringBuilder();
+        void Flush()
+        {
+            if (plain.Length > 0)
+            {
+                runs.Add((plain.ToString(), false));
+                plain.Clear();
+            }
+        }
+
+        for (var i = 0; i < command.Length; i++)
+        {
+            var c = command[i];
+            if (c == '&' && i + 1 < command.Length)
+            {
+                Flush();
+                runs.Add((command[i + 1].ToString(), true));
+                i++;
+            }
+            else if (c == '{' && command.IndexOf('}', i + 1) is var close and > 0)
+            {
+                Flush();
+                runs.Add((command[(i + 1)..close], true));
+                i = close;
+            }
+            else
+            {
+                plain.Append(c);
+            }
+        }
+
+        Flush();
+        return runs;
+    }
+}
+
+/// <summary>
+/// ZTW's top line: the current path on the left, the date and time on the
+/// right, in the frame colour.
+/// </summary>
+public sealed class HeaderLine : Element
+{
+    /// <summary>The left text (the current path, shortened in the middle when long).</summary>
+    public string Path { get; set; } = string.Empty;
+
+    /// <summary>The right text (the clock).</summary>
+    public string Right { get; set; } = string.Empty;
+
+    /// <summary>The style.</summary>
+    public Style Style { get; set; } = Style.Colors(Color.BrightBlue, Color.Black);
+
+    /// <inheritdoc/>
+    public override void Render(Canvas canvas)
+    {
+        canvas.Clear(Style);
+        var right = TextCells.Truncate(Right, canvas.Width);
+        var rightWidth = TextCells.Width(right);
+        canvas.Write(0, canvas.Width - rightWidth, right, Style);
+        var room = canvas.Width - rightWidth - 2;
+        if (room > 1)
+        {
+            canvas.Write(0, 1, PathText.Compact(Path, room - 1), Style);
+        }
+    }
+}

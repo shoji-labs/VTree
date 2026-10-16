@@ -51,6 +51,20 @@ public sealed class ForeignText : IEquatable<ForeignText>
     }
 
     /// <summary>
+    /// Text that someone else formatted for a terminal (a format view's value
+    /// with colours, icons and a hyperlink) as plain text: every line's text,
+    /// joined by spaces, without any escape sequence; and the target of its
+    /// first hyperlink, if it has one.
+    /// </summary>
+    public static string Plain(string raw, out string? link)
+    {
+        ArgumentNullException.ThrowIfNull(raw);
+        link = Vt.FirstHyperlink(raw);
+        var lines = raw.Split('\n').Select(line => Vt.StripSgr(Vt.SanitizeForeign(line)).Trim()).Where(line => line.Length > 0);
+        return string.Join(' ', lines);
+    }
+
+    /// <summary>
     /// The pieces between full SGR resets. A prompt resets at the boundaries
     /// of its segments (user, path, git, time), so these are its segments;
     /// each carries all of its own colours.

@@ -9,6 +9,11 @@
     tree reads through PowerShell providers in the global space, and every
     operation is a real Start-ThreadJob job in this session's Get-Job.
 
+    The panel on the right is laid out like ZTW's statistics panel; the
+    current folder is shown through PowerShell's own list view for its type
+    (what Format-List shows). Every file and folder (tree names, the path,
+    Parent, Root...) is a terminal hyperlink (OSC 8) that the terminal opens.
+
     Keys:
       arrows, Home/End, PgUp/PgDn, + * -   move, log, log branch, release
       double-click / click on + or ·       expand or collapse
@@ -32,7 +37,9 @@
 [CmdletBinding()]
 param(
     [string]$Bin = (Join-Path $PSScriptRoot '..\src\PwrZTree\bin\Debug\net10.0'),
-    [string]$Sandbox = (Join-Path ([IO.Path]::GetTempPath()) 'PwrZTree.LiveDemo')
+    [string]$Sandbox = (Join-Path ([IO.Path]::GetTempPath()) 'PwrZTree.LiveDemo'),
+    # Start with the cursor on this folder (relative to the sandbox), e.g. src\alpha.
+    [string]$Select = ''
 )
 
 Write-Verbose "Creating the sandbox at '$Sandbox'."
@@ -100,7 +107,7 @@ public static class LiveTreeDemo
         }
         """;
 
-    public static void Run(SessionState session, string sandbox)
+    public static void Run(SessionState session, string sandbox, string select)
     {
         using var term = Terminal.ForConsole();
         var ui = new UiThread();
@@ -109,17 +116,26 @@ public static class LiveTreeDemo
         using var space = new ProviderSpace();
         var source = new ProviderTreeSource(session, space);
         var model = new TreeModel(source, source.ItemFor(sandbox));
-        const int panelWidth = 26;
-        // The information panel on the right, where ZTW has its statistics.
-        var panel = screen.Add(new InfoPanel { Title = "Information", Bounds = new Rect(0, size.Width - panelWidth, size.Height - 1, panelWidth) });
-        var view = screen.Add(new TreeView(model) { Bounds = new Rect(0, 0, size.Height - 1, size.Width - panelWidth) });
+        // ZTW's screen: the header line; the tree window's frame (its left
+        // side is the scroll bar) and the statistics panel sharing one side;
+        // the command menu in the last three lines.
+        const int panelWidth = 22; // ZTW's: 20 cells inside the frame
+        const int menuRows = 3;
+        var frameHeight = size.Height - 1 - menuRows;
+        var header = screen.Add(new HeaderLine { Bounds = new Rect(0, 0, 1, size.Width) });
+        var frame = screen.Add(new WindowFrame { Bounds = new Rect(1, 0, frameHeight, size.Width - panelWidth + 1) });
+        var panel = screen.Add(new InfoPanel { Joined = true, Bounds = new Rect(1, size.Width - panelWidth, frameHeight, panelWidth) });
+
+        var menu = screen.Add(new CommandMenu { Bounds = new Rect(size.Height - menuRows, 0, menuRows, size.Width) });
+        var sections = new InfoSections(session);
+        var view = screen.Add(new TreeView(model) { Bounds = new Rect(2, 1, frameHeight - 2, size.Width - panelWidth - 1) });
         var controller = new TreeController(view);
         using var live = new LiveTree(model, ui);
         var jobs = new ThreadJobs(space);
         var operations = new Operations(session, jobs, live);
         screen.Focus.Focus(view);
 
-        var status = "c copy · s slow copy · d delete · j jobs · q quit";
+        var status = "";
 
         // Folder decorations from the user's prompt: rendered one per idle
         // frame on this (the pipeline) thread, re-rendered when a job changes
@@ -127,7 +143,9 @@ public static class LiveTreeDemo
         var prompts = new FolderPrompts(session);
         prompts.Failed += (s, e) => status = $"prompt failed in {e.Path}: {e.Error.Message}";
         view.Decorations = prompts.DecorationFor;
-        live.Refreshed += (s, e) => { foreach (var node in e.Nodes) { prompts.Invalidate(node); } };
+        // Every file and folder is a link the terminal opens (file://).
+        view.Links = node => ItemInfo.LinkFor(node.Item.Data);
+        live.Refreshed += (s, e) => { foreach (var node in e.Nodes) { prompts.Invalidate(node); sections.Invalidate(node); } };
 
         // Synchronized output, so a frame (and a decoration's overflow and
         // its repair) shows only when complete.
@@ -227,25 +245,22 @@ public static class LiveTreeDemo
         using var mouse = term.EnableMouse();
         ui.Idle += (s, e) =>
         {
-            var node = view.Cursor;
-            var mark = model.Marks[node.Item.Path];
-            panel.Lines =
+            panel.Lines = sections.For(view.Cursor, model);
+            header.Path = view.Cursor.Item.Path;
+            header.Right = DateTime.Now.ToString("yyyy-MM-dd h:mm:sstt", System.Globalization.CultureInfo.InvariantCulture).ToLowerInvariant();
+            frame.Counter = $"{view.CursorIndex + 1}/{model.Rows.Count}";
+            frame.Cursor = view.CursorIndex;
+            frame.Top = view.Top;
+            frame.Total = model.Rows.Count;
+            var message = (live.IsBusy ? "working · " : "") + status;
+            menu.Lines =
             [
-                new("Path", node.Item.Path),
-                new("State", node.State.ToString()),
-                new("Folders", node.State == NodeState.Logged ? node.Children.Count.ToString() : "?"),
-                new("Mark", mark.Attention == Attention.None ? "none"
-                    : mark.Progress is { } p ? $"{mark.Attention} {p:P0}" : mark.Attention.ToString())
-                    { ValueStyle = view.Colors.For(mark.Attention) },
-                new("Error", node.Error?.Message ?? "none"),
-                new(""),
-                new("Jobs", live.IsBusy ? "running" : "idle"),
-                new("Prompts", prompts.Pending == 0 ? "ready" : $"{prompts.Pending} to render"),
+                new("TREE", ["&Copy to dst", "&Slow copy", "&Delete", "&Jobs", "&Quit"]),
+                new("COMMANDS", ["{+} Log", "{*} Branch", "{-} Release", "{Shift+F10} Menu", "{Ctrl+click} Open"]),
+                message.Length > 0 ? new("", [message]) : new("", ["{◄─┘} Log", "{Tab} Sibling", "{Esc} Quit"]),
             ];
             surface.Clear();
             screen.Render(surface);
-            var line = (" " + (live.IsBusy ? "working · " : "") + status);
-            surface.Canvas.Write(size.Height - 1, 0, line.Length > size.Width ? line[..size.Width] : line.PadRight(size.Width), Style.Colors(Color.BrightCyan, Color.Black));
             renderer.Render(surface);
 
             // One prompt per idle frame (50-120 ms each), then come back.
@@ -258,7 +273,16 @@ public static class LiveTreeDemo
         // Spinners turn while a job runs.
         using var spinner = new Timer(_ => ui.Post(() => { if (live.IsBusy) { view.Frame++; } }), null, 120, 120);
 
-        _ = model.LogBranchAsync(model.Root);
+        ui.Post(async () =>
+        {
+            await model.LogBranchAsync(model.Root);
+            if (select.Length > 0 && model.Rows.FirstOrDefault(n => n.Item.Path.Equals(System.IO.Path.Combine(sandbox, select), StringComparison.OrdinalIgnoreCase)) is { } start)
+            {
+                view.MoveTo(start);
+            }
+        });
+        // The clock in the header.
+        using var clock = new Timer(_ => ui.Post(() => { }), null, 1000, 1000);
         using var stop = new CancellationTokenSource();
         var reader = Task.Run(async () =>
         {
@@ -277,7 +301,7 @@ public static class LiveTreeDemo
 '@
 
 try {
-    [LiveTreeDemo]::Run($ExecutionContext.SessionState, (Resolve-Path $Sandbox).ProviderPath)
+    [LiveTreeDemo]::Run($ExecutionContext.SessionState, (Resolve-Path $Sandbox).ProviderPath, $Select)
 }
 finally {
     Get-Job | Remove-Job -Force -ErrorAction SilentlyContinue

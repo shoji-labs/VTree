@@ -196,6 +196,53 @@ internal static class Vt
     }
 
     /// <summary>
+    /// The target of the first hyperlink (OSC 8) in raw terminal output, or
+    /// null: the end-of-link OSC 8 (empty URI) is skipped.
+    /// </summary>
+    public static string? FirstHyperlink(string raw)
+    {
+        var i = 0;
+        while (i < raw.Length)
+        {
+            int start;
+            if (raw[i] == Esc && i + 1 < raw.Length && raw[i + 1] == ']')
+            {
+                start = i + 2;
+            }
+            else if (raw[i] == '\u009d')
+            {
+                start = i + 1;
+            }
+            else
+            {
+                i++;
+                continue;
+            }
+
+            var end = start;
+            while (end < raw.Length && raw[end] != Bel && raw[end] != '\u009c' && !(raw[end] == Esc && end + 1 < raw.Length && raw[end + 1] == '\\'))
+            {
+                end++;
+            }
+
+            // OSC 8 ; params ; URI
+            var body = raw[start..end];
+            if (body.StartsWith("8;", StringComparison.Ordinal))
+            {
+                var separator = body.IndexOf(';', 2);
+                if (separator >= 0 && separator + 1 < body.Length)
+                {
+                    return body[(separator + 1)..];
+                }
+            }
+
+            i = end + 1;
+        }
+
+        return null;
+    }
+
+    /// <summary>
     /// Splits sanitized foreign text at its full resets (<c>SGR 0</c>, or
     /// <c>SGR</c> with no parameters): each piece after the first starts with
     /// its reset, so it carries all of its own attributes.

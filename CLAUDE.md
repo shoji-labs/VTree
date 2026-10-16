@@ -441,10 +441,9 @@ Right, Next, Previous, Accept, **Back**), routed as `Navigate`:
   item's key chooses, Esc closes, a click chooses, a press or wheel outside
   closes (the click still goes where aimed); placed at the point, moved up
   or left to fit; focus returns where it was.
-- **`InfoPanel`** (Widgets): framed, titled label/value lines like ZTW's
-  statistics panel, values right-aligned, a value that does not fit goes on
-  the next line. The demo puts it **right of the tree**, where ZTW has its
-  statistics panel (user, 2026-10-16: "the pane is the other side").
+- **`InfoPanel`** (Widgets): ZTW's statistics panel, right of the tree
+  (user, 2026-10-16: "the pane is the other side"). See "The information
+  panel and ZTW's screen" below.
 - **Nothing is drawn beyond an element's border** (user, 2026-10-16):
   every element renders into a canvas clipped to its bounds (tested with
   neighbours on both sides), and inside the tree the last column is
@@ -649,6 +648,69 @@ Mockup (real oh-my-posh output per folder, tree and marks mocked):
 Open: whether "changed since you looked" clears when the cursor visits
 the node or after a time; how many columns the right-edge badge may grow
 to when two states matter (e.g. git `M` plus a running job).
+## The information panel and ZTW's screen (built 2026-10-16)
+
+User: the panel was "all wrong"; match ZTreeWin's, use PowerShell's own
+list views, shorten long paths smartly, make links openable.
+
+**ZTW's screen, observed (120x35, through wmux):** a header line (path on
+the left, `2026-10-15 11:44:57pm` on the right); one frame for the tree
+window whose **left side is the scroll bar** (`░`, `▓` at the cursor) and
+whose top border carries `┤1/8├` (cursor/rows); the statistics panel,
+20 cells inside its frame, sharing the tree frame's right side (`┬`, `┴`);
+three menu lines (`TREE      Avail  Branch ...`, keys in the key colour).
+The panel: `FILE *.*`, a rule, `DISK Z:SystemDisk` / `Available` / bytes, a
+rule, `DISK Statistics` with centred `Logged` / `Matching` / `Tagged`
+(Files, Bytes), then `Current Directory` or `Current File` (name, Bytes,
+Attributes, Date, Time), the version at the foot (left out: noise, user).
+Colours in the user's
+dark scheme: frames, labels and menu words bright blue; values and keys
+bright yellow; folders bright cyan.
+
+Built (Widgets): `WindowFrame` (scroll bar + counter), `InfoPanel`
+(`InfoLineKind` Item / Heading / Text / Separator, `Joined`),
+`HeaderLine`, `CommandMenu` (`&x` or `{F1}` marks a key), `PathText`.
+Module: `InfoSections` composes the panel for the cursor.
+
+**What the current item shows (`ItemInfo.For`), in this order:**
+1. **PowerShell's own list view for the type takes precedence** (user):
+   the `ListControl` from `Get-FormatData` in the user's session, entry by
+   `EntrySelectedBy`, labels, property or script-block values, format
+   strings (`FormatListInfo`, `ListViews` caches per type name). The user's
+   format data counts: with Terminal-Icons, a folder shows its `Name` and
+   the `🖼` icon field.
+2. A view model of ours only where PowerShell has no list view
+   (`RegistryKeyInfo`: subkey and value counts, then the values).
+3. Plain properties only for a truly unknown type (`ObjectInfo`), the
+   default display set when there is one, without the provider's `PS*`.
+- **No noise** (user): no heading names the type ("DirectoryInfo is also
+  noise"), no version line, no "(terminal link)" hints; space goes to
+  real state.
+- Items are re-wrapped (`PSObject.AsPSObject(BaseObject)`) on the UI
+  thread so type members come from the user's runspace, not the space.
+- Values from the user's format views may be **styled for a terminal**
+  (colours, icons, OSC 8): reduced to plain text by `ForeignText.Plain`,
+  keeping the hyperlink's target.
+- **A date and time takes one line, always** (user): `InfoLine.Shorter`
+  holds shorter forms (`2026-10-15 23:50:35`, `… 23:50`, the date alone);
+  the panel uses the longest that fits beside the label or below it, and
+  never wraps it. Other long values wrap at words (at most 3 rows).
+- **Long paths** (`PathText.Compact`): keep the name, then its nearest
+  parents, then the root (`X:\`, `HKCU:\`, `/`, `\\server\share\`), then
+  the first folders; one `…` for the rest; a name too long alone is cut in
+  the middle keeping its extension.
+
+**Links: only an OSC 8 escape sequence; the terminal opens it** (user:
+"all you need is a hyperlink escape sequence, the terminal will handle the
+URL"). PwrZTree has no open command, no Ctrl+Enter, no `Invoke-Item` for
+links. **Every file system object is a link** (user): every folder name in
+the tree (`TreeView.Links`), the current item's path, and any panel value
+that is a `FileSystemInfo` (Parent, Root, Directory) or a full path on a
+FileSystem item (a link's `Target`); web addresses too. Linked values are
+underlined. Windows Terminal shows them with a dotted underline even while
+mouse reporting is on (verified in a screenshot); whether its Ctrl+click
+still opens them while PwrZTree reports the mouse is TODO(verify).
+
 ## The module project (2026-10-15)
 
 - **Build references.** `src/PwrZTree` compiles against

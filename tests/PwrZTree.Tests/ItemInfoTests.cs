@@ -1,0 +1,168 @@
+using System.Management.Automation;
+using PwrZTree.Widgets;
+
+namespace PwrZTree.Tests;
+
+/// <summary>
+/// What the information panel shows about an item: PowerShell's own list
+/// view first, then our view models, then plain properties.
+/// </summary>
+public sealed class ItemInfoTests : IDisposable
+{
+    private readonly Engine _engine = new();
+    private readonly string _dir = Directory.CreateTempSubdirectory("pwrztree-").FullName;
+
+    public ItemInfoTests()
+    {
+        Directory.CreateDirectory(Path.Combine(_dir, "sub"));
+        File.WriteAllText(Path.Combine(_dir, "sub", "notes.txt"), "hello");
+    }
+
+    public void Dispose()
+    {
+        _engine.Dispose();
+        Directory.Delete(_dir, recursive: true);
+    }
+
+    private PSObject Get(string script) => _engine.Session.InvokeCommand.InvokeScript(script).Single();
+
+    private ItemInfo Info(string script, ListViews? views = null) =>
+        ItemInfo.For(Get(script), "unused", views ?? new ListViews(_engine.Session));
+
+    private static InfoLine LineOf(ItemInfo info, string label) => info.Lines.Single(l => l.Label == label);
+
+    [Fact]
+    public Task A_folder_shows_what_Format_List_shows() => _engine.OnUiThreadAsync(() =>
+    {
+        var info = Info($"Get-Item -LiteralPath '{Path.Combine(_dir, "sub")}'");
+
+        Assert.IsType<FormatListInfo>(info);
+
+        Assert.Equal(["Name", "CreationTime", "LastWriteTime", "LastAccessTime", "Mode", "LinkType", "Target"], info.Lines.Select(l => l.Label));
+        Assert.Equal("sub", LineOf(info, "Name").Value);
+        Assert.StartsWith("d", LineOf(info, "Mode").Value, StringComparison.Ordinal);
+        return Task.CompletedTask;
+    });
+
+    [Fact]
+    public Task A_file_gets_its_own_entry_of_the_view() => _engine.OnUiThreadAsync(() =>
+    {
+        var info = Info($"Get-Item -LiteralPath '{Path.Combine(_dir, "sub", "notes.txt")}'");
+
+
+        Assert.Contains(info.Lines, l => l.Label == "Length");
+        return Task.CompletedTask;
+    });
+
+    [Fact]
+    public Task Dates_have_shorter_forms_so_they_stay_on_one_line() => _engine.OnUiThreadAsync(() =>
+    {
+        var info = Info($"Get-Item -LiteralPath '{_dir}'");
+
+        var created = LineOf(info, "CreationTime");
+        Assert.Equal(3, created.Shorter.Count);
+        Assert.Matches(@"^\d{4}-\d\d-\d\d \d\d:\d\d:\d\d$", created.Shorter[0]);
+        Assert.Matches(@"^\d{4}-\d\d-\d\d$", created.Shorter[2]);
+        return Task.CompletedTask;
+    });
+
+    [Fact]
+    public Task The_users_own_list_view_takes_precedence() => _engine.OnUiThreadAsync(() =>
+    {
+        var format = Path.Combine(_dir, "thing.format.ps1xml");
+        File.WriteAllText(format, """
+            <Configuration><ViewDefinitions><View>
+              <Name>Thing</Name><ViewSelectedBy><TypeName>Demo.Thing</TypeName></ViewSelectedBy>
+              <ListControl><ListEntries><ListEntry><ListItems>
+                <ListItem><Label>Shout</Label><ScriptBlock>$_.Word.ToUpper()</ScriptBlock></ListItem>
+                <ListItem><PropertyName>Count</PropertyName><FormatString>N0</FormatString></ListItem>
+              </ListItems></ListEntry></ListEntries></ListControl>
+            </View></ViewDefinitions></Configuration>
+            """);
+        _engine.Run($"Update-FormatData -AppendPath '{format}'");
+
+        var info = Info("[pscustomobject]@{ PSTypeName = 'Demo.Thing'; Word = 'hi'; Count = 12345; Hidden = 1 }");
+
+        Assert.IsType<FormatListInfo>(info);
+        Assert.Equal(["Shout", "Count"], info.Lines.Select(l => l.Label));
+        Assert.Equal("HI", LineOf(info, "Shout").Value);
+        Assert.Equal(12345.ToString("N0", System.Globalization.CultureInfo.CurrentCulture), LineOf(info, "Count").Value);
+        return Task.CompletedTask;
+    });
+
+    [Fact]
+    public Task Only_an_unknown_type_falls_back_to_its_properties() => _engine.OnUiThreadAsync(() =>
+    {
+        var info = Info("[pscustomobject]@{ Word = 'hi'; Items = 1, 2, 3; Site = 'https://example.com/x' }");
+
+        Assert.IsType<ObjectInfo>(info);
+        Assert.Equal(["Word", "Items", "Site"], info.Lines.Select(l => l.Label));
+        Assert.Equal("{1, 2, 3}", LineOf(info, "Items").Value);
+        Assert.Equal("https://example.com/x", LineOf(info, "Site").Link?.Uri);   // a web address is a link
+        return Task.CompletedTask;
+    });
+
+    [Fact]
+    public Task Every_file_system_object_is_a_link() => _engine.OnUiThreadAsync(() =>
+    {
+        var sub = Path.Combine(_dir, "sub");
+        var info = Info($"[pscustomobject]@{{ Folder = Get-Item -LiteralPath '{sub}'; File = Get-Item -LiteralPath '{Path.Combine(sub, "notes.txt")}' }}");
+
+        var folder = LineOf(info, "Folder");
+        Assert.StartsWith("file://", folder.Link?.Uri, StringComparison.Ordinal);
+        Assert.EndsWith("/sub", folder.Link!.Uri, StringComparison.Ordinal);
+        Assert.True(folder.IsPath);
+        Assert.EndsWith("/notes.txt", LineOf(info, "File").Link?.Uri, StringComparison.Ordinal);
+        Assert.NotNull(ItemInfo.LinkFor(Get($"Get-Item -LiteralPath '{sub}'")));
+        Assert.Null(ItemInfo.LinkFor(Get("Get-Item Env:\\PATH")));
+        return Task.CompletedTask;
+    });
+
+    [Fact]
+    public Task Text_styled_for_a_terminal_becomes_plain_text_and_keeps_its_link() => _engine.OnUiThreadAsync(() =>
+    {
+        var info = Info("$e = [char]27; [pscustomobject]@{ Name = \"$e[31m$e]8;;https://example.com/n$e\\red$e]8;;$e\\$e[0m\" }");
+
+        var name = LineOf(info, "Name");
+        Assert.Equal("red", name.Value);
+        Assert.Equal("https://example.com/n", name.Link?.Uri);
+        return Task.CompletedTask;
+    });
+
+    [Fact]
+    public Task A_registry_key_shows_its_counts_and_values() => _engine.OnUiThreadAsync(() =>
+    {
+        if (!OperatingSystem.IsWindows())
+        {
+            return Task.CompletedTask; // only Windows has the Registry provider
+        }
+
+        var info = Info(@"Get-Item 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Explorer'");
+
+        Assert.IsType<RegistryKeyInfo>(info);
+
+        Assert.Equal(["Subkeys", "Values"], info.Lines.Take(2).Select(l => l.Label));
+        return Task.CompletedTask;
+    });
+
+    [Fact]
+    public Task The_sections_follow_ZTW_and_link_the_current_folder() => _engine.OnUiThreadAsync(async () =>
+    {
+        var source = new ProviderTreeSource(_engine.Session, new ProviderSpace());
+        var model = new TreeModel(source, source.ItemFor(_dir));
+        await model.LogAsync(model.Root);
+        var sections = new InfoSections(_engine.Session);
+
+        var lines = sections.For(model.Root, model);
+
+        Assert.Equal("FILE *", lines[0].Label);
+        Assert.Equal(InfoLineKind.Separator, lines[1].Kind);
+        Assert.StartsWith("DISK ", lines[2].Label, StringComparison.Ordinal);
+        var path = lines.Single(l => l.Kind == InfoLineKind.Text && l.IsPath);
+        Assert.Equal(_dir, path.Label);
+        Assert.StartsWith("file://", path.Link?.Uri, StringComparison.Ordinal);
+        Assert.Contains(lines, l => l.Label == "Folders" && l.Value == "1");   // the root; sub is not logged yet
+        Assert.DoesNotContain(lines, l => l.Kind == InfoLineKind.Heading && l.Label.Contains("Info", StringComparison.Ordinal)); // no type names
+        Assert.Contains(lines, l => l.Label == "CreationTime");
+    });
+}

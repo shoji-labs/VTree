@@ -2,11 +2,63 @@ using PwrZTree.Terminal;
 
 namespace PwrZTree.Widgets;
 
-/// <summary>One line of an <see cref="InfoPanel"/>: a label, and a value (empty for a heading).</summary>
+/// <summary>How an <see cref="InfoLine"/> is laid out.</summary>
+public enum InfoLineKind
+{
+    /// <summary>A label on the left and its value on the right (ZTW's <c>Files      11</c>).</summary>
+    Item,
+
+    /// <summary>The label alone, centred (ZTW's <c>Logged</c>, <c>Current File</c>).</summary>
+    Heading,
+
+    /// <summary>The label alone, from the left (ZTW's <c>DISK Z:SystemDisk</c>, a file's name).</summary>
+    Text,
+
+    /// <summary>A horizontal rule joined to the frame (<c>├────┤</c>).</summary>
+    Separator,
+}
+
+/// <summary>One line of an <see cref="InfoPanel"/>.</summary>
 public sealed record InfoLine(string Label, string Value = "")
 {
-    /// <summary>The value's style; the panel's <see cref="InfoPanelColors.Value"/> when null.</summary>
+    /// <summary>The layout.</summary>
+    public InfoLineKind Kind { get; init; }
+
+    /// <summary>
+    /// The value's style, over the panel's <see cref="InfoPanelColors.Value"/>:
+    /// what it leaves unset (e.g. the background) comes from the panel.
+    /// </summary>
     public Style? ValueStyle { get; init; }
+
+    /// <summary>
+    /// The value is a path: when it is too long it is shortened by
+    /// <see cref="PathText.Compact"/> (root, …, nearest parents, name)
+    /// instead of being wrapped.
+    /// </summary>
+    public bool IsPath { get; init; }
+
+    /// <summary>
+    /// Shorter ways to write the value, longest first (a date and time:
+    /// with seconds, without, the date alone). The panel uses the first that
+    /// fits, beside the label or on the line below; such a value always
+    /// takes one line, never wrapped.
+    /// </summary>
+    public IReadOnlyList<string> Shorter { get; init; } = [];
+
+    /// <summary>
+    /// Where the value leads (a file, a web page): its cells are a terminal
+    /// hyperlink (OSC 8), which the terminal itself opens (Ctrl+click).
+    /// </summary>
+    public Hyperlink? Link { get; init; }
+
+    /// <summary>A rule across the panel.</summary>
+    public static InfoLine Separator { get; } = new(string.Empty) { Kind = InfoLineKind.Separator };
+
+    /// <summary>A centred heading.</summary>
+    public static InfoLine Heading(string text) => new(text) { Kind = InfoLineKind.Heading };
+
+    /// <summary>Text from the left, across the panel.</summary>
+    public static InfoLine Text(string text) => new(text) { Kind = InfoLineKind.Text };
 }
 
 /// <summary>An information panel's colours, by role.</summary>
@@ -18,8 +70,8 @@ public sealed record InfoPanelColors
     /// <summary>Labels and headings.</summary>
     public Style Label { get; init; } = Style.Colors(Color.BrightBlue, Color.Black);
 
-    /// <summary>Values.</summary>
-    public Style Value { get; init; } = Style.Colors(Color.BrightWhite, Color.Black);
+    /// <summary>Values (ZTW's file colour: bright yellow).</summary>
+    public Style Value { get; init; } = Style.Colors(Color.BrightYellow, Color.Black);
 
     /// <summary>ZTW's statistics panel in the dark scheme.</summary>
     public static InfoPanelColors Default { get; } = new();
@@ -34,13 +86,18 @@ public sealed record InfoPanelColors
 }
 
 /// <summary>
-/// A framed panel of labelled values, like ZTW's statistics panel: the
-/// label on the left, the value right-aligned. A value that does not fit
-/// beside its label goes on the next line. Everything is cut by cells
+/// A framed panel of lines, laid out like ZTW's statistics panel: sections
+/// split by rules, centred headings, labels on the left with their values
+/// right-aligned. A value too long for its line goes below its label: a
+/// path shortened in the middle, anything else wrapped over up to
+/// <see cref="MaxValueRows"/> rows. Everything is cut by cells
 /// (<see cref="TextCells"/>) inside the frame; nothing is drawn past it.
 /// </summary>
 public sealed class InfoPanel : Element
 {
+    /// <summary>The most rows one wrapped value may take.</summary>
+    public const int MaxValueRows = 3;
+
     /// <summary>The title in the top border.</summary>
     public string Title { get; set; } = string.Empty;
 
@@ -49,6 +106,13 @@ public sealed class InfoPanel : Element
 
     /// <summary>Colours by role.</summary>
     public InfoPanelColors Colors { get; set; } = InfoPanelColors.Default;
+
+    /// <summary>
+    /// The panel shares its left side with the window frame beside it (ZTW):
+    /// the corners there become junctions (<c>┬</c>, <c>┴</c>).
+    /// </summary>
+    public bool Joined { get; set; }
+
 
     /// <inheritdoc/>
     public override void Render(Canvas canvas)
@@ -61,8 +125,8 @@ public sealed class InfoPanel : Element
         }
 
         canvas.Clear(Colors.Value);
-        canvas.Write(0, 0, "┌" + new string('─', width - 2) + "┐", Colors.Frame);
-        canvas.Write(height - 1, 0, "└" + new string('─', width - 2) + "┘", Colors.Frame);
+        canvas.Write(0, 0, (Joined ? "┬" : "┌") + new string('─', width - 2) + "┐", Colors.Frame);
+        canvas.Write(height - 1, 0, (Joined ? "┴" : "└") + new string('─', width - 2) + "┘", Colors.Frame);
         for (var r = 1; r < height - 1; r++)
         {
             canvas.Write(r, 0, "│", Colors.Frame);
@@ -75,39 +139,134 @@ public sealed class InfoPanel : Element
         }
 
         var inner = width - 2;
+        var last = height - 2;
+
         var row = 1;
         foreach (var line in Lines)
         {
-            if (row >= height - 1 || inner <= 0)
+            if (row > last || inner <= 0)
             {
                 break;
             }
 
-            var label = TextCells.Truncate(line.Label, inner);
-            canvas.Write(row, 1, label, Colors.Label);
-            if (line.Value.Length == 0)
-            {
-                row++;
-                continue;
-            }
-
-            var valueStyle = line.ValueStyle ?? Colors.Value;
-            var labelWidth = TextCells.Width(label);
-            var valueWidth = TextCells.Width(line.Value);
-            if (labelWidth + 1 + valueWidth > inner)
-            {
-                row++; // no room beside the label: the next line
-                if (row >= height - 1)
-                {
-                    break;
-                }
-
-                labelWidth = -1;
-            }
-
-            var value = TextCells.Truncate(line.Value, inner - labelWidth - 1);
-            canvas.Write(row, 1 + inner - TextCells.Width(value), value, valueStyle);
-            row++;
+            row = Draw(canvas, line, row, last, inner);
         }
     }
+
+    // Draws one line from row; returns the next free row.
+    private int Draw(Canvas canvas, InfoLine line, int row, int last, int inner)
+    {
+        var label = TextCells.Truncate(Printable(line.Label), inner);
+        switch (line.Kind)
+        {
+            case InfoLineKind.Separator:
+                canvas.Write(row, 0, "├" + new string('─', inner) + "┤", Colors.Frame);
+                return row + 1;
+            case InfoLineKind.Heading:
+                canvas.Write(row, 1 + ((inner - TextCells.Width(label)) / 2), label, Colors.Label);
+                return row + 1;
+            case InfoLineKind.Text:
+                var shown = line.IsPath ? PathText.Compact(Printable(line.Label), inner) : label;
+                var textStyle = Over(Colors.Value, line.ValueStyle);
+                canvas.Write(row, 1, shown, line.Link is null ? textStyle : textStyle with { Underline = true }, line.Link);
+                return row + 1;
+        }
+
+        canvas.Write(row, 1, label, Colors.Label);
+        var text = Printable(line.Value);
+        if (text.Length == 0)
+        {
+            return row + 1;
+        }
+
+        var style = Over(Colors.Value, line.ValueStyle);
+        if (line.Link is not null)
+        {
+            style = style with { Underline = true }; // shows what the terminal will open
+        }
+
+        var labelWidth = TextCells.Width(label);
+        var forms = line.Shorter.Count == 0 ? [text] : new[] { text }.Concat(line.Shorter.Select(Printable)).ToList();
+        if (forms.FirstOrDefault(f => labelWidth + 1 + TextCells.Width(f) <= inner) is { } beside)
+        {
+            canvas.Write(row, 1 + inner - TextCells.Width(beside), beside, style, line.Link);
+            return row + 1;
+        }
+
+        // No room beside the label: below it.
+        row++;
+        if (row > last)
+        {
+            return row;
+        }
+
+        if (line.IsPath)
+        {
+            canvas.Write(row, 1, PathText.Compact(text, inner), style, line.Link);
+            return row + 1;
+        }
+
+        if (line.Shorter.Count > 0)
+        {
+            // One line, always: the longest form that fits, else the shortest, cut.
+            var below = forms.FirstOrDefault(f => TextCells.Width(f) <= inner) ?? TextCells.Truncate(forms[^1], inner);
+            canvas.Write(row, 1 + inner - TextCells.Width(below), below, style, line.Link);
+            return row + 1;
+        }
+
+        var pieces = Wrap(text, inner, Math.Min(MaxValueRows, last - row + 1));
+        for (var i = 0; i < pieces.Count; i++)
+        {
+            // Right-aligned like any value; a full piece fills the line anyway.
+            canvas.Write(row, 1 + inner - TextCells.Width(pieces[i]), pieces[i], style, line.Link);
+            row++;
+        }
+
+        return row;
+    }
+
+    // Splits text into pieces of at most `cells` cells, at most `rows` of
+    // them; the last is cut with … when text remains.
+    private static List<string> Wrap(string text, int cells, int rows)
+    {
+        var pieces = new List<string>();
+        var rest = text.TrimStart();
+        while (rest.Length > 0 && pieces.Count < rows)
+        {
+            if (pieces.Count == rows - 1 || TextCells.Width(rest) <= cells)
+            {
+                pieces.Add(TextCells.Truncate(rest, cells));
+                break;
+            }
+
+            var piece = TextCells.Truncate(rest, cells, string.Empty);
+            var space = piece.LastIndexOf(' ');
+            var cutsWord = piece.Length < rest.Length && rest[piece.Length] != ' ';
+            if (cutsWord && space > cells / 2)
+            {
+                piece = piece[..space]; // break at a word when one is near the end
+            }
+
+            pieces.Add(piece);
+            rest = rest[piece.Length..].TrimStart();
+        }
+
+        return pieces;
+    }
+
+    // Values come from arbitrary objects: line breaks and tabs become spaces.
+    private static string Printable(string text) =>
+        text.Any(char.IsControl) ? new string(text.Select(c => char.IsControl(c) ? ' ' : c).ToArray()) : text;
+
+    private static Style Over(Style under, Style? over) => over is not { } o ? under : under with
+    {
+        Foreground = o.Foreground ?? under.Foreground,
+        Background = o.Background ?? under.Background,
+        Bold = o.Bold ?? under.Bold,
+        Dim = o.Dim ?? under.Dim,
+        Italic = o.Italic ?? under.Italic,
+        Underline = o.Underline ?? under.Underline,
+        Inverse = o.Inverse ?? under.Inverse,
+        Strikethrough = o.Strikethrough ?? under.Strikethrough,
+    };
 }
