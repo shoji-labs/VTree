@@ -1119,7 +1119,8 @@ User asked whether PwrZTree should have its own `Write-Host`, its own
   `Write-Host`, progress, warnings live for the jobs strip, and `Read-Host`
   or credential prompts from background work surfaced in the UI instead of
   hanging unseen.
-- **A pseudo console (ConPTY / openpty) for child processes: not now.** For
+- **A pseudo console (ConPTY / openpty) for child processes:** superseded
+  on 2026-10-16 by the terminal pane below. The original reasoning: For
   prompt decorations it adds nothing (children's output is already
   redirected; a Unix pty draws nothing, and ConPTY's widths are conhost's,
   not the user's terminal's). For running commands it would make PwrZTree a
@@ -1128,6 +1129,171 @@ User asked whether PwrZTree should have its own `Write-Host`, its own
   emulator, and native calls beyond the one-native-call rule. Possible later
   as an explicit "run in a pane" command where PwrZTree starts the process.
 
+## Terminal pane: programs running inside a control (requirement, 2026-10-16)
+
+User: "a console mode terminal emulator control so we can launch vim.exe
+inside a control when editing a file". Then: "This is a simple control, all
+we need to do is a proxy to the real console". And: a key combo to move
+focus away or minimise it, which "must not conflict with agents like
+Claude Code". This is the "run in a pane" case foreseen above. **Status:
+design only. Nothing is built.**
+
+### A proxy, not an emulator: it only translates the viewport
+
+User (2026-10-16): "our control only needs to deal with cursor position
+and view port, just need to translate every thing from the app view port
+to the context of the real console".
+
+The real terminal (Windows Terminal, or whatever is at the other end of
+SSH) already emulates VT perfectly. PwrZTree does not emulate it again:
+- no cell grid of the child's screen;
+- no copy of the child's output into the `Surface`;
+- no interpretation of what the child draws.
+
+**The child's viewport is the pane.** The child believes it owns a
+`cols × rows` screen at (1,1). The proxy's one job is to **map that
+viewport onto the pane's rectangle on the real console**:
+- **positions**, in both directions: the child's coordinates plus the
+  pane's offset on the way out; reports coming back (cursor position,
+  mouse) minus the offset;
+- **the viewport's extent**: whatever means "the whole screen" to the
+  child means "the pane" on the real console.
+
+Everything else passes through unchanged: text, colours, SGR, cursor shape
+and visibility, hyperlinks, OSC 52.
+
+| From the child's viewport | Onto the real console |
+|---|---|
+| cursor positions (CUP, HVP, VPA, CHA, home) | + the pane's offset |
+| scrolling, line wrap | the terminal's margins are set to the pane while the output is written (DECSTBM, DECLRMM + DECSLRM, origin mode `?6h`), so the terminal scrolls and wraps the pane itself |
+| "the whole screen / line" (ED, EL, which ignore left/right margins) | the same erase limited to the pane |
+| switching screens (`?1049`) | the pane is the child's alternate screen too: cleared on entry, redrawn on exit |
+| cursor position reports (CPR), mouse reports | − the pane's offset (mouse only if the child turned mouse reporting on) |
+| size queries | the pane's size (also the pseudo console's size) |
+
+**Nothing is drawn outside the pane's borders** (user, 2026-10-16). It
+follows from the mapping, since every position and every extent is the
+pane's. For terminals without left/right margins (checked once with DECRQM
+`?69`, and said once, per "Degraded features say so"), text is clipped at
+the right border by tracking the column with `TextCells`.
+So the pane writes **foreign cells**, the same mechanism as prompt
+decorations ("Text width": `WriteForeign`, cells marked unknown to the diff
+renderer), inside PwrZTree's own transactions, so UI frames and child
+output never interleave.
+
+Consequences, accepted for simplicity:
+- PwrZTree does not know what is in the pane. To show it again
+  (after restore, a resize, or a menu drawn over it), it **asks the child
+  to redraw** by resizing its pseudo console. ConPTY and vim both repaint
+  on a resize.
+- While anything covers the pane (a context menu, a dialog), the child's
+  output is held back. It is written, or a redraw is asked for, when the
+  pane is uncovered.
+- No scrollback of the child inside PwrZTree. The program itself (vim,
+  less) has its own.
+
+| Part | Layer | Does |
+|---|---|---|
+| `PseudoConsole` | **`PwrZTree.Pty`**, our own portable library (below) | runs a process on a pseudo console: bytes in and out, resize, exit code, kill |
+| `PaneProxy` | Terminal (`Vt`) | the tokenizer and the rewriting above, given the pane's rectangle |
+| `TerminalPane` | Widgets | the element: frame, title, focus, minimised strip; keys while focused are encoded to VT (`Vt`) and written to the child |
+
+### `PwrZTree.Pty`: a portable pseudo console library in C# (decided 2026-10-16)
+
+User: "We need a portable library in C#". Like `PwrZTree.Terminal`:
+- its own assembly (net8.0 + net10.0) and, later, its own NuGet package;
+- independent of PwrZTree and PowerShell.
+
+**Portable** means one assembly, pure C#, on Windows, Linux and macOS
+(x64 and arm64):
+- **no native binaries shipped**: no C shim, no `conpty.dll`, no
+  `runtimes/` folder;
+- only `[LibraryImport]` calls into what the OS already has (kernel32,
+  libc), with `[SupportedOSPlatform]` and CA1416, as in the core. This
+  rules out Porta.Pty (native shim, bundled ConPTY) and MiniPty as
+  dependencies; they remain references.
+
+| Platform | How |
+|---|---|
+| Windows 10 1809+ | `CreatePipe` ×2, `CreatePseudoConsole`, `CreateProcessW` with `PROC_THREAD_ATTRIBUTE_PSEUDOCONSOLE` (`STARTUPINFOEXW`), `ResizePseudoConsole`, `ClosePseudoConsole`. The inbox ConPTY; Windows Terminal's newer `conpty.dll` is used only if the host already has one, never shipped. |
+| Linux, macOS | `posix_openpt` + `grantpt` + `unlockpt` + `ptsname` (all in libc on both). **No `fork()` from .NET**: forking a managed process and running anything before `exec` is unsafe, which is why other libraries ship a C shim. Instead, **`posix_spawn`** with `POSIX_SPAWN_SETSID` (glibc 2.26+, macOS) and file actions that open the pty's secondary side as fds 0, 1 and 2. A session leader opening a terminal acquires it as its controlling terminal. Resize: `ioctl(TIOCSWINSZ)`; the child gets `SIGWINCH`. Exit: `waitpid`. |
+
+API sketch:
+```csharp
+using var pty = PseudoConsole.Start(new PtyStartInfo("vim", ["README.md"])
+    { Columns = 60, Rows = 20, WorkingDirectory = dir, Environment = env });
+await pty.Output.ReadAsync(buffer);   // the child's VT output (a Stream)
+await pty.Input.WriteAsync(keys);     // keys, already VT-encoded
+pty.Resize(80, 24);
+int code = await pty.WaitForExitAsync();
+pty.Kill();
+```
+
+To verify, on all three CI runners (the test starts `sh`/`cmd`, writes,
+reads, resizes, and checks the exit code):
+- that the child really has a controlling terminal: `tty` prints the pty,
+  Ctrl-C reaches it as `SIGINT`, and `stty size` follows a resize;
+- the open-acquires-ctty rule on macOS (BSD may need `TIOCSCTTY`, which
+  cannot be issued from a `posix_spawn` file action; if it is needed,
+  measure the alternatives before deciding);
+- Windows: ConPTY's first-frame behaviour (it clears and repaints).
+
+### Focus: in, out, minimise (rebindable, like every key)
+
+While the pane is focused, **every key goes to the child**: vim needs
+Esc, Ctrl-letters, Tab and function keys. Another agent may also run in
+the pane: Claude Code, Codex, Gemini CLI. So leaving takes a prefix key
+that none of them use, and that survives SSH (rule 3). tmux-style: the
+prefix, then a second key:
+
+- `Esc` or `Tab`: focus leaves the pane, and the program keeps running;
+- `m`: **minimise** to a one-line strip
+  (`▸ vim README.md · running · <prefix> to restore`), so a running
+  program is never hidden (rule "Nothing happens silently");
+- `z`: maximise or restore;
+- `k`: kill, after asking;
+- the prefix twice: sends the prefix key itself to the program.
+
+**Default prefix: F12.** Reasons:
+- Claude Code binds no function key, and neither Ctrl+] nor Ctrl+\
+  (checked against its docs, interactive-mode and keybindings,
+  2026-10-16);
+- vim binds no function key by default, but uses Ctrl+] (tag jump) and
+  Ctrl+\ (Ctrl+\ Ctrl+N);
+- F12 crosses every terminal and SSH, and Windows Terminal does not take
+  it (F11 is full screen).
+
+Rejected:
+- Ctrl+B, Ctrl+A: the prefixes of Claude Code (background), tmux and
+  screen;
+- Ctrl+_: Claude Code's undo;
+- Ctrl+X: Claude Code's chords;
+- Esc, Tab, Shift+Tab: every agent uses them.
+
+Other ways in and out:
+- A click outside the pane focuses what was clicked; a click on the pane or
+  its strip focuses or restores it.
+- `E`dit opens the pane focused.
+
+### Editing with it
+
+- `E` runs `$env:VISUAL` / `$env:EDITOR`, else `vim` / `nvim` / `nano`
+  found on `PATH`, on the current file, in a pane that takes the file
+  window's place.
+- **The program is a job.** It appears in the jobs strip and `Get-Job`, with
+  its exit code. A non-zero exit stays red until acknowledged; exit code 0
+  closes the pane and returns focus.
+- The child starts in `$PWD`, with the session's environment.
+- Without a pseudo console, fall back to lending the whole screen
+  ("Running commands: lend, verify, repair").
+
+### To verify in the spike
+
+- vim.exe in a 60x20 pane, through ConPTY:
+  - which sequences ConPTY actually emits (it re-renders its own buffer):
+    the rewrite table may be shorter;
+  - redraw on resize, and Esc latency.
+- How DECSLRM behaves on a pane that is not full width.
 ## Output region: VT scrolling margins (researched 2026-10-14)
 
 Command output in session mode goes into a **scrollable region** of the
@@ -1709,6 +1875,7 @@ so `Set-Location .\app.db\Customers` works and `$PWD` follows the UI there.
 | `tests/PwrZTree.Terminal.Tests/` | xUnit tests: one per design rule, plus the architecture check (no escape sequences outside `Vt.cs`). |
 | `src/PwrZTree.Widgets/` | The UI component (net8.0 + net10.0): element tree, input dispatch, `LogicalFocus`, `UiThread`, views. No PowerShell, never writes to the terminal. |
 | `tests/PwrZTree.Widgets.Tests/` | xUnit tests for the element tree, routing, focus and the UI thread, plus the layering check. |
+| `src/PwrZTree.Pty/` | (planned) Portable pseudo console library (net8.0 + net10.0): ConPTY on Windows, `posix_openpt` + `posix_spawn` on Unix, no native binaries. Independent of PwrZTree and PowerShell. |
 | `src/PwrZTree/` | The PowerShell module (net10.0, pwsh 7.6+): `PwrZTree.psd1`, provider-backed models (`ProviderTreeSource`), `$PWD` sync (`LocationSync`), later the session mode and cmdlet-running controllers. |
 | `tests/PwrZTree.Tests/` | Module tests against a real engine (`Microsoft.PowerShell.SDK`): FileSystem, PSDrives, Env:, Registry, `$PWD` and `LocationChangedAction`, thread-job operations and the live tree. |
 | `docs/spec/` | The functional spec, in our words. Source of truth for behaviour. |
