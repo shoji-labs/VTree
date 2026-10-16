@@ -255,6 +255,22 @@ Implementation notes:
 - Name: `$Tagged`. If a variable of that name already exists on mode entry
   with a different type, warn rather than overwrite.
 
+**Built (2026-10-16):** `TagSet` (module) is the value: thread-safe,
+ordered, keyed by `PSPath` (`LiveTree.PathComparer`; a `FileSystemInfo`
+made outside a provider gets the FileSystem one), enumerates a snapshot so
+`$Tagged | Remove-Item` pipes the items themselves; `Changed` fires on the
+changing thread (the host posts a redraw). `TagSet.Install(session, out
+warning)` creates the global variable with `TaggedTransformation`, which
+turns any assignment into the set's contents: `$Tagged = Get-ChildItem
+*.log`, `$Tagged += Get-Item x`, `$Tagged = $null`, strings as `Get-Item`
+paths (wildcards); an item without a `PSPath` (`$Tagged = 42`) or a missing
+path fails the assignment and changes nothing. A user's own `$Tagged` is left
+alone, with the warning. Widgets sees tags through `IFileTags`
+(`FileListModel.Tags`; `FileTags` is a plain one for tests). A registry
+value's `PSPath` is its key's plus `\name`.
+- Gotcha: `$Tagged` alone in a pipeline enumerates; tests read the object
+  with `,$Tagged`.
+
 `F`ilter display and `Q`uit still change only UI state and stay UI actions.
 
 Open: whether the executed cmdlet line (e.g. `Copy-Item -LiteralPath
@@ -1479,8 +1495,7 @@ MVC, like the tree:
   a list that arrives late for a folder already left is dropped. States
   None / Loading / Loaded / Failed, shown as "Not logged", "Reading…",
   "No files", the error in red.
-- **View** (`FileListView`): the four formats; column 0 the gutter (tag
-  marks later), names from column 1; the cursor bar; names are
+- **View** (`FileListView`): the four formats; column 0 the gutter (tag marks), names from column 1; the cursor bar; names are
   hyperlinks (`Links`). A provider with values and no sizes (Env:,
   registry values) shows the value instead of size and attributes, in one
   column.
@@ -1498,7 +1513,19 @@ MVC, like the tree:
   (`BottomLabel`); it follows the tree's cursor. Enter opens the expanded
   window (the tree hidden), Enter or Esc returns. The panel then shows the
   folder's statistics and the current file through its list view.
-- Not built yet: tagging, filespec, sort keys (Alt-S), Branch/Showall/
+- **Tagging** (observed in ZTW): the gutter holds a bright magenta `♦`;
+  the name keeps its colour (ZTW's yellow names there are its per-extension
+  colours, not tags); the cursor bar covers the gutter, the diamond taking
+  the bar's colours; the ordinal reads `┤2 34/91├` (tagged count, a space,
+  the ordinal) once anything in the list is tagged; the panel adds
+  `Tagged` Files/Bytes. Keys (`FileListController`): `T`/`U` tag/untag
+  and move down, `I` flips the current tag and moves down (ZTW first asks
+  tags or filespec; no filespec yet), Ctrl-T/Ctrl-U the whole list,
+  Ctrl-I inverts it. **Open: Ctrl-I is Tab on the wire** (VT sends both as
+  `0x09`); it only works in terminals that encode modified keys. Pick
+  another default or wait for a keyboard protocol. In the tree (demo
+  only), `T`/`U` tag the folder's files and move to the next folder.
+- Not built yet: filespec, sort keys (Alt-S), Branch/Showall/
   Global, Autoview, Megaview, Shift-Left/Right for the extension column,
   resizing the small window, live updates of the list from jobs (it is
   re-read when a job changes the cursor's folder).

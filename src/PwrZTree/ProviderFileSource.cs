@@ -14,6 +14,9 @@ public sealed class ProviderFileSource : IFileSource
 {
     // For each item: the object, its drive-qualified path, and PowerShell's
     // Mode text (an ETS member, so it is read here, in a runspace).
+    // A registry value's PSPath (its identity in $Tagged) is its key's plus
+    // its name, as PowerShell's paths would address a subkey of that name:
+    // the file window lists values only, so the two never meet there.
     private const string FilesScript = """
         param([string] $Path)
         $provider = $ExecutionContext.SessionState.Path.GetResolvedPSPathFromPSPath($Path)[0].Provider.Name
@@ -21,7 +24,10 @@ public sealed class ProviderFileSource : IFileSource
             $key = Get-Item -LiteralPath $Path -ErrorAction Stop
             foreach ($name in $key.GetValueNames()) {
                 $shown = if ($name) { $name } else { '(default)' }
-                [pscustomobject]@{ Name = $shown; Value = $key.GetValue($name); Kind = $key.GetValueKind($name).ToString() }
+                [pscustomobject]@{
+                    Name = $shown; Value = $key.GetValue($name); Kind = $key.GetValueKind($name).ToString()
+                    PSPath = $key.PSPath + '\' + $shown; PSParentPath = $key.PSPath
+                }
                 $ExecutionContext.SessionState.Path.Combine($Path, $shown)
                 $null
             }

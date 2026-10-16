@@ -188,4 +188,94 @@ public class FileListTests
         Assert.Equal(["c.ini", "a.txt", "b.log"], model.Entries.Select(e => e.Name));
         Assert.Equal(555, model.Bytes);
     }
+
+    private static (FileListModel Model, FileListView View, FileTags Tags, Screen Screen) Tagging(params FileEntry[] entries)
+    {
+        var (model, view, _, screen) = Make(4, 40, entries);
+        var tags = new FileTags();
+        model.Tags = tags;
+        _ = new FileListController(view);
+        screen.Focus.Focus(view);
+        return (model, view, tags, screen);
+    }
+
+    private static string[] TaggedNames(FileListModel model) => [.. model.Tagged.Select(e => e.Name)];
+
+    [Fact]
+    public void T_and_U_tag_and_untag_the_current_item_and_move_down()
+    {
+        var (model, view, _, screen) = Tagging(File("a.txt"), File("b.txt"), File("c.txt"));
+
+        screen.Dispatch(new KeyInput(KeyCode.Character, 't'));
+        screen.Dispatch(new KeyInput(KeyCode.Character, 'T'));
+        Assert.Equal(["a.txt", "b.txt"], TaggedNames(model));
+        Assert.Equal(2, view.Cursor);
+
+        view.MoveTo(0);
+        screen.Dispatch(new KeyInput(KeyCode.Character, 'u'));
+        Assert.Equal(["b.txt"], TaggedNames(model));
+        Assert.Equal(1, view.Cursor);
+    }
+
+    [Fact]
+    public void Ctrl_T_tags_the_whole_list_Ctrl_U_untags_it_and_Ctrl_I_inverts_it()
+    {
+        var (model, _, _, screen) = Tagging(File("a.txt", 10), File("b.txt", 20), File("c.txt", 30));
+
+        screen.Dispatch(new KeyInput(KeyCode.Character, 't', KeyModifiers.Control));
+        Assert.Equal(3, model.TaggedCount);
+        Assert.Equal(60, model.TaggedBytes);
+
+        screen.Dispatch(new KeyInput(KeyCode.Character, 'u', KeyModifiers.Control));
+        Assert.Equal(0, model.TaggedCount);
+
+        screen.Dispatch(new KeyInput(KeyCode.Character, 'i'));   // a.txt, then down
+        screen.Dispatch(new KeyInput(KeyCode.Character, 'i', KeyModifiers.Control));
+        Assert.Equal(["b.txt", "c.txt"], TaggedNames(model));
+    }
+
+    [Fact]
+    public void A_tagged_item_has_the_diamond_in_the_gutter_and_the_bar_covers_it()
+    {
+        var (model, view, _, screen) = Tagging(File("a.txt"), File("b.txt"));
+        model.SetTagged(model.Entries, tagged: true);
+        var s = new Surface(4, 40);
+
+        screen.Render(s);
+
+        Assert.Equal("♦a", s.RowText(0)[..2]);
+        Assert.Equal(view.Colors.Highlight.Background, s.StyleAt(0, 0).Background);   // on the cursor's row, in the bar
+        Assert.Equal("♦b", s.RowText(1)[..2]);
+        Assert.Equal(view.Colors.Tag.Foreground, s.StyleAt(1, 0).Foreground);
+    }
+
+    [Fact]
+    public void Tags_changed_elsewhere_raise_Changed_and_show_on_the_next_frame()
+    {
+        var (model, _, tags, screen) = Tagging(File("a.txt"), File("b.txt"));
+        var changes = 0;
+        tags.Changed += (_, _) => changes++;
+
+        tags.SetTagged([model.Entries[1]], tagged: true);   // as `$Tagged = ...` at the prompt
+        tags.SetTagged([model.Entries[1]], tagged: true);   // no change: no event
+        var s = new Surface(4, 40);
+        screen.Render(s);
+
+        Assert.Equal(1, changes);
+        Assert.Equal('♦', s.RowText(1)[0]);
+        Assert.Equal(' ', s.RowText(0)[0]);
+    }
+
+    [Fact]
+    public void Without_a_tag_set_the_tag_keys_do_nothing()
+    {
+        var (model, view, _, screen) = Make(4, 40, File("a.txt"), File("b.txt"));
+        _ = new FileListController(view);
+        screen.Focus.Focus(view);
+
+        screen.Dispatch(new KeyInput(KeyCode.Character, 't'));
+
+        Assert.Equal(0, model.TaggedCount);
+        Assert.Equal(0, view.Cursor);
+    }
 }

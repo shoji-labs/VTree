@@ -34,6 +34,9 @@ public sealed record FileListColors
     /// <summary>A failed read.</summary>
     public Style Error { get; init; } = Style.Colors(Color.BrightRed, Color.Black);
 
+    /// <summary>The tag mark in the gutter (ZTW: bright magenta; on the cursor's row it takes the bar's colours).</summary>
+    public Style Tag { get; init; } = Style.Colors(Color.BrightMagenta, Color.Black);
+
     /// <summary>The dark scheme.</summary>
     public static FileListColors Default { get; } = new();
 }
@@ -46,8 +49,10 @@ public sealed record FileListColors
 /// drawn.
 /// </summary>
 /// <remarks>
-/// Column 0 is the gutter (tag marks, later); names start at column 1. Every
-/// name is a terminal hyperlink when <see cref="Links"/> gives one.
+/// Column 0 is the gutter, where a tagged item has its <see cref="TagMark"/>
+/// (tags are the model's <see cref="FileListModel.Tags"/>); names start at
+/// column 1. The cursor bar covers the gutter too (ZTW). Every name is a
+/// terminal hyperlink when <see cref="Links"/> gives one.
 /// </remarks>
 public sealed class FileListView : Element
 {
@@ -56,6 +61,9 @@ public sealed class FileListView : Element
 
     /// <summary>The size column's width (ZTW: 13, room for <c>1,234,567,890</c>).</summary>
     public const int SizeWidth = 13;
+
+    /// <summary>The mark of a tagged item, in the gutter (ZTW's diamond).</summary>
+    public const char TagMark = '♦';
 
     /// <summary>A view of <paramref name="model"/>.</summary>
     public FileListView(FileListModel model)
@@ -234,7 +242,12 @@ public sealed class FileListView : Element
         var link = Links?.Invoke(entry);
         if (isCursor)
         {
-            canvas.Fill(new Rect(row, left + 1, 1, Math.Max(0, width - 1)), ' ', style);
+            canvas.Fill(new Rect(row, left, 1, Math.Max(0, width)), ' ', style);
+        }
+
+        if (Model.IsTagged(entry))
+        {
+            canvas.Write(row, left, TagMark.ToString(), isCursor ? style : Colors.Tag);
         }
 
         var x = left + 1;
@@ -357,6 +370,13 @@ public sealed class FileListView : Element
 /// through <see cref="Keymap"/>, clicks select, a double-click or Enter
 /// raises <see cref="Activated"/>.
 /// </summary>
+/// <remarks>
+/// Tagging, as ZTW: <c>T</c> / <c>U</c> tag or untag the current item and
+/// move down, <c>I</c> flips its tag (ZTW asks "tags or filespec?" first;
+/// there is no filespec to invert yet), Ctrl-T / Ctrl-U tag or untag every
+/// listed item, Ctrl-I flips them all. Terminals send Ctrl-I as Tab unless
+/// they encode modified keys, so Ctrl-I usually arrives as Tab.
+/// </remarks>
 public sealed class FileListController
 {
     /// <summary>Attaches to <paramref name="view"/>'s routed events.</summary>
@@ -381,7 +401,35 @@ public sealed class FileListController
         [new KeyInput(KeyCode.PageDown)] = v => v.PageDown(),
         [new KeyInput(KeyCode.Character, ' ')] = v => v.MoveBy(1),
         [new KeyInput(KeyCode.Character, 'f', KeyModifiers.Alt)] = v => v.CycleFormat(),
+        [new KeyInput(KeyCode.Character, 't')] = v => TagCurrent(v, tagged: true),
+        [new KeyInput(KeyCode.Character, 'T')] = v => TagCurrent(v, tagged: true),
+        [new KeyInput(KeyCode.Character, 'u')] = v => TagCurrent(v, tagged: false),
+        [new KeyInput(KeyCode.Character, 'U')] = v => TagCurrent(v, tagged: false),
+        [new KeyInput(KeyCode.Character, 'i')] = InvertCurrent,
+        [new KeyInput(KeyCode.Character, 'I')] = InvertCurrent,
+        [new KeyInput(KeyCode.Character, 't', KeyModifiers.Control)] = v => v.Model.SetTagged(v.Model.Entries, tagged: true),
+        [new KeyInput(KeyCode.Character, 'u', KeyModifiers.Control)] = v => v.Model.SetTagged(v.Model.Entries, tagged: false),
+        [new KeyInput(KeyCode.Character, 'i', KeyModifiers.Control)] = v => v.Model.InvertTags(v.Model.Entries),
     };
+
+    // T / U: the current item, then the next one, so the key can be held down the list.
+    private static void TagCurrent(FileListView view, bool tagged)
+    {
+        if (view.Current is { } entry && view.Model.Tags is not null)
+        {
+            view.Model.SetTagged([entry], tagged);
+            view.MoveBy(1);
+        }
+    }
+
+    private static void InvertCurrent(FileListView view)
+    {
+        if (view.Current is { } entry && view.Model.Tags is not null)
+        {
+            view.Model.InvertTags([entry]);
+            view.MoveBy(1);
+        }
+    }
 
     /// <summary>Enter or a double-click on an item (ZTW: back to the tree).</summary>
     public event EventHandler? Activated;

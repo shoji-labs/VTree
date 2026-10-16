@@ -116,6 +116,39 @@ public sealed class FileListModel : IDisposable
     /// <summary>The sum of the items' sizes (those that have one).</summary>
     public long Bytes => Entries.Sum(e => e.Length ?? 0);
 
+    /// <summary>The tag set the items are tagged in (the module's: <c>$Tagged</c>), or null: nothing can be tagged.</summary>
+    public IFileTags? Tags { get; set; }
+
+    /// <summary>The listed items that are tagged, in list order.</summary>
+    public IEnumerable<FileEntry> Tagged => Tags is { } tags ? Entries.Where(tags.IsTagged) : [];
+
+    /// <summary>How many listed items are tagged.</summary>
+    public int TaggedCount => Tagged.Count();
+
+    /// <summary>The sum of the tagged items' sizes.</summary>
+    public long TaggedBytes => Tagged.Sum(e => e.Length ?? 0);
+
+    /// <summary>Whether <paramref name="entry"/> is tagged.</summary>
+    public bool IsTagged(FileEntry entry) => Tags?.IsTagged(entry) ?? false;
+
+    /// <summary>Tags (ZTW <c>T</c>, Ctrl-T) or untags (<c>U</c>, Ctrl-U) <paramref name="entries"/>.</summary>
+    public void SetTagged(IEnumerable<FileEntry> entries, bool tagged) => Tags?.SetTagged(entries, tagged);
+
+    /// <summary>Flips the tags of <paramref name="entries"/> (ZTW <c>I</c>, Ctrl-I).</summary>
+    public void InvertTags(IEnumerable<FileEntry> entries)
+    {
+        ArgumentNullException.ThrowIfNull(entries);
+        if (Tags is not { } tags)
+        {
+            return;
+        }
+
+        var list = entries.ToList();
+        var tagged = list.Where(tags.IsTagged).ToList();
+        tags.SetTagged(list.Except(tagged), tagged: true);
+        tags.SetTagged(tagged, tagged: false);
+    }
+
     /// <summary>Anything changed (the view redraws).</summary>
     public event EventHandler? Changed;
 

@@ -115,7 +115,7 @@ The program draws small labels directly into the frame lines:
 |---|---|---|
 | **Search** label `<abc>` | Left end of the bottom border | The most recent spell-search string for this window (§1.3.4). Empty or absent when no search has been run. |
 | **Sort** label `┤Sp├` | Right end of the border between R5 and R6, or the top border of an expanded file window | Two characters. **Char 1** is the first letter of the active sort key (N=Name, E=Ext, D=Date, T=Time, L=Length, A=Alpha, M=nuMber, S=Size, U=Unsorted, V=Value). Its *case* encodes direction: **lowercase = ascending, uppercase = descending**. **Char 2** is `p` when Path-first sorting is on and blank otherwise. TODO(verify): the exact letter used for each sort key, especially nuMber (M?) and Value (V?), and what char 2 shows when Path is off. |
-| **Ordinal** label `┤ord├` | Right end of the bottom border | `[tagged-count ]line/total`. Examples: `15/57` (item 15 of 57) and `3 15/57` (3 tagged, item 15 of 57). The tagged count appears only when at least one file is tagged. TODO(verify): the separator and padding between the tagged count and the ordinal. |
+| **Ordinal** label `┤ord├` | Right end of the bottom border | `[tagged-count ]line/total`. Examples: `15/57` (item 15 of 57) and `3 15/57` (3 tagged, item 15 of 57). The tagged count appears only when at least one file is tagged. Observed: one space between them, no padding (`┤2 34/91├`). |
 | **Mode label** `<Mode: spec>` | Top border of each side in Split Screen | The window mode followed by that side's filespec. In split mode this label stands in for the FILE box and the date/time. TODO(verify): the literal mode words (e.g. "Dir", "File", "Branch", "Showall", "Global"). |
 
 #### 1.0.3 Split layout (F8)
@@ -210,6 +210,8 @@ General rules:
   reduce the list further.
 * The highlight marks the current file, which is the target of single-file commands.
 * **Tagging:** `T` tags and `U` untags. A diamond (`♦`) is drawn in the left gutter next to each tagged file.
+  Observed: the diamond is bright magenta and the name keeps its own colour; on the highlighted row the bar
+  covers the gutter and the diamond takes the bar's colours.
   The full tagging rules are in a separate spec part.
 * **Display format** cycles with **Alt-F** ("File display"). See §1.2.3.
 * **Sort order** is set with **Alt-S** ("Sort criteria"). See §1.2.4.
@@ -1011,7 +1013,7 @@ Further rules:
 ## Appendix A: TODO(verify) index
 
 1. Sort-label letters for each sort key, and what the second character shows when Path is off (§1.0.2).
-2. Ordinal-label format when there are tags (separator and padding) (§1.0.2).
+2. ~~Ordinal-label format when there are tags (separator and padding) (§1.0.2).~~ Observed: `2 34/91`.
 3. Literal mode words in the split `<Mode: spec>` label (§1.0.2).
 4. Default Directory/Small-File height ratio, min/max heights, and the "Window sizing" methods (§1.0.4).
 5. Width of the right column (FILE, DISK, and Statistics) (§1.0.4).

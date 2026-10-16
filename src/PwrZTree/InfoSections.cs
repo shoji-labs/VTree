@@ -73,6 +73,9 @@ public sealed class InfoSections
             lines.Add(InfoLine.Heading(file is null ? "Current Folder" : "Logged"));
             lines.Add(new InfoLine("Files", Number(files.Entries.Count)));
             lines.Add(new InfoLine("Bytes", Number(files.Bytes)));
+            lines.Add(InfoLine.Heading("Tagged"));
+            lines.Add(new InfoLine("Files", Number(files.TaggedCount)));
+            lines.Add(new InfoLine("Bytes", Number(files.TaggedBytes)));
         }
 
         lines.Add(InfoLine.Separator);

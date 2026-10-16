@@ -25,6 +25,13 @@
       j   show the jobs of this session in the status line
       Enter     the expanded file window (the folder's items); Enter or Esc: back
       Alt+F     file display format: name, name+size, details, long name
+      t / u     tag / untag: in the file window the current file (then down),
+                in the tree every file of the folder (then the next folder)
+      i         file window: flip the current file's tag
+      Ctrl+T / Ctrl+U   file window: tag / untag every file listed
+
+    Tags are the global variable $Tagged, shared with this session: after
+    quitting, $Tagged still holds them (the sandbox is gone by then).
       q / Esc   quit (the sandbox is deleted)
 
     Folders are decorated by your own prompt (oh-my-posh, Starship,
@@ -43,7 +50,9 @@ param(
     # Start with the cursor on this folder (relative to the sandbox), e.g. src\alpha.
     [string]$Select = '',
     # Start in the expanded file window (for screenshots).
-    [switch]$Expand
+    [switch]$Expand,
+    # Tag these files of the selected folder at the start (wildcards, e.g. *.md).
+    [string[]]$Tag = @()
 )
 
 Write-Verbose "Creating the sandbox at '$Sandbox'."
@@ -116,10 +125,14 @@ public static class LiveTreeDemo
         }
         """;
 
-    public static void Run(SessionState session, string sandbox, string select, bool expand)
+    public static void Run(SessionState session, string sandbox, string select, bool expand, string[] tag)
     {
         using var term = Terminal.ForConsole();
         var ui = new UiThread();
+        // $Tagged: the tags, a live variable of this session; a change made
+        // anywhere (the prompt, a script, another thread) redraws.
+        var tags = TagSet.Install(session, out var tagWarning);
+        tags.Changed += (s, e) => ui.Post(() => { });
         var size = term.Size;
         var screen = new Screen(size.Height, size.Width, ui);
         using var space = new ProviderSpace();
@@ -147,7 +160,7 @@ public static class LiveTreeDemo
         var controller = new TreeController(view);
 
         // The file window: the cursor folder's items, read through the provider.
-        using var files = new FileListModel(new ProviderFileSource(session, space));
+        using var files = new FileListModel(new ProviderFileSource(session, space)) { Tags = tags };
         var fileView = screen.Add(new FileListView(files) { ShowCursor = false, Bounds = new Rect(2 + divider, 1, fileRows - 1, innerWidth) });
         var fileController = new FileListController(fileView);
         fileView.Links = entry => ItemInfo.LinkFor(entry.Data);
@@ -175,7 +188,7 @@ public static class LiveTreeDemo
         var operations = new Operations(session, jobs, live);
         screen.Focus.Focus(view);
 
-        var status = "";
+        var status = tagWarning ?? "";
 
         // Folder decorations from the user's prompt: rendered one per idle
         // frame on this (the pipeline) thread, re-rendered when a job changes
@@ -260,7 +273,7 @@ public static class LiveTreeDemo
         };
         screen.KeyPressed += (s, e) =>
         {
-            if (e.Key.Key != KeyCode.Character)
+            if (e.Key.Key != KeyCode.Character || (e.Key.Modifiers & (KeyModifiers.Control | KeyModifiers.Alt)) != 0)
             {
                 return;
             }
@@ -283,6 +296,18 @@ public static class LiveTreeDemo
                     break;
                 case 'd':
                     status = "delete works only inside the sandbox";
+                    break;
+                case 't' or 'u':
+                    // ZTW: the folder's files, then the next folder, so the key can be held down the tree.
+                    if (files.State == FileListState.Loaded && files.Container == path)
+                    {
+                        files.SetTagged(files.Entries, e.Key.Character == 't');
+                        view.MoveBy(1);
+                    }
+                    else
+                    {
+                        status = "the folder's files are still being read";
+                    }
                     break;
                 case 'j':
                     status = string.Join("  ", session.InvokeCommand.InvokeScript("Get-Job")
@@ -313,7 +338,9 @@ public static class LiveTreeDemo
             frame.Total = model.Rows.Count;
             // The sort label (n: by name, ascending) on the divider, the ordinal on the bottom border.
             fileFrame.Counter = files.Descending ? files.Sort.ToString()[..1] : files.Sort.ToString()[..1].ToLowerInvariant();
-            fileFrame.BottomLabel = files.Entries.Count > 0 ? $"{fileView.Cursor + 1}/{files.Entries.Count}" : "";
+            // ZTW: "2 34/91", the tagged count first when there is one.
+            var taggedHere = files.TaggedCount;
+            fileFrame.BottomLabel = files.Entries.Count > 0 ? $"{(taggedHere > 0 ? taggedHere + " " : "")}{fileView.Cursor + 1}/{files.Entries.Count}" : "";
             fileFrame.Cursor = fileView.Cursor;
             fileFrame.Top = fileView.Top;
             fileFrame.Total = expanded ? files.Entries.Count : 0;
@@ -321,13 +348,13 @@ public static class LiveTreeDemo
             menu.Lines = expanded
                 ?
                 [
-                    new("FILE", ["{Alt+F} Format", "&Jobs", "&Quit"]),
+                    new("FILE", ["{Alt+F} Format", "&Invert", "&Jobs", "&Tag", "&Untag", "&Quit"]),
                     new("COMMANDS", ["{Ctrl+click} Open"]),
                     message.Length > 0 ? new("", [message]) : new("", ["{◄─┘} Tree", "{Esc} Tree"]),
                 ]
                 :
                 [
-                    new("TREE", ["&Copy to dst", "&Slow copy", "&Delete", "&Jobs", "&Quit"]),
+                    new("TREE", ["&Copy to dst", "&Slow copy", "&Delete", "&Jobs", "&Tag", "&Untag", "&Quit"]),
                     new("COMMANDS", ["{+} Log", "{*} Branch", "{-} Release", "{Shift+F10} Menu", "{Ctrl+click} Open"]),
                     message.Length > 0 ? new("", [message]) : new("", ["{◄─┘} File", "{Tab} Sibling", "{Esc} Quit"]),
                 ];
@@ -353,7 +380,9 @@ public static class LiveTreeDemo
                 view.MoveTo(start);
             }
 
-            _ = files.LoadAsync(view.Cursor.Item.Path);
+            await files.LoadAsync(view.Cursor.Item.Path);
+            var patterns = tag.Select(t => new WildcardPattern(t, WildcardOptions.IgnoreCase)).ToList();
+            files.SetTagged(files.Entries.Where(f => patterns.Any(p => p.IsMatch(f.Name))), true);
             if (expand)
             {
                 Expand(true);
@@ -379,7 +408,7 @@ public static class LiveTreeDemo
 '@
 
 try {
-    [LiveTreeDemo]::Run($ExecutionContext.SessionState, (Resolve-Path $Sandbox).ProviderPath, $Select, $Expand.IsPresent)
+    [LiveTreeDemo]::Run($ExecutionContext.SessionState, (Resolve-Path $Sandbox).ProviderPath, $Select, $Expand.IsPresent, $Tag)
 }
 finally {
     Get-Job | Remove-Job -Force -ErrorAction SilentlyContinue
