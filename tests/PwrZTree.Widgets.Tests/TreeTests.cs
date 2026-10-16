@@ -249,6 +249,30 @@ public class TreeViewTests
     }
 
     [Fact]
+    public async Task A_decoration_sits_one_cell_after_the_name_and_stops_before_the_badge()
+    {
+        var view = await LoggedView(width: 30);
+        var main = ForeignText.FromVt("\u001b[43m main \u001b[0m");
+        view.Decorations = n => n.Item.Path is "Z:/build" or "Z:/archive" ? main : null;
+        view.MoveTo(view.Model.Find("Z:/build")!);
+        view.Model.Marks.Set("Z:/build", new TreeMark(Attention.Changed));
+        var s = Draw(view);
+
+        // " ├──archive main": name at 4, decoration at 4 + 7 + 1 = 12, to the badge column.
+        Assert.Equal([" main "], s.OverlayText(2));
+        Assert.Equal(" ┠──archive", s.RowText(2).TrimEnd());   // the cells under it stay the tree's
+        Assert.Equal([" main "], s.OverlayText(5));
+        Assert.Equal("∆", s.RowText(5)[^1..]);
+
+        // On the cursor's row the bar stops one cell after the name (no padding to 12).
+        Assert.Equal(view.Colors.Highlight.Background, s.StyleAt(5, 9).Background);
+        Assert.Equal(view.Colors.Normal.Background, s.StyleAt(5, 10).Background);
+        Assert.Empty(s.OverlayText(1));                         // undecorated rows
+        Assert.Empty(s.OverlayText(0));                         // and the root's detail stays
+        Assert.Equal(@" Z:\ C:\sandbox", s.RowText(0).TrimEnd());
+    }
+
+    [Fact]
     public async Task The_bar_starts_on_the_last_connector_and_pads_short_names()
     {
         var view = await LoggedView();

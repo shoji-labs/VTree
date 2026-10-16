@@ -265,6 +265,33 @@ public sealed class WriteTransaction : IDisposable
         return pen;
     }
 
+    /// <summary>
+    /// For the Surface renderer: writes <paramref name="text"/> at the cursor
+    /// with auto-wrap off, so it can only run to the right edge, never onto
+    /// the next row. Its width is unknown, so afterwards the cursor position
+    /// is unknown, and its colours are reset to the defaults (SGR 0: the text
+    /// set attributes the model cannot follow; this is the one place outside
+    /// session boundaries where a full reset is the intent). All in one
+    /// call, so nothing can leave auto-wrap off.
+    /// </summary>
+    internal void WriteForeign(ForeignText text)
+    {
+        ThrowIfEnded();
+        if (State.Link is not null)
+        {
+            Vt.Hyperlink(_buffer, null, null);
+            State.Link = null;
+        }
+
+        Vt.AutoWrap(_buffer, false);
+        _buffer.Append(text.Sequence);
+        Vt.SgrResetAll(_buffer);
+        Vt.AutoWrap(_buffer, true);
+        State.Attributes = TextAttributes.Defaults;
+        State.CursorKnown = false;
+        State.PendingWrap = false;
+    }
+
     /// <summary>A character was written in the last column and the next one will wrap.</summary>
     internal bool PendingWrap => State.PendingWrap;
 

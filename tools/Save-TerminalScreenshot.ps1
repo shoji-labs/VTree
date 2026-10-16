@@ -1,0 +1,64 @@
+<#
+.SYNOPSIS
+    Screenshots a command running in a real Windows Terminal window (for PR images).
+
+.DESCRIPTION
+    Opens a new Windows Terminal window running -Command, waits, captures the
+    window with PrintWindow (the screen itself reads black from a
+    non-interactive session), presses q and closes the window. Windows only.
+    What it captures is what the user sees: true colours and the profile's
+    font, unlike a conhost capture through wmux (16 colours).
+
+.EXAMPLE
+    .\tools\Save-TerminalScreenshot.ps1 -Out docs\design\x.png -Command pwsh, -File, launch.ps1
+#>
+[CmdletBinding()]
+param(
+    [Parameter(Mandatory)][string]$Out,
+    [Parameter(Mandatory)][string[]]$Command,
+    [string]$Title = 'PwrZTreeShot',
+    [int]$Wait = 15,
+    [string]$Keys = ''
+)
+
+Add-Type -AssemblyName System.Drawing, System.Windows.Forms
+$native = @(
+    '[DllImport("user32.dll")] public static extern bool GetWindowRect(IntPtr h, out RECT r);'
+    '[DllImport("user32.dll")] public static extern bool SetForegroundWindow(IntPtr h);'
+    '[DllImport("user32.dll")] public static extern bool PostMessage(IntPtr h, uint msg, IntPtr w, IntPtr l);'
+    '[DllImport("user32.dll")] public static extern bool PrintWindow(IntPtr h, IntPtr hdc, uint flags);'
+    'public struct RECT { public int Left, Top, Right, Bottom; }'
+) -join "`n"
+Add-Type -Namespace PwrZTreeShot -Name Win -MemberDefinition $native
+
+$wtArgs = @('-w', 'new', '--size', '112,26', 'new-tab', '--title', $Title, '--suppressApplicationTitle') + $Command
+Write-Verbose "wt $wtArgs"
+Start-Process wt.exe -ArgumentList $wtArgs
+
+# The window can take over 10 s to appear; find it by title through its process.
+$h = [IntPtr]::Zero
+for ($i = 0; $i -lt 160 -and $h -eq [IntPtr]::Zero; $i++) {
+    Start-Sleep -Milliseconds 250
+    $window = Get-Process WindowsTerminal -ErrorAction SilentlyContinue | Where-Object MainWindowTitle -eq $Title | Select-Object -First 1
+    if ($window) { $h = $window.MainWindowHandle }
+}
+if ($h -eq [IntPtr]::Zero) { throw "No Windows Terminal window titled '$Title' appeared." }
+
+Write-Verbose "Waiting $Wait s for the command to draw."
+Start-Sleep $Wait
+[PwrZTreeShot.Win]::SetForegroundWindow($h) | Out-Null
+if ($Keys) { [System.Windows.Forms.SendKeys]::SendWait($Keys); Start-Sleep 2 }
+
+$r = New-Object PwrZTreeShot.Win+RECT
+[PwrZTreeShot.Win]::GetWindowRect($h, [ref]$r) | Out-Null
+$bmp = [Drawing.Bitmap]::new($r.Right - $r.Left, $r.Bottom - $r.Top)
+$g = [Drawing.Graphics]::FromImage($bmp)
+$hdc = $g.GetHdc()
+[PwrZTreeShot.Win]::PrintWindow($h, $hdc, 2) | Out-Null   # PW_RENDERFULLCONTENT
+$g.ReleaseHdc($hdc)
+$bmp.Save($Out, [Drawing.Imaging.ImageFormat]::Png)
+
+[System.Windows.Forms.SendKeys]::SendWait('q')
+Start-Sleep 3
+[PwrZTreeShot.Win]::PostMessage($h, 0x10, [IntPtr]::Zero, [IntPtr]::Zero) | Out-Null   # WM_CLOSE if still open
+Write-Verbose "Saved '$Out' ($($bmp.Width)x$($bmp.Height))."

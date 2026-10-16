@@ -20,9 +20,14 @@
       j   show the jobs of this session in the status line
       q / Esc   quit (the sandbox is deleted)
 
+    Folders are decorated by your own prompt (oh-my-posh, Starship,
+    posh-git...): a folder whose prompt differs from its parent's (in the
+    sandbox, the git repositories src\alpha and src\beta) shows the
+    difference next to its name. So run it with your profile.
+
     Build first (dotnet build), then run it in a child pwsh so the
     libraries are not left loaded:
-      pwsh -NoProfile -File tools\Show-LiveTree.ps1
+      pwsh -File tools\Show-LiveTree.ps1
 #>
 [CmdletBinding()]
 param(
@@ -39,6 +44,24 @@ foreach ($project in 'alpha', 'beta', 'gamma') {
     }
 }
 New-Item -ItemType Directory (Join-Path $Sandbox 'dst') | Out-Null
+
+# Two repositories, so the prompt has something to show: alpha with changes, beta clean.
+if (Get-Command git -CommandType Application -ErrorAction SilentlyContinue) {
+    foreach ($repo in @{ Path = 'src\alpha'; Branch = 'main'; Dirty = $true }, @{ Path = 'src\beta'; Branch = 'feature/live'; Dirty = $false }) {
+        $dir = Join-Path $Sandbox $repo.Path
+        Write-Verbose "git init '$dir' on $($repo.Branch)."
+        git -C $dir init -q -b $repo.Branch
+        git -C $dir add -A
+        git -C $dir -c user.name=demo -c user.email=demo@example.invalid commit -q -m initial
+        if ($repo.Dirty) {
+            Add-Content (Join-Path $dir 'src\file1.txt') 'changed'
+            Set-Content (Join-Path $dir 'notes.txt') 'new'
+        }
+    }
+}
+else {
+    Write-Warning 'git is not on PATH: the sandbox has no repositories, so prompts will not differ between folders.'
+}
 
 $shadow = Join-Path ([IO.Path]::GetTempPath()) ("PwrZTree.LiveDemo-" + [guid]::NewGuid().ToString('N'))
 New-Item -ItemType Directory $shadow | Out-Null
@@ -97,6 +120,29 @@ public static class LiveTreeDemo
         screen.Focus.Focus(view);
 
         var status = "c copy · s slow copy · d delete · j jobs · q quit";
+
+        // Folder decorations from the user's prompt: rendered one per idle
+        // frame on this (the pipeline) thread, re-rendered when a job changes
+        // a folder.
+        var prompts = new FolderPrompts(session);
+        prompts.Failed += (s, e) => status = $"prompt failed in {e.Path}: {e.Error.Message}";
+        view.Decorations = prompts.DecorationFor;
+        live.Refreshed += (s, e) => { foreach (var node in e.Nodes) { prompts.Invalidate(node); } };
+
+        // Synchronized output, so a frame (and a decoration's overflow and
+        // its repair) shows only when complete.
+        try
+        {
+            var caps = term.DetectCapabilitiesAsync(TimeSpan.FromMilliseconds(500)).GetAwaiter().GetResult();
+            if (!caps.SynchronizedOutput)
+            {
+                status = "this terminal has no synchronized output: frames may tear · " + status;
+            }
+        }
+        catch (Exception ex) when (ex is TimeoutException or InvalidOperationException)
+        {
+            status = "terminal did not answer its capability queries · " + status;
+        }
         var dst = System.IO.Path.Combine(sandbox, "dst");
         view.CursorMoved += (s, e) => live.Seen(view.Cursor);
 
@@ -194,12 +240,19 @@ public static class LiveTreeDemo
                 new("Error", node.Error?.Message ?? "none"),
                 new(""),
                 new("Jobs", live.IsBusy ? "running" : "idle"),
+                new("Prompts", prompts.Pending == 0 ? "ready" : $"{prompts.Pending} to render"),
             ];
             surface.Clear();
             screen.Render(surface);
             var line = (" " + (live.IsBusy ? "working · " : "") + status);
             surface.Canvas.Write(size.Height - 1, 0, line.Length > size.Width ? line[..size.Width] : line.PadRight(size.Width), Style.Colors(Color.BrightCyan, Color.Black));
             renderer.Render(surface);
+
+            // One prompt per idle frame (50-120 ms each), then come back.
+            if (prompts.RenderNext())
+            {
+                ui.Post(() => { });
+            }
         };
 
         // Spinners turn while a job runs.

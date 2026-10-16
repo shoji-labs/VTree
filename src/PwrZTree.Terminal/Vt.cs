@@ -93,6 +93,177 @@ internal static class Vt
           .Append(Math.Clamp(percent, 0, 100)).Append(Bel);
     }
 
+    /// <summary>DECAWM: auto-wrap at the right margin on or off. Off, text past the last column overwrites it instead of wrapping.</summary>
+    public static void AutoWrap(StringBuilder sb, bool on) =>
+        sb.Append(Csi).Append("?7").Append(on ? 'h' : 'l');
+
+    // --- foreign text (a prompt's output) ----------------------------------
+
+    /// <summary>
+    /// Reduces text written by someone else (a <c>prompt</c> function,
+    /// oh-my-posh) to what can be drawn on one row: printable text and SGR
+    /// sequences. Every other sequence goes: cursor moves, erases, OSC (window
+    /// titles, hyperlinks, progress), DCS/APC/PM/SOS strings, charset
+    /// designations, C1 controls; tabs become spaces. Only the first line
+    /// with visible text is kept (a prompt may start with a blank line and
+    /// end with a second line).
+    /// </summary>
+    public static string SanitizeForeign(string raw)
+    {
+        var line = new StringBuilder();
+        var visible = false;
+        var i = 0;
+        while (i < raw.Length)
+        {
+            var c = raw[i];
+            if (c == Esc || c == '\u009b' || c == '\u009d' || c == '\u0090' || c == '\u0098' || c == '\u009e' || c == '\u009f')
+            {
+                var introducer = c == Esc ? (i + 1 < raw.Length ? raw[i + 1] : '\0') : (char)(c - 0x40);
+                var start = c == Esc ? i + 2 : i + 1;
+                if (introducer == '[')
+                {
+                    var end = start;
+                    while (end < raw.Length && raw[end] >= 0x30 && raw[end] <= 0x3F) { end++; }
+                    var parameters = raw[start..end];
+                    var intermediates = end;
+                    while (end < raw.Length && raw[end] >= 0x20 && raw[end] <= 0x2F) { end++; }
+                    if (end >= raw.Length)
+                    {
+                        break; // unterminated: nothing after it can be trusted
+                    }
+
+                    if (raw[end] == 'm' && end == intermediates && IsSgrParameters(parameters))
+                    {
+                        line.Append(Csi).Append(parameters).Append('m');
+                    }
+
+                    i = end + 1;
+                }
+                else if (introducer is ']' or 'P' or 'X' or '^' or '_')
+                {
+                    // A string: up to BEL (OSC only) or ST (ESC \, or C1 0x9C).
+                    var end = start;
+                    while (end < raw.Length && raw[end] != Bel && raw[end] != '\u009c' && !(raw[end] == Esc && end + 1 < raw.Length && raw[end + 1] == '\\'))
+                    {
+                        end++;
+                    }
+
+                    i = end >= raw.Length ? end : raw[end] == Esc ? end + 2 : end + 1;
+                }
+                else if (introducer is >= ' ' and <= '/')
+                {
+                    // ESC, intermediates, final (e.g. a charset designation).
+                    var end = start;
+                    while (end < raw.Length && raw[end] >= 0x20 && raw[end] <= 0x2F) { end++; }
+                    i = end + 1;
+                }
+                else
+                {
+                    i = start; // ESC and one character (ESC 7, ESC =, ...)
+                }
+
+                continue;
+            }
+
+            if (c is '\n' or '\r')
+            {
+                if (visible)
+                {
+                    break;
+                }
+
+                line.Clear(); // a blank line: start again
+                i++;
+                continue;
+            }
+
+            if (c == '\t')
+            {
+                c = ' ';
+            }
+            else if (char.IsControl(c))
+            {
+                i++;
+                continue;
+            }
+
+            visible |= !char.IsWhiteSpace(c);
+            line.Append(c);
+            i++;
+        }
+
+        return visible ? line.ToString() : string.Empty;
+    }
+
+    /// <summary>
+    /// Splits sanitized foreign text at its full resets (<c>SGR 0</c>, or
+    /// <c>SGR</c> with no parameters): each piece after the first starts with
+    /// its reset, so it carries all of its own attributes.
+    /// </summary>
+    public static List<string> SplitAtResets(string sanitized)
+    {
+        var pieces = new List<string>();
+        var start = 0;
+        var i = 0;
+        while (i < sanitized.Length)
+        {
+            if (sanitized[i] == Esc)
+            {
+                var end = sanitized.IndexOf('m', i);
+                var parameters = sanitized[(i + 2)..end];
+                if (i > start && (parameters.Length == 0 || parameters == "0" || parameters.StartsWith("0;", StringComparison.Ordinal)))
+                {
+                    pieces.Add(sanitized[start..i]);
+                    start = i;
+                }
+
+                i = end + 1;
+            }
+            else
+            {
+                i++;
+            }
+        }
+
+        if (start < sanitized.Length)
+        {
+            pieces.Add(sanitized[start..]);
+        }
+
+        return pieces;
+    }
+
+    /// <summary>Sanitized foreign text without its SGR sequences: what it shows.</summary>
+    public static string StripSgr(string sanitized)
+    {
+        var text = new StringBuilder(sanitized.Length);
+        for (var i = 0; i < sanitized.Length; i++)
+        {
+            if (sanitized[i] == Esc)
+            {
+                i = sanitized.IndexOf('m', i);
+            }
+            else
+            {
+                text.Append(sanitized[i]);
+            }
+        }
+
+        return text.ToString();
+    }
+
+    private static bool IsSgrParameters(string parameters)
+    {
+        foreach (var p in parameters)
+        {
+            if (p is not ((>= '0' and <= '9') or ';' or ':'))
+            {
+                return false;
+            }
+        }
+
+        return true;
+    }
     // --- queries (answers arrive on the input stream) ---------------------
 
     /// <summary>DECRQM: request the state of private mode <paramref name="mode"/>.</summary>

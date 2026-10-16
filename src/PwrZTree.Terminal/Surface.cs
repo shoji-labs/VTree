@@ -43,6 +43,9 @@ internal struct Cell : IEquatable<Cell>
 
     public Hyperlink? Link;
 
+    /// <summary>The overlay drawn over this cell (1-based id), or 0. Any later write into the cell takes it back.</summary>
+    public int Overlay;
+
     /// <summary>The right half of a wide character drawn in the cell to its left.</summary>
     public readonly bool IsContinuation => Text.Length == 0;
 
@@ -56,6 +59,9 @@ internal struct Cell : IEquatable<Cell>
     public override readonly int GetHashCode() => HashCode.Combine(Text, Attributes, Link);
 }
 
+/// <summary>Foreign text drawn over cells <see cref="Column"/>..<see cref="Right"/> of a row (surface coordinates).</summary>
+internal readonly record struct Overlay(int Row, int Column, int Right, ForeignText Text);
+
 /// <summary>
 /// An in-memory screen that widgets draw into. Nothing reaches the terminal
 /// until a <see cref="SurfaceRenderer"/> renders it, sending only what changed.
@@ -63,6 +69,7 @@ internal struct Cell : IEquatable<Cell>
 public sealed class Surface
 {
     private readonly Cell[] _cells;
+    private readonly List<Overlay> _overlays = [];
 
     /// <summary>Creates a blank surface.</summary>
     public Surface(int height, int width)
@@ -89,6 +96,51 @@ public sealed class Surface
     {
         var attributes = style.ApplyTo(TextAttributes.Defaults);
         Array.Fill(_cells, Cell.Blank(attributes));
+        _overlays.Clear();
+    }
+
+    /// <summary>The plain text of the overlays on a row, left to right (for tests and diagnostics).</summary>
+    public IReadOnlyList<string> OverlayText(int row) => OverlaysOn(row).Select(o => o.Text.PlainText).ToList();
+
+    /// <summary>
+    /// The overlays on a row, left to right, each cut where a later write
+    /// took its cells back (something drawn above it, e.g. a menu). Overlays
+    /// left with no cells are gone.
+    /// </summary>
+    internal List<Overlay> OverlaysOn(int row)
+    {
+        var result = new List<Overlay>();
+        for (var i = 0; i < _overlays.Count; i++)
+        {
+            var o = _overlays[i];
+            if (o.Row != row)
+            {
+                continue;
+            }
+
+            var right = o.Column;
+            while (right < o.Right && Get(row, right).Overlay == i + 1)
+            {
+                right++;
+            }
+
+            if (right > o.Column)
+            {
+                result.Add(o with { Right = right });
+            }
+        }
+
+        result.Sort((a, b) => a.Column.CompareTo(b.Column));
+        return result;
+    }
+
+    internal void AddOverlay(int row, int column, int right, ForeignText text)
+    {
+        _overlays.Add(new Overlay(row, column, right, text));
+        for (var c = column; c < right; c++)
+        {
+            At(row, c).Overlay = _overlays.Count;
+        }
     }
 
     /// <summary>The text of a row, for tests and diagnostics (continuation cells omitted).</summary>
@@ -124,6 +176,7 @@ public sealed class Surface
     {
         var copy = new Surface(Height, Width);
         Array.Copy(_cells, copy._cells, _cells.Length);
+        copy._overlays.AddRange(_overlays);
         return copy;
     }
 }
@@ -177,6 +230,27 @@ public readonly struct Canvas
 
     /// <summary>Fills the whole canvas.</summary>
     public void Clear(Style style = default) => Fill(new Rect(0, 0, Height, Width), ' ', style);
+
+    /// <summary>
+    /// Draws foreign text (a prompt's output) from a position to the right
+    /// edge of this canvas, without measuring it: the renderer writes it with
+    /// auto-wrap off and repaints everything from the clip edge on, so it is
+    /// cut there whatever its width. The cells keep what is drawn in them
+    /// (shown where the text is shorter); anything drawn into them later
+    /// (a menu above) takes them back from the overlay.
+    /// </summary>
+    public void Overlay(int row, int column, ForeignText text)
+    {
+        ArgumentNullException.ThrowIfNull(text);
+        var sr = _bounds.Row + row;
+        var sc = _bounds.Column + column;
+        if (text.IsBlank || sr < _clip.Row || sr >= _clip.Bottom || sc < _clip.Column || sc >= _clip.Right)
+        {
+            return;
+        }
+
+        _surface.AddOverlay(sr, sc, _clip.Right, text);
+    }
 
     /// <summary>
     /// Writes text at a position (this canvas's coordinates), clipped. Wide
@@ -273,6 +347,18 @@ public sealed class SurfaceRenderer
         {
             for (var r = 0; r < surface.Height; r++)
             {
+                var overlays = surface.OverlaysOn(r);
+                var before = previous?.OverlaysOn(r);
+                if (overlays.Count > 0 || before is { Count: > 0 })
+                {
+                    if (previous is null || !overlays.SequenceEqual(before!) || !SameRow(surface, previous, r))
+                    {
+                        RenderOverlaidRow(tx, pen, surface, r, origin, overlays);
+                    }
+
+                    continue;
+                }
+
                 var c = 0;
                 while (c < surface.Width)
                 {
@@ -316,5 +402,58 @@ public sealed class SurfaceRenderer
         }
 
         _previous = surface.Clone();
+    }
+
+    private static bool SameRow(Surface a, Surface b, int row)
+    {
+        for (var c = 0; c < a.Width; c++)
+        {
+            if (!a.Get(row, c).Equals(b.Get(row, c)))
+            {
+                return false;
+            }
+        }
+
+        return true;
+    }
+
+    // What foreign text left on screen is unknown, so a row with overlays
+    // (now or in the last frame) is rewritten whole: its cells, then each
+    // overlay, then the cells from the overlay's clip edge to the end of the
+    // row, which covers whatever ran past it. One transaction, one write:
+    // the overflow is never seen.
+    private static void RenderOverlaidRow(WriteTransaction tx, WriteTransaction.Pen pen, Surface surface, int r, CellPosition origin, List<Overlay> overlays)
+    {
+        WriteCells(tx, pen, surface, r, 0, origin);
+        foreach (var o in overlays)
+        {
+            pen.Set(TextAttributes.Defaults, null);
+            tx.MoveTo(origin.Row + r, origin.Column + o.Column);
+            tx.WriteForeign(o.Text);
+            if (o.Right < surface.Width)
+            {
+                WriteCells(tx, pen, surface, r, o.Right, origin);
+            }
+        }
+    }
+
+    private static void WriteCells(WriteTransaction tx, WriteTransaction.Pen pen, Surface surface, int r, int from, CellPosition origin)
+    {
+        // A continuation cell cannot start a run: back up to its wide character.
+        while (from > 0 && surface.Get(r, from).IsContinuation)
+        {
+            from--;
+        }
+
+        tx.MoveTo(origin.Row + r, origin.Column + from);
+        for (var c = from; c < surface.Width; c++)
+        {
+            var cell = surface.Get(r, c);
+            if (!cell.IsContinuation)
+            {
+                pen.Set(cell.Attributes, cell.Link);
+                tx.Write(cell.Text);
+            }
+        }
     }
 }

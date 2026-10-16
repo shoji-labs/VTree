@@ -931,7 +931,7 @@ its mark; delete removes the folder; `Get-Job` lists both jobs.
 
 Not built yet: the jobs strip and OSC 9;4, job errors shown in detail,
 the host loop (spinner timer, `Seen` on cursor moves), watchers and
-pulling, `$Tagged` in jobs, prompt decorations.
+pulling, `$Tagged` in jobs.
 ## The UI thread (design rule, 2026-10-14)
 
 One real thread owns the element tree: only it changes elements, moves
@@ -991,7 +991,64 @@ Terminal, and tests enforce both directions.
   mechanism as image cells), and skip the overlay when neither it nor its
   row changed. "Only what differs" between folders: split each prompt at
   its SGR resets and drop the segments that are equal (string comparison,
-  no widths) across the visible folders. Not built yet.
+  no widths) across the visible folders.
+
+**Built (2026-10-16):**
+- `ForeignText` (Terminal): `FromVt` sanitizes (text and SGR only; the
+  first line with visible text; 8-bit CSI rewritten as 7-bit), `Segments()`
+  splits at full resets, equality by content. The parsing is in `Vt`.
+- `Canvas.Overlay(row, column, text)` records it to the canvas's right
+  clip edge; its cells keep what was drawn under them, and any later write
+  into one (a menu above) takes that cell back, cutting the overlay there.
+- `SurfaceRenderer`: a row with overlays now or in the last frame is
+  rewritten whole when anything on it changed (cells, then each overlay via
+  `WriteForeign`: `?7l`, the text, `SGR 0`, `?7h`, cursor marked unknown,
+  then the cells from the clip edge on); an unchanged row sends nothing.
+  All in one transaction, so the overflow is never seen.
+- `TreeView.Decorations` (`Func<TreeNode, ForeignText?>`): drawn one cell
+  after the name, up to the badge column; the detail is not drawn on a
+  decorated row; **on the cursor's row the bar stops one cell after the
+  name** (no padding to 12) so the decoration does not move.
+- `FolderPrompts` (module): `Render(path)` (pushd/prompt/popd, hooks
+  suspended, `$LASTEXITCODE` restored, `Write-Host` captured with line
+  breaks); `DecorationFor(node)` only reads the cache and queues the node and
+  its parent; `RenderNext()` renders one per idle frame; `Invalidate(node)`
+  drops it and its ancestors (the demo calls it on `LiveTree.Refreshed`).
+- **What differs, decided in the slice:** a folder shows the segments of
+  its prompt that are **not in its parent's prompt**, minus the path (the
+  segment whose text, without trailing punctuation, ends with the folder's
+  name: `PS C:\a\repo>` and `~/a/repo $` too), minus one-character
+  segments (powerline arrows) not followed by a kept segment. This one rule
+  gives "only where it differs from the parent" and "only the segments that
+  vary": the user/host/time segments are the parent's too; inside a repo
+  the branch is the parent's. The tree's root has no parent and no
+  decoration. pwsh's default prompt decorates nothing.
+
+## Hosts and pseudo consoles (answered 2026-10-16)
+
+User asked whether PwrZTree should have its own `Write-Host`, its own
+`$Host`, or its own pseudo console for child processes.
+
+- **No `Write-Host` replacement.** It writes to the information stream,
+  which `6>&1` already captures; a replacement would be a visible
+  redefinition in the user's session and would still miss `[Console]::Write`
+  and native programs.
+- **No `$Host` of our own in the user's runspace.** A runspace's host is
+  fixed when it is created; the user's is pwsh's console host, which
+  PSReadLine and prompts rely on.
+- **Yes, later: a PwrZTree `PSHost` for the runspaces PwrZTree owns** (the
+  global space, thread jobs via `Start-ThreadJob -StreamingHost`): job
+  `Write-Host`, progress, warnings live for the jobs strip, and `Read-Host`
+  or credential prompts from background work surfaced in the UI instead of
+  hanging unseen.
+- **A pseudo console (ConPTY / openpty) for child processes: not now.** For
+  prompt decorations it adds nothing (children's output is already
+  redirected; a Unix pty draws nothing, and ConPTY's widths are conhost's,
+  not the user's terminal's). For running commands it would make PwrZTree a
+  small multiplexer (no lend/verify/repair), but pwsh itself launches
+  native commands with the inherited console, it needs a full terminal
+  emulator, and native calls beyond the one-native-call rule. Possible later
+  as an explicit "run in a pane" command where PwrZTree starts the process.
 
 ## Output region: VT scrolling margins (researched 2026-10-14)
 
@@ -1498,7 +1555,10 @@ top of the PR body (`![...](https://github.com/HomeOps/PwrZTree/blob/<branch>/do
 and send it to the user too. Prefer a capture of PwrZTree itself running
 (wmux `capture --format json`, rendered to PNG); for docs or research PRs, a
 mockup or diagram. Never a ZTreeWin capture (rule 6): those stay in
-`reference/`.
+`reference/`. Take captures in a **real Windows Terminal** with
+`tools/Save-TerminalScreenshot.ps1` (PrintWindow; true colours, the user's
+font): a wmux capture goes through conhost (16 colours) and the scratchpad
+renderers garbled the first row; the user called those images bad.
 
 PR titles follow [Conventional Commits](https://www.conventionalcommits.org/)
 (`feat:`, `fix:`, `docs:`, `chore:`, `ci:`, `test:`, `refactor:`); release-please
@@ -1588,7 +1648,12 @@ their request; the original is `ZCOLORS.INI.before-dark-2026-10-16` next to
 it; Alt-F6 toggles it), so captures show black backgrounds, not ZTW's blue
 defaults. The default colours are in that file's comments.
 
-**Driving PwrZTree demos through wmux:**
+The user's Windows Terminal now defaults to **CaskaydiaCove NFM**
+(`profiles.defaults.font.face`, 2026-10-16, at their request; backup
+`settings.json.before-nerd-font-2026-10-16` next to it): oh-my-posh's icons
+showed as `�` in Cascadia Mono.
+
+**Driving PwrZTree demos through wmux** (`wmux kill NAME`, not `-t`):
 - `wmux send` **appends Enter** unless given `--no-enter`. In a menu,
   that Enter chose the first item (it looked like a right-click bug).
 - Mouse input works by sending SGR reports as text:

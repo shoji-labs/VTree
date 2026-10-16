@@ -126,6 +126,13 @@ public sealed class TreeView : Element
     /// <summary>Status glyphs.</summary>
     public TreeGlyphs Glyphs { get; set; } = TreeGlyphs.Default;
 
+    /// <summary>
+    /// A node's decoration (e.g. what its prompt shows that its parent's
+    /// does not: a repository's branch and state), or null. Drawn one cell
+    /// after the name, up to the badge column, as foreign text: never
+    /// measured, cut at that edge by the renderer. Called for visible rows only.
+    /// </summary>
+    public Func<TreeNode, ForeignText?>? Decorations { get; set; }
 
     /// <summary>The animation frame (spinners); the host advances it while something is busy.</summary>
     public int Frame { get; set; }
@@ -288,20 +295,33 @@ public sealed class TreeView : Element
         // runs into the badge, and nothing is drawn past the view's edge.
         var limit = canvas.Width - BadgeColumns;
         var name = TextCells.Truncate(node.Item.Name, limit - nameColumn);
+        var decoration = Decorations?.Invoke(node) is { IsBlank: false } d ? d : null;
         if (!isCursor || node.Depth == 0)
         {
             var end = canvas.Write(row, nameColumn, name, isCursor ? Colors.Highlight : nameStyle);
-            if (node.Item.Detail is { Length: > 0 } detail && end + 1 < limit)
+            if (decoration is null && node.Item.Detail is { Length: > 0 } detail && end + 1 < limit)
             {
                 canvas.Write(row, end + 1, TextCells.Truncate(detail, limit - end - 1), lineStyle);
             }
         }
         else
         {
-            // The bar pads short names.
+            // The bar pads short names; on a decorated row it stops one cell
+            // after the name, so the decoration sits beside the name as on
+            // every other row.
             var nameEnd = canvas.Write(row, nameColumn, name, Colors.Highlight);
-            var barEnd = Math.Min(limit, nameColumn + Math.Max(nameEnd - nameColumn, MinimumBarName) + 2);
+            var padded = decoration is null ? Math.Max(nameEnd - nameColumn, MinimumBarName) + 2 : nameEnd - nameColumn + 1;
+            var barEnd = Math.Min(limit, nameColumn + padded);
             canvas.Fill(new Rect(row, nameEnd, 1, Math.Max(0, barEnd - nameEnd)), ' ', Colors.Highlight);
+        }
+
+        if (decoration is not null)
+        {
+            var at = nameColumn + TextCells.Width(name) + 1;
+            if (at < limit)
+            {
+                canvas.Sub(new Rect(row, 0, 1, limit)).Overlay(0, at, decoration);
+            }
         }
 
         // The node's own badge, at the right edge.
