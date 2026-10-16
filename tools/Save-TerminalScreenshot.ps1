@@ -18,6 +18,9 @@ param(
     [Parameter(Mandatory)][string[]]$Command,
     [string]$Title = 'PwrZTreeShot',
     [int]$Wait = 15,
+    # The window's size in cells.
+    [int]$Columns = 112,
+    [int]$Rows = 26,
     [string]$Keys = ''
 )
 
@@ -31,7 +34,7 @@ $native = @(
 ) -join "`n"
 Add-Type -Namespace PwrZTreeShot -Name Win -MemberDefinition $native
 
-$wtArgs = @('-w', 'new', '--size', '112,26', 'new-tab', '--title', $Title, '--suppressApplicationTitle') + $Command
+$wtArgs = @('-w', 'new', '--size', "$Columns,$Rows", 'new-tab', '--title', $Title, '--suppressApplicationTitle') + $Command
 Write-Verbose "wt $wtArgs"
 Start-Process wt.exe -ArgumentList $wtArgs
 

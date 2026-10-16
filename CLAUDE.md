@@ -1135,8 +1135,7 @@ User: "a console mode terminal emulator control so we can launch vim.exe
 inside a control when editing a file". Then: "This is a simple control, all
 we need to do is a proxy to the real console". And: a key combo to move
 focus away or minimise it, which "must not conflict with agents like
-Claude Code". This is the "run in a pane" case foreseen above. **Status:
-design only. Nothing is built.**
+Claude Code". This is the "run in a pane" case foreseen above. **Status: a proof of concept is built** (next section).
 
 ### A proxy, not an emulator: it only translates the viewport
 
@@ -1294,6 +1293,70 @@ Other ways in and out:
     the rewrite table may be shorter;
   - redraw on resize, and Esc latency.
 - How DECSLRM behaves on a pane that is not full width.
+
+## Terminal pane: proof of concept (built 2026-10-16)
+
+The design is in "Terminal pane" above. In short:
+- a program runs on a pseudo console the size of a pane;
+- a proxy maps its viewport onto the pane;
+- every byte, in both directions, goes through the proxy.
+
+User: "be super general", "control absolutely all output and all input",
+"respond to progress indication coming from the output escape
+sequences", "we should be able to host ourselves in this control".
+
+| Part | Where | Does |
+|---|---|---|
+| `PseudoConsole`, `PtyStartInfo` | `src/PwrZTree.Pty` (net8.0 + net10.0, own NuGet later) | Starts a program on a pseudo console; provides `Output`/`Input` streams, `Resize`, `WaitForExitAsync`, `Kill`. Windows: inbox ConPTY (`CreatePseudoConsole` + `PROC_THREAD_ATTRIBUTE_PSEUDOCONSOLE`). Unix: `posix_openpt` + `posix_spawnp` with `POSIX_SPAWN_SETSID`, the secondary side opened as fds 0–2; no `fork()` from .NET, no native binaries. Natives in `Windows/NativeMethods.cs` and `Unix/NativeMethods.cs`. |
+| `ViewportProxy` | `src/PwrZTree.Terminal/VtViewportProxy.cs` | No screen copy: it tracks only the program's cursor, margins (top/bottom and left/right, DECLRMM), rendition (replayed after the UI draws), saved cursor, character set and modes. |
+| demo | `tools/Show-TerminalPane.ps1` | vim (default) in a framed pane, with a list above it. F12 is the prefix: Esc leave, m minimise, z maximise, k kill, F12 send F12. Clicks move focus. The frame shows the program's title and progress. `$env:PWRZTREE_PANE_LOG` logs every input batch and every byte sent to the program. |
+
+What `ViewportProxy` does with the program's output:
+- **positions** are rewritten as absolute moves inside the pane;
+- **wrapping, carriage returns, tabs and relative moves** are worked out by the proxy;
+- **scrolling** is the terminal's own, inside the translated margins (`Begin`/`End` set and reset them around each chunk);
+- **erases** become ECH limited to the pane;
+- **the alternate screen** is the pane;
+- **queries** (CPR, DA1, DA2, size) are answered from the viewport;
+- **OSC 0/2** becomes `Title`; **OSC 9;4** becomes `Progress`/`ProgressPercent`, raising `Changed`; **OSC 8 and 52** pass through;
+- **anything else** (DCS, unknown modes, win32-input-mode, focus mode) is dropped.
+
+Input goes through it too (`InputTokens`, `Input`, `Focus`):
+- mouse reports are moved into the viewport, or dropped when outside it or not asked for;
+- cursor keys follow the program's DECCKM;
+- paste brackets and focus reports reach the program only when it asked for them.
+
+Verified:
+- **vim:** vim.exe through wmux and in Windows Terminal. Ctrl-F scrolling and `:vsplit` stay inside the frame. The title shows on the frame.
+- **Self-hosting:** the demo runs inside its own pane, with vim inside that (`docs/design/terminal-pane-nested.png`).
+- **Pty tests:**
+  - every platform: output, input, size and resize, exit code, kill, working directory and environment;
+  - Unix only: controlling terminal and Ctrl-C → SIGINT.
+
+Gotchas:
+- **Draw nothing between `Begin` and `End`.** The pane's margins are set then. A frame redraw from the proxy's `Changed` event, raised mid-output, wrapped into the pane. The host sets a flag and redraws after `End`.
+- **ConPTY turns on `?9001h` (win32-input-mode) and `?1004h` (focus) at start.** Passing them on would switch the real terminal's input encoding. The proxy keeps them for the program instead.
+- **ConPTY ends its output stream only when the console is closed**, not when the program exits. A disposed `PtyStream` reads as the end of the stream.
+- **`cmd /c "set /p X=& echo %X%"` expands `%X%` before `set` runs.** Use `call echo`.
+- **The user's vim sources `evim.vim`** (insert mode always on, Esc does nothing). Test with `vim --clean`, and `-n` (no swap file) so a killed run leaves no recovery prompt.
+- **macOS forgets a pseudo terminal's size, and drops output not yet
+  read, when the last descriptor of its secondary side closes.** Found
+  in CI:
+  - the size read as `0 0`;
+  - a program that exited at once lost its output.
+
+  `UnixPseudoConsole` holds one secondary descriptor of its own, opened
+  with `O_NOCTTY`, from before the spawn until the program has exited and
+  `FIONREAD` on the main side reads 0. Only then does the main side
+  report the end.
+- **`ioctl` is variadic.** On macOS arm64 the size pointer is passed after six unused register arguments, so it lands on the stack where the callee reads it.
+
+Not built yet:
+- the `TerminalPane` element in Widgets, and the host loop in the module;
+- reading a terminal resize (the demo's layout is fixed);
+- a non-Windows demo host: the demo reads raw VT through `ReadKey` with VT input mode;
+- forwarding the program's progress to the jobs strip and OSC 9;4.
+
 ## Output region: VT scrolling margins (researched 2026-10-14)
 
 Command output in session mode goes into a **scrollable region** of the
@@ -1872,10 +1935,11 @@ so `Set-Location .\app.db\Customers` works and `$PWD` follows the UI there.
 | Path | Contents |
 |---|---|
 | `src/PwrZTree.Terminal/` | The Terminal library (net8.0 + net10.0): transactions, scopes, terminal model, Vt layer. Independent of PwrZTree and PowerShell; meant to become its own NuGet package. |
+| `src/PwrZTree.Pty/` | Portable pseudo console library (net8.0 + net10.0): ConPTY on Windows, `posix_openpt` + `posix_spawn` on Unix, no native binaries. Independent of PwrZTree and PowerShell. |
+| `tests/PwrZTree.Pty.Tests/` | Real programs on real pseudo consoles, on every CI platform. |
 | `tests/PwrZTree.Terminal.Tests/` | xUnit tests: one per design rule, plus the architecture check (no escape sequences outside `Vt.cs`). |
 | `src/PwrZTree.Widgets/` | The UI component (net8.0 + net10.0): element tree, input dispatch, `LogicalFocus`, `UiThread`, views. No PowerShell, never writes to the terminal. |
 | `tests/PwrZTree.Widgets.Tests/` | xUnit tests for the element tree, routing, focus and the UI thread, plus the layering check. |
-| `src/PwrZTree.Pty/` | (planned) Portable pseudo console library (net8.0 + net10.0): ConPTY on Windows, `posix_openpt` + `posix_spawn` on Unix, no native binaries. Independent of PwrZTree and PowerShell. |
 | `src/PwrZTree/` | The PowerShell module (net10.0, pwsh 7.6+): `PwrZTree.psd1`, provider-backed models (`ProviderTreeSource`), `$PWD` sync (`LocationSync`), later the session mode and cmdlet-running controllers. |
 | `tests/PwrZTree.Tests/` | Module tests against a real engine (`Microsoft.PowerShell.SDK`): FileSystem, PSDrives, Env:, Registry, `$PWD` and `LocationChangedAction`, thread-job operations and the live tree. |
 | `docs/spec/` | The functional spec, in our words. Source of truth for behaviour. |
