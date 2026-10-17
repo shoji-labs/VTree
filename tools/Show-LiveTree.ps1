@@ -67,7 +67,10 @@ param(
     # Tag these files of the selected folder at the start (wildcards, e.g. *.md).
     [string[]]$Tag = @(),
     # Open the eXecute prompt at the start (for screenshots).
-    [switch]$Execute
+    [switch]$Execute,
+    # Where the taskbar sits: Top (macOS, the default), BottomCenter, BottomRight (Windows 7).
+    [ValidateSet('Top', 'BottomCenter', 'BottomRight')]
+    [string]$TaskBar = 'Top'
 )
 
 Write-Verbose "Creating the sandbox at '$Sandbox'."
@@ -140,7 +143,22 @@ public static class LiveTreeDemo
         }
         """;
 
-    public static void Run(SessionState session, string sandbox, string select, bool expand, string[] tag, bool execute)
+    // A logged drive (ZTW Log): the PSDriveInfo it is about, and its own
+    // tree, live updates, operations and jobs. Its taskbar entry lists the
+    // jobs working on it.
+    private sealed class LoggedDrive
+    {
+        public PSDriveInfo Drive;
+        public TreeModel Model;
+        public TreeView View;
+        public TreeController Controller;
+        public LiveTree Live;
+        public Operations Operations;
+        public TaskBarEntry Entry;
+        public readonly List<Job> Jobs = new();
+    }
+
+    public static void Run(SessionState session, string sandbox, string select, bool expand, string[] tag, bool execute, string bar)
     {
         using var term = Terminal.ForConsole();
         var ui = new UiThread();
@@ -152,80 +170,210 @@ public static class LiveTreeDemo
         var screen = new Screen(size.Height, size.Width, ui);
         using var space = new ProviderSpace();
         var source = new ProviderTreeSource(session, space);
-        var model = new TreeModel(source, source.ItemFor(sandbox));
-        // ZTW's screen: the header line; the tree window's frame (its left
-        // side is the scroll bar) and the statistics panel sharing one side;
-        // the command menu in the last three lines.
-        const int panelWidth = 22; // ZTW's: 20 cells inside the frame
-        const int menuRows = 3;
-        var frameHeight = size.Height - 1 - menuRows;
-        var frameWidth = size.Width - panelWidth + 1;
-        var innerWidth = frameWidth - 2;
-        // The tree above, the small file window below it (ZTW's default), sharing a divider.
-        var fileRows = Math.Max(3, (frameHeight - 3) * 2 / 5);
-        var divider = frameHeight - fileRows - 1;   // frame-relative row of the divider
-        var header = screen.Add(new HeaderLine { Bounds = new Rect(0, 0, 1, size.Width) });
-        var frame = screen.Add(new WindowFrame { Bounds = new Rect(1, 0, divider + 1, frameWidth) });
-        var fileFrame = screen.Add(new WindowFrame { JoinedAbove = true, Bounds = new Rect(1 + divider, 0, frameHeight - divider, frameWidth) });
-        var panel = screen.Add(new InfoPanel { Joined = true, LeftJoins = [divider], Bounds = new Rect(1, size.Width - panelWidth, frameHeight, panelWidth) });
-
-        var menu = screen.Add(new CommandMenu { Bounds = new Rect(size.Height - menuRows, 0, menuRows, size.Width) });
         var sections = new InfoSections(session);
-        var view = screen.Add(new TreeView(model) { Bounds = new Rect(2, 1, divider - 1, innerWidth) });
-        var controller = new TreeController(view);
-        controller.Keymap.Remove(new KeyInput(KeyCode.Character, ' ')); // Space tags here, not ZTW's Down
+        var status = tagWarning ?? "";
 
         // The file window: the cursor folder's items, read through the provider.
         using var files = new FileListModel(new ProviderFileSource(session, space)) { Tags = tags };
-        var fileView = screen.Add(new FileListView(files) { ShowCursor = false, Bounds = new Rect(2 + divider, 1, fileRows - 1, innerWidth) });
+        var fileView = new FileListView(files) { ShowCursor = false };
         var fileController = new FileListController(fileView);
         fileView.Links = entry => ItemInfo.LinkFor(entry.Data);
         files.Changed += (s, e) => { foreach (var entry in files.Entries) { sections.Invalidate(entry.Path); } };
-        var expanded = false;
 
-        // Enter on a folder: the expanded file window (ZTW Normal); Enter or Esc: back to the tree.
-        void Expand(bool on)
+        // The desktop: the taskbar, tiled windows (the Directory window and
+        // Info on its right), ZTW's command menu as its footer. Windows
+        // cannot be moved; the borders between them can be dragged.
+        // The file window is a control inside the Directory window, as in
+        // ZTW: the tree above, the files below, the border between them
+        // resizable, and no title bar of its own (it is not closed or
+        // minimised by itself).
+        var panel = new InfoPanel();
+        var treeSlot = new SplitContainer(SplitOrientation.Rows); // holds the active drive's tree view
+        var directory = new SplitContainer(SplitOrientation.Rows);
+        directory.Add(treeSlot, 0);
+        directory.Add(fileView, Math.Max(4, (size.Height - 6) * 2 / 5));
+        var treeWindow = new Window(directory, "Directory") { TaskTitle = "Directory" };
+        var infoWindow = new Window(panel, "Info") { TaskTitle = "Info" };
+        var upper = new SplitContainer(SplitOrientation.Columns);
+        upper.Add(treeWindow, 0);
+        upper.Add(infoWindow, 22);
+        var root = new SplitContainer(SplitOrientation.Rows);
+        root.Add(upper, 0);
+        var menu = new CommandMenu();
+        var desktop = screen.Add(new Desktop(root)
         {
-            expanded = on;
-            frame.IsVisible = view.IsVisible = !on;
-            fileFrame.JoinedAbove = !on;
-            fileFrame.Bounds = on ? new Rect(1, 0, frameHeight, frameWidth) : new Rect(1 + divider, 0, frameHeight - divider, frameWidth);
-            fileView.Bounds = on ? new Rect(2, 1, frameHeight - 2, innerWidth) : new Rect(2 + divider, 1, fileRows - 1, innerWidth);
-            panel.LeftJoins = on ? [] : [divider];
-            fileView.ShowCursor = on;
-            screen.Focus.Focus(on ? fileView : view);
-        }
+            Bounds = new Rect(0, 0, size.Height, size.Width),
+            Footer = menu,
+            FooterRows = 3,
+            BarPosition = Enum.Parse<TaskBarPosition>(bar, ignoreCase: true),
+        });
+        desktop.Track(treeWindow);
+        desktop.Track(infoWindow);
 
-        controller.Activated += (s, e) => Expand(true);
-        fileController.Activated += (s, e) => Expand(false);
-        view.CursorMoved += (s, e) => _ = files.LoadAsync(view.Cursor.Item.Path);
-        using var live = new LiveTree(model, ui);
-        var jobs = new ThreadJobs(space);
-        var operations = new Operations(session, jobs, live);
-        screen.Focus.Focus(view);
-
-        var status = tagWarning ?? "";
-
-        // Folder decorations from the user's prompt: rendered one per idle
-        // frame on this (the pipeline) thread, re-rendered when a job changes
-        // a folder.
+        // Folder decorations from the user's prompt, for every logged tree.
         var prompts = new FolderPrompts(session);
         prompts.Failed += (s, e) => status = $"prompt failed in {e.Path}: {e.Error.Message}";
-        view.Decorations = prompts.DecorationFor;
-        // Every file and folder is a link the terminal opens (file://).
-        view.Links = node => ItemInfo.LinkFor(node.Item.Data);
-        live.Refreshed += (s, e) =>
+        var jobs = new ThreadJobs(space);
+        var dst = System.IO.Path.Combine(sandbox, "dst");
+        var expanded = false;
+
+        // Log (ZTW L): a drive's tree. The active one is in the Tree window.
+        var drives = new List<LoggedDrive>();
+        LoggedDrive active = null;
+        TreeView view() => active.View;
+
+        // Drives shown as a list, not a tree (user: "env: should use a
+        // list view; registry can still use a TreeView; variables and
+        // functions can use a TreeView"). Data, so it can change.
+        var listProviders = new HashSet<string>(StringComparer.OrdinalIgnoreCase) { "Environment" };
+        bool IsList(LoggedDrive drive) => listProviders.Contains(drive.Drive.Provider.Name);
+
+        void Show(LoggedDrive drive)
         {
-            foreach (var node in e.Nodes)
+            active = drive;
+            foreach (var shown in treeSlot.Children.ToList())
             {
-                prompts.Invalidate(node);
-                sections.Invalidate(node);
-                if (node == view.Cursor)
-                {
-                    _ = files.LoadAsync(node.Item.Path); // a job changed the folder shown
-                }
+                treeSlot.Remove(shown);
             }
-        };
+
+            treeSlot.Add(drive.View, 0);
+            _ = files.LoadAsync(drive.View.Cursor.Item.Path);
+            if (IsList(drive))
+            {
+                Expand(true); // its items, full height; no tree
+            }
+            else
+            {
+                if (expanded)
+                {
+                    Expand(false);
+                }
+
+                screen.Focus.Focus(drive.View);
+            }
+        }
+
+        LoggedDrive Log(PSDriveInfo drive, string rootPath)
+        {
+            if (drives.FirstOrDefault(d => d.Drive.Name == drive.Name) is { } known)
+            {
+                Show(known);
+                return known;
+            }
+
+            var model = new TreeModel(source, source.ItemFor(rootPath));
+            var treeView = new TreeView(model) { Decorations = prompts.DecorationFor, Links = node => ItemInfo.LinkFor(node.Item.Data) };
+            var logged = new LoggedDrive { Drive = drive, Model = model, View = treeView, Controller = new TreeController(treeView) };
+            logged.Controller.Keymap.Remove(new KeyInput(KeyCode.Character, ' ')); // Space tags here, not ZTW's Down
+            logged.Live = new LiveTree(model, ui);
+            logged.Operations = new Operations(session, jobs, logged.Live);
+            logged.Entry = new TaskBarEntry(drive.Name + ":") { Tag = logged, Menu = () => JobMenu(logged) };
+            logged.Controller.Activated += (s, e) => Expand(true);
+            treeView.CursorMoved += (s, e) =>
+            {
+                _ = files.LoadAsync(treeView.Cursor.Item.Path);
+                logged.Live.Seen(treeView.Cursor);
+            };
+            logged.Live.Refreshed += (s, e) =>
+            {
+                foreach (var node in e.Nodes)
+                {
+                    prompts.Invalidate(node);
+                    sections.Invalidate(node);
+                    if (node == treeView.Cursor)
+                    {
+                        _ = files.LoadAsync(node.Item.Path); // a job changed the folder shown
+                    }
+                }
+            };
+            logged.Controller.ContextRequested += (s, e) =>
+            {
+                var path = e.Node.Item.Path;
+                var inside = path.StartsWith(sandbox + System.IO.Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase);
+                var items = logged.Controller.MenuFor(e.Node).ToList();
+                items.Add(MenuItem.Separator);
+                items.Add(new("Copy to dst", () => Start(logged, () => logged.Operations.CopyAsync([path], dst), $"Copy-Item {path} → dst")) { Key = 'c', IsEnabled = inside });
+                items.Add(new("Slow copy to dst", () => SlowCopy(logged, path)) { Key = 's', IsEnabled = inside });
+                items.Add(new("Delete", () => Start(logged, () => logged.Operations.RemoveAsync([path]), $"Remove-Item {path}")) { Key = 'd', IsEnabled = inside });
+                new ContextMenu(items).Show(screen, e.Row, e.Column);
+            };
+            drives.Add(logged);
+            Show(logged);
+            ui.Post(async () =>
+            {
+                await model.LogAsync(model.Root);
+                logged.Entry.State = ProgressState.Hidden;
+            });
+            return logged;
+        }
+
+        // A drive's taskbar menu: its tree first, then every job working on
+        // it, each with its state light and progress; a failed build is red.
+        IReadOnlyList<MenuItem> JobMenu(LoggedDrive drive)
+        {
+            var items = new List<MenuItem> { new($"Tree of {drive.Drive.Name}: ({drive.Drive.Root})", () => Show(drive)) { Key = 't' } };
+            if (drive.Jobs.Count > 0)
+            {
+                items.Add(MenuItem.Separator);
+            }
+
+            foreach (var job in drive.Jobs)
+            {
+                var (state, percent, finished) = StateOf(job);
+                var detail = state == ProgressState.Error ? "failed"
+                    : state == ProgressState.Warning ? "warnings"
+                    : finished ? "done"
+                    : percent is { } p ? $"{"▁▂▃▄▅▆▇█"[Math.Clamp(p, 0, 100) * 7 / 100]} {p}%"
+                    : "running";
+                var light = desktop.TaskBar.LightOf(new TaskBarEntry(job.Name) { State = state, IsFinished = finished });
+                items.Add(new MenuItem($"[{job.Id}] {job.Name}", () => status = $"[{job.Id}] {job.Name}: {job.JobStateInfo.State}{(job.Error.Count > 0 ? " · " + job.Error[0] : "")}") { Light = light, Detail = detail });
+            }
+
+            return items;
+        }
+
+        (ProgressState State, int? Percent, bool Finished) StateOf(Job job)
+        {
+            var percent = job.Progress.Count > 0 && job.Progress[^1].PercentComplete is var p and >= 0 ? p : (int?)null;
+            return job.JobStateInfo.State switch
+            {
+                System.Management.Automation.JobState.Failed or System.Management.Automation.JobState.Stopped => (ProgressState.Error, percent, true),
+                System.Management.Automation.JobState.Completed when job.Error.Count > 0 => (ProgressState.Warning, percent, true),
+                System.Management.Automation.JobState.Completed => (ProgressState.Normal, 100, true),
+                _ => (percent is null ? ProgressState.Indeterminate : ProgressState.Normal, percent, false),
+            };
+        }
+
+        // The drive entries, each lit by its most severe job.
+        desktop.MoreEntries = () => drives.Select(d =>
+        {
+            var states = d.Jobs.Select(StateOf).ToList();
+            var running = states.Where(s => !s.Finished).ToList();
+            d.Entry.IsFinished = running.Count == 0 && states.Count > 0;
+            d.Entry.State = states.Any(s => s.State == ProgressState.Error) ? ProgressState.Error
+                : states.Any(s => s.State == ProgressState.Warning) ? ProgressState.Warning
+                : states.Count > 0 ? ProgressState.Normal
+                : d.Model.Root.State == NodeState.Loading ? ProgressState.Indeterminate : ProgressState.Hidden;
+            d.Entry.Percent = running.Count > 0 && running.All(s => s.Percent is not null) ? (int)running.Average(s => s.Percent!.Value) : null;
+            return d.Entry;
+        });
+
+        // Enter on a folder: the expanded file window (ZTW Normal): the Tree
+        // window steps aside; Enter or Esc brings it back.
+        void Expand(bool on)
+        {
+            if (!on && active is not null && IsList(active))
+            {
+                return; // a list drive has no tree to go back to
+            }
+
+            expanded = on;
+            treeSlot.IsVisible = !on; // the files take the whole Directory window
+            fileView.ShowCursor = on;
+            screen.Focus.Focus(on ? fileView : view());
+        }
+
+        fileController.Activated += (s, e) => Expand(false);
 
         // Synchronized output, so a frame (and a decoration's overflow and
         // its repair) shows only when complete.
@@ -241,14 +389,13 @@ public static class LiveTreeDemo
         {
             status = "terminal did not answer its capability queries · " + status;
         }
-        var dst = System.IO.Path.Combine(sandbox, "dst");
-        view.CursorMoved += (s, e) => live.Seen(view.Cursor);
 
-        async void Start(Func<Task<Job>> start, string what)
+        async void Start(LoggedDrive drive, Func<Task<Job>> start, string what)
         {
             try
             {
                 var job = await start();
+                drive.Jobs.Add(job);
                 status = $"started job {job.Id}: {what}";
             }
             catch (Exception ex)
@@ -257,27 +404,34 @@ public static class LiveTreeDemo
             }
         }
 
-        // Right click / Shift+F10: the tree's own commands, then the operations.
-        controller.ContextRequested += (s, e) =>
-        {
-            var path = e.Node.Item.Path;
-            var inside = path.StartsWith(sandbox + System.IO.Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase);
-            var items = controller.MenuFor(e.Node).ToList();
-            items.Add(MenuItem.Separator);
-            items.Add(new("Copy to dst", () => Start(() => operations.CopyAsync([path], dst), $"Copy-Item {path} → dst")) { Key = 'c', IsEnabled = inside });
-            items.Add(new("Slow copy to dst", () => SlowCopy(path)) { Key = 's', IsEnabled = inside });
-            items.Add(new("Delete", () => Start(() => operations.RemoveAsync([path]), $"Remove-Item {path}")) { Key = 'd', IsEnabled = inside });
-            new ContextMenu(items).Show(screen, e.Row, e.Column);
-        };
-
-        void SlowCopy(string path) => Start(async () =>
+        void SlowCopy(LoggedDrive drive, string path) => Start(drive, async () =>
         {
             var job = await jobs.StartAsync("Slow copy", SlowCopyScript, [path, dst], []);
             ThreadJobs.Register(session, job);
             var target = session.InvokeProvider.Item.Get(dst).Single().Properties["PSPath"].Value as string;
-            live.Follow(job, [target!]);
+            drive.Live.Follow(job, [target!]);
             return job;
         }, $"slow copy {path} → dst");
+
+        // L: the session's drives (Get-PSDrive), each item's view model the
+        // PSDriveInfo itself; choosing one logs it.
+        void ChooseDrive()
+        {
+            // Get-PSDrive's objects: the PSDriveInfo, with its Free (an ETS property) where the provider has one.
+            var found = session.InvokeCommand.InvokeScript("Get-PSDrive").Where(o => o.BaseObject is PSDriveInfo).ToList();
+            var items = found.Select(o =>
+            {
+                var d = (PSDriveInfo)o.BaseObject;
+                var free = o.Properties["Free"]?.Value is { } value and IConvertible ? $"{Convert.ToInt64(value) / (1024L * 1024 * 1024):N0} GB free" : null;
+                return new MenuItem($"{d.Name + ":",-10} {d.Provider.Name,-12} {d.Root}", () => Log(d, d.Name + ":" + d.Provider.ItemSeparator))
+                {
+                    Detail = free,
+                    Light = drives.Any(l => l.Drive.Name == d.Name) ? desktop.TaskBar.IdleLight : null,
+                };
+            }).ToList();
+            var at = view().ScreenBounds;
+            new ContextMenu(items).Show(screen, at.Row, at.Column + 2);
+        }
 
         screen.Navigate += (s, e) =>
         {
@@ -294,21 +448,24 @@ public static class LiveTreeDemo
                 return;
             }
 
-            var path = view.Cursor.Item.Path;
+            var path = view().Cursor.Item.Path;
             var inside = path.StartsWith(sandbox + System.IO.Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase);
             switch (e.Key.Character)
             {
                 case 'q':
                     ui.Exit();
                     break;
+                case 'l' or 'L':
+                    ChooseDrive();
+                    break;
                 case 'c':
-                    Start(() => operations.CopyAsync([path], dst), $"Copy-Item {path} → dst");
+                    Start(active, () => active.Operations.CopyAsync([path], dst), $"Copy-Item {path} → dst");
                     break;
                 case 's':
-                    SlowCopy(path);
+                    SlowCopy(active, path);
                     break;
                 case 'd' when inside:
-                    Start(() => operations.RemoveAsync([path]), $"Remove-Item {path}");
+                    Start(active, () => active.Operations.RemoveAsync([path]), $"Remove-Item {path}");
                     break;
                 case 'd':
                     status = "delete works only inside the sandbox";
@@ -318,14 +475,15 @@ public static class LiveTreeDemo
                     // Space flips: tags them unless all are tagged already.
                     if (files.State == FileListState.Loaded && files.Container == path)
                     {
-                        var tag = e.Key.Character == ' ' ? files.TaggedCount < files.Entries.Count : e.Key.Character == 't';
-                        files.SetTagged(files.Entries, tag);
-                        view.MoveBy(1);
+                        var tagIt = e.Key.Character == ' ' ? files.TaggedCount < files.Entries.Count : e.Key.Character == 't';
+                        files.SetTagged(files.Entries, tagIt);
+                        view().MoveBy(1);
                     }
                     else
                     {
                         status = "the folder's files are still being read";
                     }
+
                     break;
                 case 'j':
                     status = string.Join("  ", session.InvokeCommand.InvokeScript("Get-Job")
@@ -343,25 +501,110 @@ public static class LiveTreeDemo
         var renderer = new SurfaceRenderer(term);
         using var alt = term.UseAlternateScreen();
         // Session scopes the prompt gives back while it runs (closed LIFO, reopened after).
+        // Drag reporting: the borders between windows are dragged with the mouse.
         var hidden = term.HideCursor();
-        var mouse = term.EnableMouse();
+        var mouse = term.EnableMouse(MouseTracking.Drag);
+
+        // A program's window (E's editor, x's console): a terminal pane in
+        // a window at the bottom of the desktop, full width.
+        PaneSession editing = null;   // E: ef's editor
+        PaneSession console = null;   // x: the eXecute console (stays after the prompt is left)
+        Window editWindow = null, consoleWindow = null;
+        var prompting = false;
+        ScrollRegion region = null;
+
+        void Region()
+        {
+            region?.Dispose();
+            region = null;
+            if (console is not null && prompting)
+            {
+                var inside = console.Pane.ScreenInterior;
+                region = inside.Height >= 2 ? term.SetScrollRegion(inside.Row, inside.Bottom - 1) : null;
+            }
+        }
+
+        (TerminalPane Pane, TerminalPaneController Controller, Window Window) NewPaneWindow(string title, int rows)
+        {
+            var pane = new TerminalPane { IsFullScreen = true, Title = title };
+            var window = new Window(pane, title) { TaskTitle = title };
+            root.Add(window, rows);
+            desktop.Track(window);
+            var controller = new TerminalPaneController(pane);
+            controller.PrefixChanged += (s, e) => status = controller.IsPrefixPending ? "F12: Esc leave · m minimise · z/f full screen · k kill · F12 send F12" : "";
+            return (pane, controller, window);
+        }
+
+        void PaneCommand(PaneSession paneSession, Window window, PaneCommand command)
+        {
+            switch (command)
+            {
+                case PwrZTree.Widgets.PaneCommand.Leave:
+                    screen.Focus.Focus(expanded ? fileView : view());
+                    break;
+                case PwrZTree.Widgets.PaneCommand.Minimise:
+                    desktop.Minimise(window);
+                    break;
+                case PwrZTree.Widgets.PaneCommand.Maximise or PwrZTree.Widgets.PaneCommand.FullScreen:
+                    desktop.ToggleFullScreen(window);
+                    break;
+                case PwrZTree.Widgets.PaneCommand.Kill:
+                    paneSession.Kill();
+                    break;
+            }
+        }
+
+        // F12 from anywhere: back to the window that runs something.
+        void BackToPane()
+        {
+            var window = editWindow ?? consoleWindow;
+            if (window is not null)
+            {
+                desktop.Restore(window);
+            }
+        }
+
+        // Red light: a program's window ends its program; the core windows hide (macOS keeps the app in the Dock).
+        desktop.CloseRequested += (s, e) =>
+        {
+            var window = (Window)s;
+            if (window == editWindow)
+            {
+                editing?.Kill();
+            }
+            else if (window == consoleWindow)
+            {
+                if (prompting)
+                {
+                    status = "leave the prompt first (Esc on an empty line, or exit)";
+                }
+                else
+                {
+                    CloseConsole();
+                }
+            }
+            else
+            {
+                desktop.Minimise(window);
+            }
+        };
+
+        void CloseConsole()
+        {
+            console?.Dispose();
+            console = null;
+            if (consoleWindow is not null)
+            {
+                desktop.Forget(consoleWindow);
+                consoleWindow.Parent?.Remove(consoleWindow);
+                consoleWindow = null;
+            }
+        }
 
         // E: edit with `ef`, run in this session as typed at the prompt. The
-        // program it starts (vim) runs in a terminal pane over the file
-        // window: a NativeCommandRoute sends it onto the pane's pseudo
-        // console, and the UI keeps running until it exits.
-        PaneSession editing = null;   // the pane E runs ef's editor in
-        PaneSession executing = null; // the output pane of x
-        var maximised = false;
-        // F12 from anywhere: back to the pane that runs something (restored if minimised).
-        Action backToPane = null;
-        Rect PaneBounds(TerminalPane pane) =>
-            pane.IsFullScreen ? new Rect(0, 0, size.Height, size.Width)
-            : pane.IsMinimised ? new Rect(frameHeight, 0, 1, frameWidth)
-            : maximised ? new Rect(1, 0, frameHeight, size.Width)
-            : expanded ? new Rect(1, 0, frameHeight, frameWidth)
-            : new Rect(1 + divider, 0, frameHeight - divider, frameWidth);
-
+        // program it starts (vim) runs in a terminal pane window: a
+        // NativeCommandRoute sends it onto the pane's pseudo console, and the
+        // UI keeps running until it exits.
         void Edit(FileEntry entry)
         {
             if (editing is not null)
@@ -370,56 +613,14 @@ public static class LiveTreeDemo
                 return;
             }
 
-            var pane = screen.Add(new TerminalPane { ZIndex = 10, Title = "ef " + entry.Name });
-            pane.Bounds = PaneBounds(pane);
-            var paneController = new TerminalPaneController(pane);
+            var (pane, paneController, window) = NewPaneWindow("ef " + entry.Name, 0);
+            editWindow = window;
             using var paneSession = new PaneSession(term, ui, paneController);
             editing = paneSession;
-            backToPane = () =>
-            {
-                if (pane.IsMinimised)
-                {
-                    pane.IsMinimised = false;
-                    pane.Bounds = PaneBounds(pane);
-                    paneSession.Relayout();
-                }
-
-                screen.Focus.Focus(pane);
-            };
-            paneController.PrefixChanged += (s, e) => status = paneController.IsPrefixPending ? "F12: Esc leave · m minimise · z maximise · f full screen · k kill · F12 send F12" : "";
-            paneController.Command += (s, e) =>
-            {
-                switch (e.Command)
-                {
-                    case PaneCommand.Leave:
-                        screen.Focus.Focus(expanded ? fileView : view);
-                        break;
-                    case PaneCommand.Minimise:
-                        pane.IsMinimised = !pane.IsMinimised;
-                        pane.Bounds = PaneBounds(pane);
-                        paneSession.Relayout();
-                        screen.Focus.Focus(pane.IsMinimised ? (expanded ? fileView : view) : pane);
-                        break;
-                    case PaneCommand.Maximise:
-                        maximised = !maximised;
-                        pane.IsMinimised = false;
-                        pane.Bounds = PaneBounds(pane);
-                        paneSession.Relayout();
-                        break;
-                    case PaneCommand.FullScreen:
-                        pane.IsFullScreen = !pane.IsFullScreen;
-                        pane.IsMinimised = false;
-                        pane.ZIndex = pane.IsFullScreen ? 1000 : 10; // above the header and menu too
-                        pane.Bounds = PaneBounds(pane);
-                        paneSession.Relayout();
-                        break;
-                    case PaneCommand.Kill:
-                        paneSession.Kill();
-                        break;
-                }
-            };
+            paneController.Command += (s, e) => PaneCommand(paneSession, window, e.Command);
             screen.Focus.Focus(pane);
-            paneSession.Clear(); // a fresh pane: nothing of the file window under it
+            DrawFrame();
+            paneSession.Clear(); // a fresh pane: nothing of the windows that were there
             try
             {
                 var directory = session.Path.CurrentFileSystemLocation.ProviderPath;
@@ -437,10 +638,11 @@ public static class LiveTreeDemo
             finally
             {
                 editing = null;
-                backToPane = null;
-                maximised = false;
-                screen.Remove(pane);
-                screen.Focus.Focus(expanded ? fileView : view);
+                desktop.Forget(window);
+                window.Parent?.Remove(window);
+                editWindow = null;
+                screen.Focus.Focus(expanded ? fileView : view());
+                renderer.Invalidate();
                 if (files.Container is { } container)
                 {
                     _ = files.LoadAsync(container); // the file may have changed
@@ -448,49 +650,18 @@ public static class LiveTreeDemo
             }
         }
 
-        screen.KeyPressed += (s, e) =>
-        {
-            if (e.Handled)
-            {
-                return;
-            }
-
-            if (e.Key.Key == KeyCode.F12 && backToPane is { } back)
-            {
-                back();
-                e.Handled = true;
-            }
-            else if (e.Key == new KeyInput(KeyCode.Character, 'e') || e.Key == new KeyInput(KeyCode.Character, 'E'))
-            {
-                if (executing is not null)
-                {
-                    status = "a command is running: F12 goes to its pane";
-                }
-                else if (expanded && fileView.Current is { } entry)
-                {
-                    Edit(entry);
-                }
-                else
-                {
-                    status = "E: open the file window (Enter), then E edits the file under the cursor";
-                }
-
-                e.Handled = true;
-            }
-        };
-
-        // x: eXecute. The lower part of the screen becomes the user's real
-        // prompt (PSReadLine, their prompt function), in a scrolling region
-        // that runs to the last row; the tree stays visible above. Commands
-        // run in this session as the console host runs them, so programs
-        // (cmd.exe, vim.exe) get the real console. Esc on an empty line, or
-        // exit, comes back. ZTW's eXecute is persistent the same way.
+        // x: eXecute, a console window at the bottom of the desktop, full
+        // width. The prompt is drawn there by PSReadLine right after the last
+        // output and scrolls with it; a command's output and the programs
+        // PowerShell would give the console continue from where the prompt
+        // left the cursor. Esc on an empty line, or exit, returns to the
+        // tree; the window keeps its transcript until its red light closes it.
         var promptLine = new PromptLine(session);
         void Execute()
         {
             if (editing is not null)
             {
-                status = "an editor is running in a pane: finish it first (F12 goes back to it)";
+                status = "an editor is running: finish it first (F12 goes back to it)";
                 return;
             }
 
@@ -501,99 +672,54 @@ public static class LiveTreeDemo
 
             try
             {
-                session.Path.SetLocation(view.Cursor.Item.Path); // ZTW: the command line starts in the cursor's folder
+                session.Path.SetLocation(view().Cursor.Item.Path); // ZTW: the command line starts in the cursor's folder
             }
             catch (Exception ex) when (ex is RuntimeException or ArgumentException)
             {
-                status = $"could not go to {view.Cursor.Item.Path}: {ex.Message}";
+                status = $"could not go to {view().Cursor.Item.Path}: {ex.Message}";
             }
 
-            // A console in the lower two thirds: one scrolling area, full
-            // width, under a title bar. The prompt is drawn there by
-            // PSReadLine, right after the last output, and scrolls up with
-            // it; a command's output and any program it starts continue
-            // from where the prompt left the cursor.
-            var top = 1 + Math.Max(4, divider / 3);
-            var pane = screen.Add(new TerminalPane { ZIndex = 10, Title = "eXecute", IsTitleBarOnly = true, Bounds = new Rect(top, 0, size.Height - top, size.Width) });
-            var paneController = new TerminalPaneController(pane);
-            using var paneSession = new PaneSession(term, ui, paneController);
-            executing = paneSession;
-            var maximisedOutput = false;
-            Rect OutputBounds() =>
-                pane.IsFullScreen ? new Rect(0, 0, size.Height, size.Width)
-                : pane.IsMinimised ? new Rect(size.Height - 1, 0, 1, size.Width)
-                : maximisedOutput ? new Rect(1, 0, size.Height - 1, size.Width)
-                : new Rect(top, 0, size.Height - top, size.Width);
-            ScrollRegion region = null;
-            // The console's scrolling rows are the pane's interior, wherever it is.
-            void Region()
+            if (console is null)
             {
-                region?.Dispose();
-                var inside = pane.ScreenInterior;
-                region = inside.Height >= 2 ? term.SetScrollRegion(inside.Row, inside.Bottom - 1) : null;
-            }
-
-            paneController.PrefixChanged += (s, e) => status = paneController.IsPrefixPending ? "F12: Esc leave · m minimise · z maximise · f full screen · k kill · F12 send F12" : "";
-            paneController.Command += (s, e) =>
-            {
-                switch (e.Command)
+                var (pane, paneController, window) = NewPaneWindow("eXecute", Math.Max(8, (size.Height - 4) / 2));
+                consoleWindow = window;
+                console = new PaneSession(term, ui, paneController);
+                var session0 = console;
+                paneController.Command += (s, e) =>
                 {
-                    case PaneCommand.Leave:
-                        screen.Focus.Focus(view);
-                        break;
-                    case PaneCommand.Minimise:
-                        pane.IsMinimised = !pane.IsMinimised;
-                        screen.Focus.Focus(pane.IsMinimised ? view : pane); // browse while it runs; F12 comes back
-                        break;
-                    case PaneCommand.Maximise:
-                        maximisedOutput = !maximisedOutput;
-                        pane.IsMinimised = false;
-                        break;
-                    case PaneCommand.FullScreen:
-                        pane.IsFullScreen = !pane.IsFullScreen;
-                        pane.IsMinimised = false;
-                        pane.ZIndex = pane.IsFullScreen ? 1000 : 10;
-                        break;
-                    case PaneCommand.Kill:
-                        paneSession.Kill();
-                        return;
-                }
-
-                pane.Bounds = OutputBounds();
-                Region();
-                paneSession.Relayout();
-            };
-            backToPane = () =>
-            {
-                if (pane.IsMinimised)
-                {
-                    pane.IsMinimised = false;
-                    pane.Bounds = OutputBounds();
+                    PaneCommand(session0, window, e.Command);
                     Region();
-                    paneSession.Relayout();
-                }
+                };
+                DrawFrame();
+                console.Clear(); // the console starts empty (the UI drew there before)
+            }
 
-                screen.Focus.Focus(pane);
-            };
-            DrawFrame();
-            paneSession.Clear(); // the console starts empty (the UI drew there before)
+            desktop.Restore(consoleWindow);
+            // Session scopes close in reverse order: give back the mouse and
+            // the hidden cursor before the scroll region opens (a frame may open it).
             mouse.Dispose();
             hidden.Dispose();
+            prompting = true;
+            menu.IsVisible = false; // the console reaches the last row, as PSReadLine's scrolling assumes (with the taskbar on top)
+            DrawFrame();
             Region();
+            var paneSession = console;
             // Programs PowerShell would give the console (cmd.exe, vim.exe,
             // also from scripts) run in the pane; captured ones run as usual.
             using var route = NativeCommandRoute.Into(session, (program, arguments) =>
             {
-                screen.Focus.Focus(pane);
+                screen.Focus.Focus(paneSession.Pane);
                 try
                 {
                     return paneSession.Run(program, arguments, session.Path.CurrentFileSystemLocation.ProviderPath);
                 }
                 finally
                 {
-                    if (pane.IsMinimised)
+                    if (consoleWindow.IsMinimised)
                     {
-                        backToPane(); // it finished while minimised: show how it ended
+                        desktop.Restore(consoleWindow); // it finished while minimised: show how it ended
+                        paneSession.Relayout();
+                        Region();
                     }
 
                     DrawFrame();
@@ -626,13 +752,17 @@ public static class LiveTreeDemo
                         break;
                     }
 
-                    promptLine.Run(line, paneSession.Write, paneSession.Columns);
+                    consoleWindow.State = ProgressState.Indeterminate;
+                    consoleWindow.IsFinished = false;
+                    var ok = promptLine.Run(line, paneSession.Write, paneSession.Columns);
+                    consoleWindow.State = ok ? ProgressState.Hidden : ProgressState.Error;
+                    consoleWindow.IsFinished = !ok;
 
                     // $PWD → the tree (rule 4: both ways).
                     var pwd = session.Path.CurrentLocation.Path.TrimEnd('\\', '/');
-                    if (model.Rows.FirstOrDefault(n => string.Equals(n.Item.Path.TrimEnd('\\', '/'), pwd, StringComparison.OrdinalIgnoreCase)) is { } here)
+                    if (active.Model.Rows.FirstOrDefault(n => string.Equals(n.Item.Path.TrimEnd('\\', '/'), pwd, StringComparison.OrdinalIgnoreCase)) is { } here)
                     {
-                        view.MoveTo(here);
+                        view().MoveTo(here);
                     }
 
                     DrawFrame();
@@ -640,67 +770,131 @@ public static class LiveTreeDemo
             }
             finally
             {
-                executing = null;
-                backToPane = null;
+                prompting = false;
                 region?.Dispose();
-                screen.Remove(pane);
+                region = null;
+                menu.IsVisible = true;
                 hidden = term.HideCursor();
-                mouse = term.EnableMouse();
-                screen.Focus.Focus(view);
+                mouse = term.EnableMouse(MouseTracking.Drag);
+                screen.Focus.Focus(view());
                 renderer.Invalidate();
             }
         }
+
         screen.KeyPressed += (s, e) =>
         {
-            if (!e.Handled && (e.Key == new KeyInput(KeyCode.Character, 'x') || e.Key == new KeyInput(KeyCode.Character, 'X')))
+            if (e.Handled)
             {
+                return;
+            }
+
+            if (e.Key.Key == KeyCode.F12 && (editWindow ?? consoleWindow) is not null)
+            {
+                BackToPane();
                 e.Handled = true;
-                if (executing is not null)
+            }
+            else if (e.Key == new KeyInput(KeyCode.Character, 'e') || e.Key == new KeyInput(KeyCode.Character, 'E'))
+            {
+                if (prompting)
                 {
-                    status = "a command is running: F12 goes to its pane";
+                    status = "a command is running: F12 goes to its window";
+                }
+                else if (expanded && fileView.Current is { } entry)
+                {
+                    Guarded("Edit", () => Edit(entry));
                 }
                 else
                 {
-                    Execute();
+                    status = "E: open the file window (Enter), then E edits the file under the cursor";
+                }
+
+                e.Handled = true;
+            }
+            else if (e.Key == new KeyInput(KeyCode.Character, 'x') || e.Key == new KeyInput(KeyCode.Character, 'X'))
+            {
+                e.Handled = true;
+                if (prompting)
+                {
+                    status = "a command is running: F12 goes to its window";
+                }
+                else
+                {
+                    Guarded("eXecute", Execute);
                 }
             }
         };
 
+        // A command that fails says so (status line, and the whole exception
+        // in $env:PWRZTREE_DEBUG if set) and the UI carries on.
+        void Guarded(string what, Action action)
+        {
+            try
+            {
+                action();
+            }
+            catch (Exception ex)
+            {
+                status = $"{what} failed: {ex.GetBaseException().Message}";
+                if (Environment.GetEnvironmentVariable("PWRZTREE_DEBUG") is { } log)
+                {
+                    System.IO.File.AppendAllText(log, $"{what}: {ex}{Environment.NewLine}");
+                }
+
+                region?.Dispose();
+                region = null;
+            }
+        }
+
         void DrawFrame()
         {
             var current = expanded ? fileView.Current : null;
-            panel.Lines = sections.For(view.Cursor, model, files, current);
-            header.Path = current?.Path ?? view.Cursor.Item.Path;
-            header.Right = DateTime.Now.ToString("yyyy-MM-dd h:mm:sstt", System.Globalization.CultureInfo.InvariantCulture).ToLowerInvariant();
-            frame.Counter = $"{view.CursorIndex + 1}/{model.Rows.Count}";
-            frame.Cursor = view.CursorIndex;
-            frame.Top = view.Top;
-            frame.Total = model.Rows.Count;
-            // The sort label (n: by name, ascending) on the divider, the ordinal on the bottom border.
-            fileFrame.Counter = files.Descending ? files.Sort.ToString()[..1] : files.Sort.ToString()[..1].ToLowerInvariant();
-            // ZTW: "2 34/91", the tagged count first when there is one.
+            var treeView = view();
+            panel.Lines = sections.For(treeView.Cursor, active.Model, files, current);
+            treeWindow.Title = current?.Path ?? treeView.Cursor.Item.Path;
+            // The tree's ordinal, then the files': ZTW's "2 34/91", the tagged
+            // count first when there is one, after the sort (n: by name, ascending).
             var taggedHere = files.TaggedCount;
-            fileFrame.BottomLabel = files.Entries.Count > 0 ? $"{(taggedHere > 0 ? taggedHere + " " : "")}{fileView.Cursor + 1}/{files.Entries.Count}" : "";
-            fileFrame.Cursor = fileView.Cursor;
-            fileFrame.Top = fileView.Top;
-            fileFrame.Total = expanded ? files.Entries.Count : 0;
-            var message = (live.IsBusy ? "working · " : "") + status;
+            var sort = files.Descending ? files.Sort.ToString()[..1] : files.Sort.ToString()[..1].ToLowerInvariant();
+            var filesStatus = files.Entries.Count > 0 ? $"{sort} {(taggedHere > 0 ? taggedHere + " " : "")}{fileView.Cursor + 1}/{files.Entries.Count}" : sort;
+            treeWindow.Status = expanded ? filesStatus : $"{treeView.CursorIndex + 1}/{active.Model.Rows.Count} · {filesStatus}";
+            desktop.TaskBar.Right = DateTime.Now.ToString("ddd h:mm tt", System.Globalization.CultureInfo.InvariantCulture);
+            foreach (var (paneSession, window) in new[] { (editing, editWindow), (console, consoleWindow) })
+            {
+                if (paneSession is not null && window is not null)
+                {
+                    window.Title = paneSession.Pane.Title;
+                    if (paneSession.IsRunning)
+                    {
+                        window.State = paneSession.Pane.Progress is ProgressState.Hidden ? ProgressState.Indeterminate : paneSession.Pane.Progress;
+                        window.Percent = paneSession.Pane.Progress is ProgressState.Normal ? paneSession.Pane.ProgressPercent : null;
+                        window.IsFinished = false;
+                    }
+                }
+            }
+
+            var message = (active.Live.IsBusy ? "working · " : "") + status;
             menu.Lines = expanded
                 ?
                 [
                     new("FILE", ["&Edit", "{Alt+F} Format", "&Invert", "&Jobs", "&Tag", "&Untag", "e&Xecute", "&Quit"]),
-                    new("COMMANDS", ["{Ctrl+click} Open"]),
+                    new("COMMANDS", ["{Ctrl+click} Open", "{F12} Window"]),
                     message.Length > 0 ? new("", [message]) : new("", ["{◄─┘} Tree", "{Esc} Tree"]),
                 ]
                 :
                 [
-                    new("TREE", ["&Copy to dst", "&Slow copy", "&Delete", "&Jobs", "&Tag", "&Untag", "e&Xecute", "&Quit"]),
+                    new("TREE", ["&Log", "&Copy to dst", "&Slow copy", "&Delete", "&Jobs", "&Tag", "&Untag", "e&Xecute", "&Quit"]),
                     new("COMMANDS", ["{+} Log", "{*} Branch", "{-} Release", "{Shift+F10} Menu", "{Ctrl+click} Open"]),
                     message.Length > 0 ? new("", [message]) : new("", ["{◄─┘} File", "{Tab} Sibling", "{Esc} Quit"]),
                 ];
             surface.Clear();
             screen.Render(surface);
             renderer.Render(surface);
+
+            // A dragged border, a minimised or full-screen window: the panes follow their windows.
+            if (editing?.FollowBounds() is true || console?.FollowBounds() is true)
+            {
+                Region();
+            }
 
             // One prompt per idle frame (50-120 ms each), then come back.
             if (prompts.RenderNext())
@@ -712,17 +906,20 @@ public static class LiveTreeDemo
         ui.Idle += (s, e) => DrawFrame();
 
         // Spinners turn while a job runs.
-        using var spinner = new Timer(_ => ui.Post(() => { if (live.IsBusy) { view.Frame++; } }), null, 120, 120);
+        using var spinner = new Timer(_ => ui.Post(() => { if (active?.Live.IsBusy is true) { view().Frame++; } }), null, 120, 120);
 
+        // The sandbox's drive is logged first, rooted at the sandbox.
+        var sandboxDrive = session.Path.GetResolvedPSPathFromPSPath(sandbox).First().Drive;
+        Log(sandboxDrive, sandbox);
         ui.Post(async () =>
         {
-            await model.LogBranchAsync(model.Root);
-            if (select.Length > 0 && model.Rows.FirstOrDefault(n => n.Item.Path.Equals(System.IO.Path.Combine(sandbox, select), StringComparison.OrdinalIgnoreCase)) is { } start)
+            await active.Model.LogBranchAsync(active.Model.Root);
+            if (select.Length > 0 && active.Model.Rows.FirstOrDefault(n => n.Item.Path.Equals(System.IO.Path.Combine(sandbox, select), StringComparison.OrdinalIgnoreCase)) is { } start)
             {
-                view.MoveTo(start);
+                view().MoveTo(start);
             }
 
-            await files.LoadAsync(view.Cursor.Item.Path);
+            await files.LoadAsync(view().Cursor.Item.Path);
             var patterns = tag.Select(t => new WildcardPattern(t, WildcardOptions.IgnoreCase)).ToList();
             files.SetTagged(files.Entries.Where(f => patterns.Any(p => p.IsMatch(f.Name))), true);
             if (expand)
@@ -735,7 +932,7 @@ public static class LiveTreeDemo
                 ui.Post(Execute);
             }
         });
-        // The clock in the header.
+        // The clock in the taskbar.
         using var clock = new Timer(_ => ui.Post(() => { }), null, 1000, 1000);
         using var stop = new CancellationTokenSource();
         var reader = Task.Run(async () =>
@@ -743,10 +940,15 @@ public static class LiveTreeDemo
             while (!stop.IsCancellationRequested)
             {
                 var input = await term.ReadInputAsync(stop.Token);
-                if (input is KeyInput { Key: KeyCode.Character, Character: 'c', Modifiers: KeyModifiers.Control } && promptLine.IsRunning && executing is { IsRunning: false })
+                if (input is KeyInput { Key: KeyCode.Character, Character: 'c', Modifiers: KeyModifiers.Control } && promptLine.IsRunning && console is { IsRunning: false })
                 {
                     promptLine.Stop(); // Ctrl-C stops the command; the UI thread is busy running it
                     continue;
+                }
+
+                if (Environment.GetEnvironmentVariable("PWRZTREE_INPUT_LOG") is { } inputLog)
+                {
+                    System.IO.File.AppendAllText(inputLog, $"{DateTime.Now:HH:mm:ss.fff} {input}{Environment.NewLine}");
                 }
 
                 ui.Post(() => screen.Dispatch(input));
@@ -759,6 +961,12 @@ public static class LiveTreeDemo
         }
         finally
         {
+            CloseConsole();
+            foreach (var drive in drives)
+            {
+                drive.Live.Dispose();
+            }
+
             mouse.Dispose();
             hidden.Dispose();
         }
@@ -770,7 +978,7 @@ public static class LiveTreeDemo
 '@
 
 try {
-    [LiveTreeDemo]::Run($ExecutionContext.SessionState, (Resolve-Path $Sandbox).ProviderPath, $Select, $Expand.IsPresent, $Tag, $Execute.IsPresent)
+    [LiveTreeDemo]::Run($ExecutionContext.SessionState, (Resolve-Path $Sandbox).ProviderPath, $Select, $Expand.IsPresent, $Tag, $Execute.IsPresent, $TaskBar)
 }
 finally {
     Get-Job | Remove-Job -Force -ErrorAction SilentlyContinue

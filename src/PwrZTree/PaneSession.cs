@@ -43,7 +43,8 @@ public sealed class PaneSession : IDisposable
         _ui = ui ?? throw new ArgumentNullException(nameof(ui));
         _controller = controller ?? throw new ArgumentNullException(nameof(controller));
         var area = Viewport();
-        _proxy = new ViewportProxy(area.Row, area.Column, area.Height, area.Width);
+        // Before its first layout a pane has no size yet: start at one cell; FollowBounds and Run set the real one.
+        _proxy = new ViewportProxy(Math.Max(0, area.Row), Math.Max(0, area.Column), Math.Max(1, area.Height), Math.Max(1, area.Width));
         _proxy.Changed += (_, _) => ShowState();
         controller.ProgramInput += OnInput;
         Pane.GotFocus += (_, _) => FocusChanged(true);
@@ -234,6 +235,24 @@ public sealed class PaneSession : IDisposable
 
             program.Resize(_proxy.Columns, _proxy.Rows);
         }
+    }
+
+    /// <summary>
+    /// Call after the UI laid out (each frame): when the pane's window was
+    /// resized (a border dragged, a window minimised beside it), the program
+    /// gets the new size and the pane is redrawn. Returns whether it changed.
+    /// </summary>
+    public bool FollowBounds()
+    {
+        var area = Viewport();
+        if (Pane.IsMinimised || !Pane.IsEffectivelyVisible || area.IsEmpty
+            || (area.Row == _proxy.Top && area.Column == _proxy.Left && area.Height == _proxy.Rows && area.Width == _proxy.Columns))
+        {
+            return false;
+        }
+
+        Relayout();
+        return true;
     }
 
     /// <summary>Ends the running program.</summary>

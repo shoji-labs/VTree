@@ -111,9 +111,13 @@ public class Element
     public event EventHandler? LostFocus;
 
     /// <summary>Adds a child at the end of the document order.</summary>
-    public T Add<T>(T child) where T : Element
+    public T Add<T>(T child) where T : Element => Insert(_children.Count, child);
+
+    /// <summary>Adds a child at <paramref name="index"/> in the document order.</summary>
+    public T Insert<T>(int index, T child) where T : Element
     {
         ArgumentNullException.ThrowIfNull(child);
+        ArgumentOutOfRangeException.ThrowIfNegative(index);
         Screen?.UiThread.VerifyAccess();
         if (child.Parent is not null)
         {
@@ -125,7 +129,7 @@ public class Element
             throw new InvalidOperationException("A Screen is always the root.");
         }
 
-        _children.Add(child);
+        _children.Insert(Math.Min(index, _children.Count), child);
         child.Parent = this;
         return child;
     }

@@ -1579,48 +1579,103 @@ Not built yet:
 - scrolling back through the pane's history with the wheel;
 - the current item as a variable.
 
-## Windows and the taskbar (requirement, 2026-10-16)
+## Windows and the taskbar (built 2026-10-16)
 
-User: "We need a full windowing system, and a 'MacOS' style BAR of active
-'jobs/apps' by default shows in the top, but we should configure this for
-bottom-center, or bottom-right (like Windows 7)". And: "the 'Log' command
-of ZTreeWin should create an entry in the TaskBar".
+User:
+- "We need a full windowing system, and a 'MacOS' style BAR of active
+  'jobs/apps' by default shows in the top, but we should configure this for
+  bottom-center, or bottom-right (like Windows 7)";
+- "windows must have small buttons to close and minimize, and the borders
+  inside the terminal must be resizable, but windows cannot be moved, only
+  the internal borders can be resized"; "Use MacOS style"; "And a button for
+  'fullscreen' for each window";
+- "every Log PSDrive must have a context pop up menu of the running jobs,
+  each menu item represents a job and each menu item has a progress and
+  state indication ... if my build is red the menu item must represent the
+  failed build";
+- "The Log command should display the Get-PSDrive results. ViewModel must
+  point to the psdrive object";
+- "The env: should use listview, but registry can still use a TreeView.
+  variables and functions can use a TreeView".
 
-Direction (to design in its own PR):
-- **Windows.** The tree, the file window, the panel, terminal panes and
-  job views are windows that can be moved, resized, minimised, maximised,
-  made full screen and focused. `TerminalPane`'s modes (minimise, maximise,
-  full screen) and its F12 prefix are the first of these. The element tree
-  and routed input already give z-order, hit testing and focus.
-- **The taskbar** lists what runs and what is open:
-  - terminal panes (a build, an editor);
-  - PowerShell jobs (`Get-Job`: copies, moves, deletes, the user's own);
-  - long reads such as **Log** (ZTW `L` / `+` / `*`, logging a branch).
-  Each entry has its state and progress (the same colours as OSC 9;4:
-  running, red, orange, green). Clicking an entry, or a key, brings the
-  window back.
-  - **Position is configurable:** top by default (macOS menu bar or Dock
-    style); bottom-centre; bottom-right (like Windows 7). It replaces the
-    "jobs strip" of "Jobs in the UI".
-  - **Every logged PSDrive is a taskbar entry** (user: "every Log PSDrive
-    must have a context pop up menu of the running jobs, each menu item
-    represents a job and each menu item has a progress and state
-    indication").
-    - Opening the entry (click, or its key) pops up a `ContextMenu` with one
-      item per job working on that drive: the Log reading it, copies, moves
-      and builds started there.
-    - Each item shows the job's name, its progress (the eighths bar or the
-      spinner of "Status marks") and its state in the OSC 9;4 colours.
-      **A failed job is shown as failed** (user: "if my build is red the
-      menu item must represent the failed build"): red, with its error,
-      until acknowledged.
-    - Choosing an item brings its window back (its terminal pane, or the
-      job's view, with drill-in to its streams).
-    - The entry itself shows the drive's overall state: the most severe of
-      its jobs (failed > warnings > running > done).
-- The taskbar is the single list of running work, so "Nothing happens
-  silently" holds: a minimised build, a Log of a large branch and a
-  background copy are all always visible there.
+The Widgets parts (`src/PwrZTree.Widgets/Windows`):
+
+| Part | Does |
+|---|---|
+| `Window` | **macOS title bar:** three lights on the left (red close, yellow minimise, green full screen); coloured on the active window (`IsFocusWithin`), grey otherwise; the title centred, a `Status` on the right. The content fills the rest. A click on a light raises `Command`; the window only asks. `TaskTitle` is its short name on the taskbar. `State`, `Percent` and `IsFinished` feed its taskbar entry. |
+| `SplitContainer` | **Tiling.** Children side by side (`Columns`) or stacked (`Rows`), a one-cell border between neighbours. **Windows cannot be moved; the borders are dragged with the mouse:** a press on a border captures it, moves resize the two neighbours, never below `MinimumSize`. A child sized 0 takes what is left; when every child is sized, sizes scale to the space. A hidden child gives its space away. `Insert` and `PreferredSize` let a window return to its exact tile. |
+| `TaskBar` | **One row.** `Position`: `Top` (the default, macOS: entries on the left, the clock on the right), `BottomCenter` (Dock), `BottomRight` (Windows 7). Each entry has a light in the OSC 9;4 colours (running cyan, failed red, warnings yellow, done green, idle white), its title, an eighths bar for a known percent (`…` when unknown), and `▾` when it has a `Menu`. Clicking an entry raises `Activated`, or opens its menu. |
+| `Desktop` | The screen: the taskbar (top or bottom row), `Root` (the tiles) and a `Footer` (ZTW's command menu). It carries out the lights: **minimise** (hidden, entry dimmed, focus moves on), **restore** from the taskbar, **full screen** (the window leaves its tile for the whole screen and goes back to the same index and size, focus kept), **close** (asked of the host with `CloseRequested`; unhandled, it minimises, as on macOS). Its entries are its windows' plus `MoreEntries` (the logged drives). |
+| `MenuItem.Light` / `Detail` | A state light before the label and text on the right: a job's state and progress in a drive's menu. |
+| `Element.Insert` | A child at an index (for a window coming back from full screen). |
+
+**The demo** (`tools\Show-LiveTree.ps1`, `-TaskBar Top|BottomCenter|BottomRight`):
+- **The layout:** the taskbar; the **Directory window** and Info on its
+  right; the command menu in the footer. Mouse reporting is `Drag`, so
+  borders can be dragged.
+- **The file window is a control inside the Directory window, not a window
+  of its own** (user: "it must be a control inside the directory window,
+  it can be resized, but not closed"). The Directory window's content is a
+  `SplitContainer`: the active drive's tree above, the file list below. The
+  border between them is dragged like any other, but the file list has no
+  title bar, lights or taskbar entry. Expanding (Enter on a folder) hides
+  the tree half. The window's status shows both ordinals
+  (`4/15 · n 1/9`).
+- **Log (`L`):** the session's drives, `Get-PSDrive`, in a menu. Each item's
+  view model is the `PSDriveInfo` itself, with its `Free` (an ETS property
+  of the PSObject) as detail. Choosing one logs it: a `LoggedDrive`
+  (`PSDriveInfo`, its own `TreeModel`, `TreeView`, `TreeController`,
+  `LiveTree`, `Operations` and jobs). The Tree window shows the active one.
+- **Every logged drive is a taskbar entry (`C: ▾`):**
+  - it is lit by its most severe job (failed > warnings > running > done);
+  - its menu is "Tree of C:" (switch to it), then one item per job with a
+    light and its progress or state (`▅ 62%`, `failed`, `warnings`,
+    `done`), so a failed build is red;
+  - choosing a job shows its state (and first error) in the status line.
+- **Drives shown as a list:** `Env:` (a `listProviders` set, data). Its
+  items fill the Files window and there is no tree. Registry, `Variable:`
+  and `Function:` keep the tree.
+- **E and x are windows** at the bottom of the desktop, full width (a
+  frameless `TerminalPane` inside a `Window`):
+  - their F12 commands map to the window: minimise, full screen (z or f);
+  - the red light kills the editor, or closes the console (not while its
+    prompt is open);
+  - the eXecute console stays after Esc, keeping its transcript, until its
+    red light;
+  - the command menu (the footer) is hidden while the prompt is open, so
+    the console reaches the last row.
+- **The panes follow their windows:** after each frame,
+  `PaneSession.FollowBounds` notices a resized, moved or full-screen window
+  and gives the program the new size; the console's scroll region follows.
+- `Guarded` catches a failing command: status line, and the full exception
+  in `$env:PWRZTREE_DEBUG`.
+
+Gotchas:
+- **Session scopes close in reverse order.** A frame drawn just before the
+  prompt opened the scroll region (the console was resized), and closing
+  the mouse scope after it threw; then the alternate screen failed to
+  close, hiding the first error. Give the mouse and hidden-cursor scopes
+  back *before* drawing.
+- **A `PaneSession` created before the first layout has a 0-row pane**: the
+  proxy starts at one cell, and `FollowBounds` or `Run` set the real size.
+- `Env:` lists the user's environment (including secret names): no
+  screenshots of it in PRs.
+- **While the eXecute prompt is open, the mouse is off** (PSReadLine reads
+  the keyboard; mouse reports would arrive as typed text). Clicks and drags
+  work again after Esc. To fix: read mouse events alongside PSReadLine.
+- **Never test with the user's real mouse.** A probe that moved the cursor
+  and clicked (`SetCursorPos`, `mouse_event`) hit another application
+  because the Windows Terminal window had not come to the front, and its
+  screenshot captured that application. Test through wmux, typing SGR
+  mouse reports as text, and ask the user to confirm in their terminal,
+  with `$env:PWRZTREE_INPUT_LOG` set if needed.
+
+Not built yet:
+- **jobs as their own taskbar entries** (each with a window that drills
+  into its streams);
+- keyboard resizing of borders, and keyboard switching between windows;
+- the InfoPanel's own frame inside the Info window (a double border);
+- the clock's format, a setting.
 ## Output region: VT scrolling margins (researched 2026-10-14)
 
 Command output in session mode goes into a **scrollable region** of the

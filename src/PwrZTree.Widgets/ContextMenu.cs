@@ -13,6 +13,15 @@ public sealed record MenuItem(string Label, Action? Invoke = null)
     /// <summary>Whether it can be chosen (shown dimmed otherwise).</summary>
     public bool IsEnabled { get; init; } = true;
 
+    /// <summary>
+    /// A state light before the label, in this colour (a job's state: running,
+    /// failed red, warnings, done green), or none.
+    /// </summary>
+    public Color? Light { get; init; }
+
+    /// <summary>Text at the right of the item (a job's progress: "▅ 62%", "failed").</summary>
+    public string? Detail { get; init; }
+
     /// <summary>Whether this is a separator line.</summary>
     public bool IsSeparator => Label.Length == 0;
 
@@ -78,9 +87,11 @@ public sealed class ContextMenu : Element
     /// <summary>Width and height including the frame.</summary>
     public (int Height, int Width) Measure()
     {
-        var label = Items.Count == 0 ? 0 : Items.Max(i => i.Label.Length);
+        var label = Items.Count == 0 ? 0 : Items.Max(i => TextCells.Width(i.Label));
         var key = Items.Any(i => i.Key is not null) ? 2 : 0;
-        return (Items.Count + 2, label + key + 4);
+        var light = Items.Any(i => i.Light is not null) ? 2 : 0;
+        var detail = Items.Count == 0 ? 0 : Items.Max(i => i.Detail is { } d ? TextCells.Width(d) + 2 : 0);
+        return (Items.Count + 2, light + label + detail + key + 4);
     }
 
     /// <summary>
@@ -155,7 +166,24 @@ public sealed class ContextMenu : Element
             var style = i == Selected ? Colors.Selected : item.IsEnabled ? Colors.Normal : Colors.Disabled;
             canvas.Write(row, 0, "│", Colors.Normal);
             canvas.Fill(new Rect(row, 1, 1, width - 2), ' ', style);
-            canvas.Write(row, 2, item.Label, style);
+            var labelColumn = 2;
+            if (Items.Any(x => x.Light is not null))
+            {
+                if (item.Light is { } light)
+                {
+                    canvas.Write(row, 2, "●", style with { Foreground = light });
+                }
+
+                labelColumn = 4;
+            }
+
+            canvas.Write(row, labelColumn, item.Label, style);
+            if (item.Detail is { } detail)
+            {
+                var keyRoom = Items.Any(x => x.Key is not null) ? 2 : 0;
+                canvas.Write(row, width - 2 - keyRoom - TextCells.Width(detail), detail, style);
+            }
+
             if (item.Key is { } key)
             {
                 canvas.Write(row, width - 3, key.ToString(), style);

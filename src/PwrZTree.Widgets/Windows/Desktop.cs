@@ -1,0 +1,251 @@
+using PwrZTree.Terminal;
+
+namespace PwrZTree.Widgets;
+
+/// <summary>
+/// The whole screen as a desktop (CLAUDE.md, "Windows and the taskbar"):
+/// a <see cref="TaskBar"/> (top by default, macOS style; or bottom-centre,
+/// or bottom-right), tiled windows in a <see cref="SplitContainer"/>
+/// (borders resizable, windows not movable), and an optional footer (ZTW's
+/// command menu). It carries out the windows' title bar buttons: minimise
+/// to the taskbar, full screen and back, and close (asked of the host).
+/// </summary>
+public sealed class Desktop : Element
+{
+    private readonly List<Window> _windows = [];
+    private readonly Dictionary<Window, TaskBarEntry> _entries = [];
+    private readonly Dictionary<Window, (SplitContainer Parent, int Index, int Size)> _fullScreen = [];
+
+    /// <summary>A desktop tiling its windows in <paramref name="root"/>.</summary>
+    public Desktop(SplitContainer root)
+    {
+        Root = Add(root ?? throw new ArgumentNullException(nameof(root)));
+        TaskBar = Add(new TaskBar());
+        TaskBar.Activated += (_, e) =>
+        {
+            if (e.Entry.Tag is Window window)
+            {
+                Restore(window);
+            }
+        };
+    }
+
+    /// <summary>The tiled windows.</summary>
+    public SplitContainer Root { get; }
+
+    /// <summary>The taskbar.</summary>
+    public TaskBar TaskBar { get; }
+
+    /// <summary>Where the taskbar sits.</summary>
+    public TaskBarPosition BarPosition
+    {
+        get => TaskBar.Position;
+        set => TaskBar.Position = value;
+    }
+
+    /// <summary>Rows under the windows (and above a bottom taskbar): ZTW's command menu.</summary>
+    public Element? Footer { get; set; }
+
+    /// <summary>How many rows <see cref="Footer"/> takes.</summary>
+    public int FooterRows { get; set; }
+
+    /// <summary>
+    /// More taskbar entries after the windows' (jobs, logged drives), asked
+    /// for each frame.
+    /// </summary>
+    public Func<IEnumerable<TaskBarEntry>>? MoreEntries { get; set; }
+
+    /// <summary>
+    /// The red light was clicked. The handler decides (stop a program, hide a
+    /// window); unhandled, the window is minimised, as closing a window on
+    /// macOS leaves its application in the Dock.
+    /// </summary>
+    public event EventHandler<WindowCommandEventArgs>? CloseRequested;
+
+    /// <summary>The windows this desktop manages, in order.</summary>
+    public IReadOnlyList<Window> Windows => _windows;
+
+    /// <summary>Manages <paramref name="window"/> (already placed in <see cref="Root"/> or a split inside it).</summary>
+    public Window Track(Window window)
+    {
+        ArgumentNullException.ThrowIfNull(window);
+        if (!_windows.Contains(window))
+        {
+            _windows.Add(window);
+            _entries[window] = new TaskBarEntry(window.Title) { Tag = window };
+            window.Command += OnCommand;
+        }
+
+        return window;
+    }
+
+    /// <summary>Stops managing <paramref name="window"/> (it is being closed); the host removes it from its split.</summary>
+    public void Forget(Window window)
+    {
+        ArgumentNullException.ThrowIfNull(window);
+        if (_fullScreen.ContainsKey(window))
+        {
+            ToggleFullScreen(window);
+        }
+
+        window.Command -= OnCommand;
+        _windows.Remove(window);
+        _entries.Remove(window);
+    }
+
+    /// <summary>To the taskbar: hidden, its tile's space given to its neighbours.</summary>
+    public void Minimise(Window window)
+    {
+        ArgumentNullException.ThrowIfNull(window);
+        if (_fullScreen.ContainsKey(window))
+        {
+            ToggleFullScreen(window);
+        }
+
+        var hadFocus = window.IsFocusWithin;
+        window.IsMinimised = true;
+        window.IsVisible = false;
+        if (hadFocus)
+        {
+            FocusAnother(window);
+        }
+    }
+
+    /// <summary>Back from the taskbar (or just to the front), focused.</summary>
+    public void Restore(Window window)
+    {
+        ArgumentNullException.ThrowIfNull(window);
+        window.IsMinimised = false;
+        window.IsVisible = true;
+        Focus(window);
+    }
+
+    /// <summary>The whole screen, or back to its tile.</summary>
+    public void ToggleFullScreen(Window window)
+    {
+        ArgumentNullException.ThrowIfNull(window);
+        var hadFocus = Screen?.Focus.Focused;
+        if (_fullScreen.Remove(window, out var place))
+        {
+            Remove(window);
+            place.Parent.Insert(place.Index, window, place.Size);
+            window.IsFullScreen = false;
+            window.ZIndex = 0;
+        }
+        else if (window.Parent is SplitContainer parent)
+        {
+            var index = parent.Children.ToList().IndexOf(window);
+            _fullScreen[window] = (parent, index, parent.PreferredSize(window));
+            parent.Remove(window);
+            Add(window);
+            window.IsFullScreen = true;
+            window.IsMinimised = false;
+            window.IsVisible = true;
+            window.ZIndex = int.MaxValue - 1; // above everything but menus
+        }
+
+        if (hadFocus is not null && hadFocus.IsDescendantOf(window) && Screen is { } screen)
+        {
+            screen.Focus.Focus(hadFocus); // moving the window lost it
+        }
+    }
+
+    /// <summary>Focuses the first focusable element of <paramref name="window"/>.</summary>
+    public void Focus(Window window)
+    {
+        ArgumentNullException.ThrowIfNull(window);
+        if (Screen is { } screen && FirstFocusable(window) is { } target)
+        {
+            screen.Focus.Focus(target);
+        }
+    }
+
+    /// <inheritdoc/>
+    public override void Render(Canvas canvas)
+    {
+        var bottomBar = BarPosition != TaskBarPosition.Top;
+        var top = bottomBar ? 0 : 1;
+        var footer = Footer is { IsVisible: true } ? FooterRows : 0;
+        var height = Math.Max(0, canvas.Height - 1 - footer);
+        TaskBar.Bounds = new Rect(bottomBar ? canvas.Height - 1 : 0, 0, 1, canvas.Width);
+        Root.Bounds = new Rect(top, 0, height, canvas.Width);
+        if (Footer is not null)
+        {
+            if (Footer.Parent is null)
+            {
+                Add(Footer);
+            }
+
+            Footer.Bounds = new Rect(top + height, 0, footer, canvas.Width);
+        }
+
+        foreach (var window in _fullScreen.Keys)
+        {
+            window.Bounds = new Rect(0, 0, canvas.Height, canvas.Width);
+        }
+
+        TaskBar.Entries.Clear();
+        foreach (var window in _windows)
+        {
+            var entry = _entries[window];
+            entry.Title = window.TaskTitle ?? window.Title;
+            entry.IsMinimised = window.IsMinimised;
+            entry.State = window.State;
+            entry.Percent = window.Percent;
+            entry.IsFinished = window.IsFinished;
+            TaskBar.Entries.Add(entry);
+        }
+
+        foreach (var more in MoreEntries?.Invoke() ?? [])
+        {
+            TaskBar.Entries.Add(more);
+        }
+    }
+
+    private void OnCommand(object? sender, WindowCommandEventArgs e)
+    {
+        var window = (Window)sender!;
+        switch (e.Command)
+        {
+            case WindowCommand.Minimise:
+                Minimise(window);
+                break;
+            case WindowCommand.FullScreen:
+                ToggleFullScreen(window);
+                break;
+            case WindowCommand.Close when CloseRequested is { } handler:
+                handler(window, e);
+                break;
+            case WindowCommand.Close:
+                Minimise(window);
+                break;
+        }
+    }
+
+    private void FocusAnother(Window except)
+    {
+        var next = _windows.FirstOrDefault(w => w != except && w.IsVisible && !w.IsMinimised && FirstFocusable(w) is not null);
+        if (next is not null)
+        {
+            Focus(next);
+        }
+    }
+
+    private static Element? FirstFocusable(Element element)
+    {
+        if (element.IsFocusable && element.IsVisible)
+        {
+            return element;
+        }
+
+        foreach (var child in element.Children)
+        {
+            if (child.IsVisible && FirstFocusable(child) is { } found)
+            {
+                return found;
+            }
+        }
+
+        return null;
+    }
+}
