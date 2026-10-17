@@ -14,8 +14,11 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        # PwrZTree must work on every platform pwsh 7 runs on.
-        os: [windows-latest, ubuntu-latest, macos-latest]
+        # PwrZTree must work on every platform pwsh 7 runs on. macOS runs on
+        # pushes to main only: the repo is private, so Actions minutes come
+        # from the plan's quota, and a macOS minute costs ten Linux minutes
+        # (it used most of October's quota). Pull requests run Windows and Linux.
+        os: ${{ github.event_name == 'pull_request' && fromJSON('["windows-latest", "ubuntu-latest"]') || fromJSON('["windows-latest", "ubuntu-latest", "macos-latest"]') }}
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4

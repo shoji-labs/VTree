@@ -2342,7 +2342,14 @@ dotnet test                       # all rules, including the Vt-only escape chec
 .\tools\Test-TerminalLibrary.ps1  # smoke test in a real terminal (build first)
 ```
 
-CI (`.github/workflows/ci.yml`) builds and tests on Windows, Ubuntu and macOS.
+CI (`.github/workflows/ci.yml`) builds and tests on Windows and Ubuntu for
+pull requests, and also on macOS for pushes to `main` (user, 2026-10-16).
+**Why:** the repo is private, so Actions minutes come from the plan's
+2,000-minute quota, and a macOS minute counts as ten (Windows as two).
+PwrZTree's macOS runs used most of October's quota, and GitHub then
+refused to start any job ("payments have failed or your spending limit
+needs to be increased"). A macOS failure therefore shows up after merge,
+on `main`: fix it on a new branch.
 
 ## Branch and PR policy (release-please)
 
