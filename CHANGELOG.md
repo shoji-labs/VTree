@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.13.0](https://github.com/HomeOps/PwrZTree/compare/v0.12.0...v0.13.0) (2026-10-17)
+
+
+### Features
+
+* windows and a taskbar, macOS style ([#33](https://github.com/HomeOps/PwrZTree/issues/33)) ([cbc6fc6](https://github.com/HomeOps/PwrZTree/commit/cbc6fc6a3232084402f42ed405779378adf95827))
+
 ## [0.12.0](https://github.com/HomeOps/PwrZTree/compare/v0.11.0...v0.12.0) (2026-10-16)
 
 
