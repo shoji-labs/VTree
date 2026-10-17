@@ -27,7 +27,11 @@
           history, Tab) in the lower part of the screen, starting in the
           cursor's folder; commands run in this session, and programs
           (cmd.exe, vim.exe) get the console. A cd moves the tree. Esc on an
-          empty line, or exit, goes back to the tree.
+          empty line, or exit, goes back to the tree. Each logged drive has
+          its own console (a runspace with your profile, like a terminal tab),
+          so commands on two drives run side by side; one console window
+          shows at a time, the others wait in the taskbar.
+      X   another console on the same drive
       Enter     the expanded file window (the folder's items); Enter or Esc: back
       Alt+F     file display format: name, name+size, details, long name
       t / u     tag / untag: in the file window the current file (then down),
@@ -74,8 +78,8 @@ param(
     # The eXecute console runs your profile, as a new terminal tab would; not with this switch,
     # nor when this pwsh was started with -NoProfile.
     [switch]$NoConsoleProfile,
-    # With -Execute: a command line typed at the first prompt (for screenshots).
-    [string]$Run = ''
+    # With -Execute: command lines typed at the first prompt, each further one in another console (for screenshots).
+    [string[]]$Run = @()
 )
 
 $loadProfile = -not $NoConsoleProfile -and -not ([Environment]::GetCommandLineArgs() | Where-Object { $_ -match '^-nop(rofile)?$' })
@@ -172,9 +176,28 @@ public static class LiveTreeDemo
         public Operations Operations;
         public TaskBarEntry Entry;
         public readonly List<Job> Jobs = new();
+        public readonly List<DriveConsole> Consoles = new(); // its eXecute consoles (x, X)
     }
 
-    public static void Run(SessionState session, string sandbox, string select, bool expand, string[] tag, bool execute, string bar, bool loadProfile, string run)
+    // An eXecute console: a runspace of its own (CLAUDE.md, "One console per
+    // drive"), and its window once x has opened it.
+    private sealed class DriveConsole
+    {
+        public LoggedDrive Drive;
+        public int Number;
+        public ConsoleSpace Space;
+        public Task Ready = Task.CompletedTask; // PSReadLine's input installed (after the profile)
+        public bool Loading;
+        public readonly System.Text.StringBuilder ProfileText = new(); // the profile's output, until the window exists
+        public PaneSession Pane;
+        public Window Window;
+        public bool Prompting;    // its prompt loop runs: reading a line, or running one
+        public PromptLine Prompt; // the line it runs, for Ctrl-C
+        public readonly List<KeyInput> TypedAhead = new(); // keys typed into it while idle
+        public string Name => Drive.Drive.Name + ":" + (Number > 1 ? " " + Number : "");
+    }
+
+    public static void Run(SessionState session, string sandbox, string select, bool expand, string[] tag, bool execute, string bar, bool loadProfile, string[] run)
     {
         using var term = Environment.GetEnvironmentVariable("PWRZTREE_OUTPUT_LOG") is { } outputLog ? new Terminal(new TeeOutput(new ConsoleTerminalOutput(), outputLog), new ConsoleTerminalInput(), new TerminalSize(Console.WindowWidth, Console.WindowHeight)) : Terminal.ForConsole();
         var ui = new UiThread();
@@ -527,21 +550,26 @@ public static class LiveTreeDemo
         // terminal forget the drag, so no motion is reported until release.
         var hiddenNewest = false;
 
-        // A program's window (E's editor, x's console): a terminal pane in
+        // A program's window (E's editor, x's consoles): a terminal pane in
         // a window at the bottom of the desktop, full width.
         PaneSession editing = null;   // E: ef's editor
-        PaneSession console = null;   // x: the eXecute console (stays after the prompt is left)
-        Window editWindow = null, consoleWindow = null;
-        var prompting = false;
+        Window editWindow = null;
+        DriveConsole current = null;  // the console whose prompt is open, or was last
+        var cursorHidden = true;      // the session's hidden cursor is open (no prompt shows the cursor)
+        var reading = false;          // a console's prompt is reading (PSReadLine owns the cursor)
         ScrollRegion region = null;
 
+        // Every console of every logged drive.
+        IEnumerable<DriveConsole> AllConsoles() => drives.SelectMany(d => d.Consoles);
+
+        // The console's scroll region follows the console whose prompt is open.
         void Region()
         {
             region?.Dispose();
             region = null;
-            if (console is not null && prompting)
+            if (current is { Prompting: true, Pane: { } pane, Window.IsMinimised: false })
             {
-                var inside = console.Pane.ScreenInterior;
+                var inside = pane.Pane.ScreenInterior;
                 region = inside.Height >= 2 ? term.SetScrollRegion(inside.Row, inside.Bottom - 1) : null;
             }
         }
@@ -579,7 +607,7 @@ public static class LiveTreeDemo
         // F12 from anywhere: back to the window that runs something.
         void BackToPane()
         {
-            var window = editWindow ?? consoleWindow;
+            var window = editWindow ?? current?.Window;
             if (window is not null)
             {
                 desktop.Restore(window);
@@ -594,15 +622,15 @@ public static class LiveTreeDemo
             {
                 editing?.Kill();
             }
-            else if (window == consoleWindow)
+            else if (AllConsoles().FirstOrDefault(c => c.Window == window) is { } closing)
             {
-                if (prompting)
+                if (closing.Prompting)
                 {
-                    status = "leave the prompt first (Esc on an empty line, or exit)";
+                    status = $"eXecute {closing.Name}: leave its prompt first (Esc on an empty line, or exit)";
                 }
                 else
                 {
-                    CloseConsole();
+                    CloseConsole(closing);
                 }
             }
             else
@@ -611,63 +639,65 @@ public static class LiveTreeDemo
             }
         };
 
-        void CloseConsole()
+        // A console closed (its red light): its window and its runspace go, like a terminal tab.
+        void CloseConsole(DriveConsole closing)
         {
-            console?.Dispose();
-            console = null;
-            if (consoleWindow is not null)
+            closing.Drive.Consoles.Remove(closing);
+            closing.Pane?.Dispose();
+            if (closing.Window is { } window)
             {
-                desktop.Forget(consoleWindow);
-                consoleWindow.Parent?.Remove(consoleWindow);
-                consoleWindow = null;
+                desktop.Forget(window);
+                window.Parent?.Remove(window);
+            }
+
+            closing.Space.Dispose();
+            if (current == closing)
+            {
+                current = null;
             }
         }
 
-        // The console runspace (CLAUDE.md, "The UI thread never runs
-        // commands"): E's ef and x's commands run there, on its own thread,
-        // with your profile and $Tagged; the UI thread only awaits it.
-        ConsoleSpace consoleSpace = null;
+        // The consoles (CLAUDE.md, "The UI thread never runs commands" and
+        // "One console per drive"): each logged drive has its own, like a
+        // terminal tab each, so a build on C: and a command on HKCU: run side
+        // by side. A console is a runspace on its own thread with your
+        // profile and $Tagged (one set for every console); the UI thread
+        // only awaits it.
         const string LoadingProfile = "loading your profile for the console…";
-        var consoleLoading = false;
-        var profileText = new System.Text.StringBuilder(); // the profile's output, until the console's pane exists
         PromptInput promptInput = null;
-        Task consoleReady = Task.CompletedTask; // PSReadLine's input installed (after the profile)
 
-        ConsoleSpace Space()
+        DriveConsole NewConsole(LoggedDrive drive)
         {
-            if (consoleSpace is not null)
+            var number = drive.Consoles.Count == 0 ? 1 : drive.Consoles.Max(c => c.Number) + 1;
+            var created = new DriveConsole { Drive = drive, Number = number, Loading = true };
+            created.Space = ConsoleSpace.Start(session, tags, loadProfile, text => ui.Post(() =>
             {
-                return consoleSpace;
-            }
-
-            consoleLoading = true;
-            consoleSpace = ConsoleSpace.Start(session, tags, loadProfile, text => ui.Post(() =>
-            {
-                if (console is not null) { console.Write(text); } else { profileText.Append(text); }
+                if (created.Pane is { } pane) { pane.Write(text); } else { created.ProfileText.Append(text); }
             }), size.Width);
-            // PwrZTree keeps the keyboard and the mouse while the prompt is
-            // open: PSReadLine (imported in the console if the profile did
-            // not) gets its keys from PromptInput.
-            consoleReady = LoadedAsync();
-            return consoleSpace;
+            created.Ready = LoadedAsync();
+            drive.Consoles.Add(created);
+            return created;
 
+            // PwrZTree keeps the keyboard and the mouse while a prompt is
+            // open: PSReadLine (imported in the console if the profile did
+            // not) gets its keys from PromptInput, installed once.
             async Task LoadedAsync()
             {
                 try
                 {
-                    promptInput = await consoleSpace.InvokeAsync(s =>
-                    {
-                        s.InvokeCommand.InvokeScript("Import-Module PSReadLine -ErrorAction Ignore");
-                        return PromptInput.Install();
-                    });
+                    await created.Space.InvokeAsync(s => s.InvokeCommand.InvokeScript("Import-Module PSReadLine -ErrorAction Ignore"));
+                    // Once, here on the UI thread: two consoles loading together
+                    // each installed one, the second wrapping the first, and
+                    // PSReadLine then read from a queue nothing fed.
+                    promptInput ??= PromptInput.Install();
                 }
                 catch (Exception ex)
                 {
-                    status = "the console could not load PSReadLine: " + ex.GetBaseException().Message;
+                    status = $"eXecute {created.Name} could not load PSReadLine: {ex.GetBaseException().Message}";
                 }
                 finally
                 {
-                    consoleLoading = false;
+                    created.Loading = false;
                     if (status == LoadingProfile)
                     {
                         status = "";
@@ -676,9 +706,83 @@ public static class LiveTreeDemo
             }
         }
 
-        // E: edit with `ef`, in the console runspace as typed at its prompt.
-        // The program it starts (vim) runs in a terminal pane window: a
-        // NativeCommandRoute sends it onto the pane's pseudo console. The UI
+        // x: the drive's console (the last one used there), or a new one.
+        DriveConsole ConsoleFor(LoggedDrive drive) =>
+            (current?.Drive == drive ? current : null) ?? drive.Consoles.LastOrDefault() ?? NewConsole(drive);
+
+        // E: a console of the drive with nothing running, or a new one, so an
+        // edit never waits behind a build.
+        DriveConsole IdleConsoleFor(LoggedDrive drive) =>
+            drive.Consoles.FirstOrDefault(c => !c.Prompting && !c.Space.IsBusy) ?? NewConsole(drive);
+
+        // A console's window, made the first time its prompt opens. One
+        // console window shows at a time: the others step aside to the
+        // taskbar, still running, as minimised windows.
+        void ShowConsole(DriveConsole shown)
+        {
+            if (shown.Pane is null)
+            {
+                var title = "eXecute " + shown.Name;
+                var (pane, paneController, window) = NewPaneWindow(title, Math.Max(8, (size.Height - 4) / 2));
+                shown.Window = window;
+                shown.Pane = new PaneSession(term, ui, paneController);
+                pane.Click += (s, e) =>
+                {
+                    if (!shown.Prompting && shown.Pane is { IsRunning: false } && editing is null)
+                    {
+                        ui.Post(() => Guarded("eXecute", () => ExecuteAsync(shown))); // back to its prompt
+                    }
+                };
+                // Typing into a console while nothing runs there is typing at its prompt.
+                paneController.ProgramInput += (s, e) =>
+                {
+                    if (e.Input is KeyInput key && !shown.Prompting && shown.Pane is { IsRunning: false } && editing is null)
+                    {
+                        shown.TypedAhead.Add(key);
+                        if (shown.TypedAhead.Count == 1)
+                        {
+                            ui.Post(() => Guarded("eXecute", () => ExecuteAsync(shown)));
+                        }
+                    }
+                };
+                paneController.Command += (s, e) =>
+                {
+                    PaneCommand(shown.Pane, window, e.Command);
+                    Region();
+                };
+                DrawFrame();
+                shown.Pane.Clear(); // the console starts empty (the UI drew there before)
+                if (shown.ProfileText.Length > 0)
+                {
+                    shown.Pane.Write(shown.ProfileText.ToString()); // what the profile said while loading
+                    shown.ProfileText.Clear();
+                }
+            }
+
+            desktop.Restore(shown.Window); // the others step aside (Restored, below)
+        }
+
+        // One console window shows at a time, however it comes back (x, the
+        // taskbar): the others go to the taskbar, still running.
+        desktop.Restored += (s, e) =>
+        {
+            if (AllConsoles().FirstOrDefault(c => c.Window == s) is { } shown)
+            {
+                if (!reading)
+                {
+                    current = shown; // the console in view: Ctrl-C stops its command
+                }
+
+                foreach (var other in AllConsoles().Where(c => c != shown && c.Window is { IsMinimised: false }))
+                {
+                    desktop.Minimise(other.Window);
+                }
+            }
+        };
+
+        // E: edit with `ef`, in a console of the drive, as typed at its
+        // prompt. The program it starts (vim) runs in a terminal pane window:
+        // a NativeCommandRoute sends it onto the pane's pseudo console. The UI
         // thread awaits the end; the console's thread waits for the program.
         async Task EditAsync(FileEntry entry)
         {
@@ -688,6 +792,7 @@ public static class LiveTreeDemo
                 return;
             }
 
+            var space = IdleConsoleFor(active);
             var (pane, paneController, window) = NewPaneWindow("ef " + entry.Name, 0);
             editWindow = window;
             var paneSession = new PaneSession(term, ui, paneController);
@@ -697,11 +802,17 @@ public static class LiveTreeDemo
             DrawFrame();
             paneSession.Clear(); // a fresh pane: nothing of the windows that were there
             var directory = System.IO.Path.GetDirectoryName(entry.Path);
+            var drive = DriveSpec.Of(session, entry.Path);
             try
             {
-                status = consoleLoading ? LoadingProfile : status;
-                status = await Space().InvokeAsync(s =>
+                if (space.Loading)
                 {
+                    status = LoadingProfile;
+                }
+
+                status = await space.Space.InvokeAsync(s =>
+                {
+                    ConsoleSpace.Mirror(s, drive);
                     var exitCode = 0;
                     using var route = NativeCommandRoute.Into(s, (program, arguments) => exitCode = paneSession.Run(program, arguments, directory));
                     s.InvokeCommand.InvokeScript(s, ScriptBlock.Create("param($file) ef $file"), entry.Path);
@@ -739,17 +850,26 @@ public static class LiveTreeDemo
         //
         // A coroutine on the UI thread: reading a line and running it are
         // awaited on the console's thread, so a command that runs for ever
-        // (while ($true) { sleep 1; echo "Hola" }) never holds the UI.
-        PromptLine promptLine = null; // the turn's, for Ctrl-C from the reader thread
+        // (while ($true) { sleep 1; echo "Hola" }) never holds the UI. Only
+        // one prompt reads at a time (one keyboard); other consoles keep
+        // running their commands meanwhile.
         CancellationTokenSource readCancel = null;
-        var reading = false;
-        var typedAhead = new List<KeyInput>(); // keys typed into the idle console: the prompt resumes with them
-        var consoleArea = default(Rect); // the console's interior, for the reader thread
-        async Task ExecuteAsync()
+        var consoleArea = default(Rect); // the reading console's interior, for the reader thread
+        Task lastRead = Task.CompletedTask; // PSReadLine is one per process: a read starts after the last one has ended
+        async Task ExecuteAsync(DriveConsole dc)
         {
             if (editing is not null)
             {
                 status = "an editor is running: finish it first (F12 goes back to it)";
+                return;
+            }
+
+            if (dc.Prompting)
+            {
+                current = dc;    // Ctrl-C now stops its command
+                ShowConsole(dc); // its command still runs: show it
+                Region();
+                status = $"eXecute {dc.Name} is running a command: X opens another console on {dc.Drive.Drive.Name}:";
                 return;
             }
 
@@ -768,83 +888,28 @@ public static class LiveTreeDemo
                 status = $"could not go to {here}: {ex.Message}";
             }
 
-            var console0 = Space();
-            if (console is null)
-            {
-                var (pane, paneController, window) = NewPaneWindow("eXecute", Math.Max(8, (size.Height - 4) / 2));
-                consoleWindow = window;
-                console = new PaneSession(term, ui, paneController);
-                pane.Click += (s, e) =>
-                {
-                    if (!prompting && console is { IsRunning: false } && editing is null)
-                    {
-                        ui.Post(() => Guarded("eXecute", ExecuteAsync)); // back to the prompt
-                    }
-                };
-                // Typing into the console while no program runs there is typing at the prompt.
-                paneController.ProgramInput += (s, e) =>
-                {
-                    if (e.Input is KeyInput key && !prompting && console is { IsRunning: false } && editing is null)
-                    {
-                        typedAhead.Add(key);
-                        if (typedAhead.Count == 1)
-                        {
-                            ui.Post(() => Guarded("eXecute", ExecuteAsync));
-                        }
-                    }
-                };
-                var session0 = console;
-                paneController.Command += (s, e) =>
-                {
-                    PaneCommand(session0, window, e.Command);
-                    Region();
-                };
-                DrawFrame();
-                console.Clear(); // the console starts empty (the UI drew there before)
-                if (profileText.Length > 0)
-                {
-                    console.Write(profileText.ToString()); // what the profile said while loading
-                    profileText.Clear();
-                }
-            }
-
-            desktop.Restore(consoleWindow);
-            // The cursor shows for the prompt; the mouse stays on (PSReadLine
-            // never sees it). Session scopes close in reverse order, so the
-            // mouse is reopened after the cursor is given back, and both
-            // before the scroll region opens (a frame may open it).
-            if (hiddenNewest)
-            {
-                hidden.Dispose(); // the mouse stays as it is
-            }
-            else
-            {
-                mouse.Dispose();
-                hidden.Dispose();
-                mouse = term.EnableMouse(MouseTracking.Drag);
-            }
-
-            prompting = true;
-            menu.IsVisible = false; // the console reaches the last row, as PSReadLine's scrolling assumes (with the taskbar on top)
-            if (consoleLoading)
+            dc.Prompting = true;
+            if (dc.Loading)
             {
                 status = LoadingProfile;
             }
 
-            DrawFrame();
-            Region();
-            var paneSession = console;
+            EnterPrompt(dc);
+            var paneSession = dc.Pane;
+            var window = dc.Window;
             IDisposable route = null;
             try
             {
-                await consoleReady; // the first x can come before the profile has loaded
+                await dc.Ready; // the first x can come before the profile has loaded
                 // On the console's thread: its location is the tree's, and
                 // the programs PowerShell would give the console (cmd.exe,
                 // vim.exe, also from scripts) run in the pane; captured ones
                 // run as usual. Inside a command, the console's thread waits
                 // for the UI, never the other way round.
-                promptLine = await console0.InvokeAsync(s =>
+                var drive = DriveSpec.Of(session, here); // read from your session, here on the UI thread
+                dc.Prompt = await dc.Space.InvokeAsync(s =>
                 {
+                    ConsoleSpace.Mirror(s, drive); // a drive made after the console started is there too
                     s.Path.SetLocation(here);
                     route = NativeCommandRoute.Into(s, (program, arguments) =>
                     {
@@ -857,9 +922,9 @@ public static class LiveTreeDemo
                         {
                             ui.InvokeAsync(() =>
                             {
-                                if (consoleWindow.IsMinimised)
+                                if (window.IsMinimised && current == dc)
                                 {
-                                    desktop.Restore(consoleWindow); // it finished while minimised: show how it ended
+                                    desktop.Restore(window); // it finished while minimised: show how it ended
                                     paneSession.Relayout();
                                     Region();
                                 }
@@ -869,7 +934,10 @@ public static class LiveTreeDemo
                     {
                         // cls: the console is the pane, so clearing the screen clears the pane.
                         paneSession.Clear();
-                        consoleArea = paneSession.Pane.ScreenInterior;
+                        if (current == dc)
+                        {
+                            consoleArea = paneSession.Pane.ScreenInterior;
+                        }
                     }).GetAwaiter().GetResult());
                     return new PromptLine(s) { OutputLock = promptInput?.OutputLock };
                 });
@@ -878,6 +946,7 @@ public static class LiveTreeDemo
                 {
                     // The prompt goes where the output ended, as in a console
                     // (rows an interrupted prompt left there are erased first).
+                    EnterPrompt(dc);
                     consoleArea = paneSession.Pane.ScreenInterior;
                     using (var tx = term.BeginWrite())
                     {
@@ -891,7 +960,7 @@ public static class LiveTreeDemo
                         tx.MoveTo(row, column);
                     }
 
-                    var prompt = promptLine;
+                    var prompt = dc.Prompt;
                     var input = promptInput;
                     string line;
                     int cursorRow, cursorColumn;
@@ -900,23 +969,33 @@ public static class LiveTreeDemo
                         // Without PromptInput, PSReadLine reads the console itself (the mouse waits).
                         using (term.LendInput())
                         {
-                            (line, cursorRow, cursorColumn) = await console0.InvokeAsync(s => (prompt.Read(), Console.CursorTop - Console.WindowTop, Console.CursorLeft));
+                            (line, cursorRow, cursorColumn) = await dc.Space.InvokeAsync(s => (prompt.Read(), Console.CursorTop - Console.WindowTop, Console.CursorLeft));
                         }
                     }
                     else
                     {
+                        // One prompt reads at a time (one keyboard, one PSReadLine):
+                        // another console's read is interrupted, as by a click
+                        // elsewhere (its line waits there), and unwinds first.
+                        if (!lastRead.IsCompleted && readCancel is { IsCancellationRequested: false } other)
+                        {
+                            other.Cancel();
+                            input.ReleaseInterruptedRead();
+                        }
+
+                        await lastRead.ContinueWith(static _ => { }, TaskScheduler.Default);
                         var cancel = readCancel = new CancellationTokenSource();
                         input.Clear();
                         // An interrupted line needs nothing from here: PSReadLine
                         // keeps it and shows it again when the prompt resumes
                         // (verified with 2.1; typing it back in doubled it).
-                        foreach (var key in typedAhead)
+                        foreach (var key in dc.TypedAhead)
                         {
                             input.Feed(key);
                         }
 
-                        typedAhead.Clear();
-                        (line, cursorRow, cursorColumn) = await console0.InvokeAsync(s =>
+                        dc.TypedAhead.Clear();
+                        var readTask = dc.Space.InvokeAsync(s =>
                         {
                             reading = true;
                             try
@@ -932,6 +1011,8 @@ public static class LiveTreeDemo
                                 reading = false;
                             }
                         });
+                        lastRead = readTask;
+                        (line, cursorRow, cursorColumn) = await readTask;
                         if (prompt.Interrupted)
                         {
                             break; // a click elsewhere: the UI takes it; the prompt waits, drawn, until x or a click on the console
@@ -948,12 +1029,21 @@ public static class LiveTreeDemo
                         break;
                     }
 
-                    consoleWindow.State = ProgressState.Indeterminate;
-                    consoleWindow.IsFinished = false;
+                    window.State = ProgressState.Indeterminate;
+                    window.IsFinished = false;
+                    // While it runs, the keyboard browses (x on another drive opens
+                    // that drive's console); Ctrl-C still stops it, and a program it
+                    // starts takes the keyboard.
+                    screen.Focus.Focus(expanded ? fileView : view());
                     var columns = paneSession.Columns;
-                    var (ok, pwd) = await console0.InvokeAsync(s => (prompt.Run(line, paneSession.Write, columns), s.Path.CurrentLocation.Path));
-                    consoleWindow.State = ok ? ProgressState.Hidden : ProgressState.Error;
-                    consoleWindow.IsFinished = !ok;
+                    var (ok, pwd) = await dc.Space.InvokeAsync(s => (prompt.Run(line, paneSession.Write, columns), s.Path.CurrentLocation.Path));
+                    window.State = ok ? ProgressState.Hidden : ProgressState.Error;
+                    window.IsFinished = !ok;
+                    if (current != dc || reading)
+                    {
+                        break; // another console's prompt opened meanwhile: this one waits, like an interrupted prompt
+                    }
+
 
                     // The console's $PWD → the tree and your session (rule 4: both ways).
                     try
@@ -962,11 +1052,11 @@ public static class LiveTreeDemo
                     }
                     catch (Exception ex) when (ex is RuntimeException or ArgumentException)
                     {
-                        status = $"could not follow the console to {pwd}: {ex.Message}";
+                        status = $"could not follow eXecute {dc.Name} to {pwd}: {ex.Message}";
                     }
 
                     var trimmed = pwd.TrimEnd('\\', '/');
-                    if (active.Model.Rows.FirstOrDefault(n => string.Equals(n.Item.Path.TrimEnd('\\', '/'), trimmed, StringComparison.OrdinalIgnoreCase)) is { } there)
+                    if (dc.Drive.Model.Rows.FirstOrDefault(n => string.Equals(n.Item.Path.TrimEnd('\\', '/'), trimmed, StringComparison.OrdinalIgnoreCase)) is { } there && active == dc.Drive)
                     {
                         view().MoveTo(there);
                     }
@@ -978,22 +1068,70 @@ public static class LiveTreeDemo
             {
                 if (route is not null)
                 {
-                    _ = console0.InvokeAsync(_ => route.Dispose()); // the console's own hook, removed on its thread
+                    _ = dc.Space.InvokeAsync(_ => route.Dispose()); // the console's own hook, removed on its thread
                 }
 
-                prompting = false;
-                region?.Dispose();
-                region = null;
-                menu.IsVisible = true;
-                hidden = term.HideCursor(); // the mouse is not touched: a drag may have just begun
-                hiddenNewest = true;
-                // The keyboard goes back to the Directory window; the click that
-                // interrupted the prompt (dispatched next) focuses what it hits.
-                screen.Focus.Focus(view());
+                dc.Prompting = false;
+                if (current == dc && !reading)
+                {
+                    LeavePrompt();
+                }
 
                 renderer.Invalidate();
             }
         }
+
+        // A prompt opens in a console: it is shown and current, the cursor
+        // shows (the mouse stays on: PSReadLine never sees it), and the
+        // console reaches the last row, as PSReadLine's scrolling assumes
+        // (with the taskbar on top). Session scopes close in reverse order,
+        // so the mouse is reopened after the cursor is given back, and both
+        // before the scroll region opens (a frame may open it).
+        void EnterPrompt(DriveConsole dc)
+        {
+            ShowConsole(dc);
+            current = dc;
+            region?.Dispose(); // opened after the hidden cursor (a frame while a command ran): closed first
+            region = null;
+            if (cursorHidden)
+            {
+                if (hiddenNewest)
+                {
+                    hidden.Dispose(); // the mouse stays as it is
+                }
+                else
+                {
+                    mouse.Dispose();
+                    hidden.Dispose();
+                    mouse = term.EnableMouse(MouseTracking.Drag);
+                }
+
+                cursorHidden = false;
+            }
+
+            menu.IsVisible = false;
+            DrawFrame();
+            Region();
+        }
+
+        // When no prompt is open, the UI has the screen again.
+        void LeavePrompt()
+        {
+            region?.Dispose();
+            region = null;
+            menu.IsVisible = true;
+            if (!cursorHidden)
+            {
+                hidden = term.HideCursor(); // the mouse is not touched: a drag may have just begun
+                hiddenNewest = true;
+                cursorHidden = true;
+            }
+
+            // The keyboard goes back to the Directory window; the click that
+            // interrupted the prompt (dispatched next) focuses what it hits.
+            screen.Focus.Focus(view());
+        }
+
 
         screen.KeyPressed += (s, e) =>
         {
@@ -1002,18 +1140,14 @@ public static class LiveTreeDemo
                 return;
             }
 
-            if (e.Key.Key == KeyCode.F12 && (editWindow ?? consoleWindow) is not null)
+            if (e.Key.Key == KeyCode.F12 && (editWindow ?? current?.Window) is not null)
             {
                 BackToPane();
                 e.Handled = true;
             }
             else if (e.Key == new KeyInput(KeyCode.Character, 'e') || e.Key == new KeyInput(KeyCode.Character, 'E'))
             {
-                if (prompting)
-                {
-                    status = "a command is running: F12 goes to its window";
-                }
-                else if (expanded && fileView.Current is { } entry)
+                if (expanded && fileView.Current is { } entry)
                 {
                     Guarded("Edit", () => EditAsync(entry));
                 }
@@ -1024,17 +1158,15 @@ public static class LiveTreeDemo
 
                 e.Handled = true;
             }
-            else if (e.Key == new KeyInput(KeyCode.Character, 'x') || e.Key == new KeyInput(KeyCode.Character, 'X'))
+            else if (e.Key == new KeyInput(KeyCode.Character, 'x'))
             {
                 e.Handled = true;
-                if (prompting)
-                {
-                    status = "a command is running: F12 goes to its window";
-                }
-                else
-                {
-                    Guarded("eXecute", ExecuteAsync);
-                }
+                Guarded("eXecute", () => ExecuteAsync(ConsoleFor(active))); // the drive's console
+            }
+            else if (e.Key == new KeyInput(KeyCode.Character, 'X'))
+            {
+                e.Handled = true;
+                Guarded("eXecute", () => ExecuteAsync(NewConsole(active))); // another console on the same drive
             }
         };
 
@@ -1072,7 +1204,7 @@ public static class LiveTreeDemo
             var filesStatus = files.Entries.Count > 0 ? $"{sort} {(taggedHere > 0 ? taggedHere + " " : "")}{fileView.Cursor + 1}/{files.Entries.Count}" : sort;
             treeWindow.Status = expanded ? filesStatus : $"{treeView.CursorIndex + 1}/{active.Model.Rows.Count} · {filesStatus}";
             desktop.TaskBar.Right = DateTime.Now.ToString("ddd h:mm tt", System.Globalization.CultureInfo.InvariantCulture);
-            foreach (var (paneSession, window) in new[] { (editing, editWindow), (console, consoleWindow) })
+            foreach (var (paneSession, window) in AllConsoles().Select(c => (c.Pane, c.Window)).Append((editing, editWindow)))
             {
                 if (paneSession is not null && window is not null)
                 {
@@ -1121,7 +1253,7 @@ public static class LiveTreeDemo
             }
 
             // A dragged border, a minimised or full-screen window: the panes follow their windows.
-            if (editing?.FollowBounds() is true || console?.FollowBounds() is true)
+            if (editing?.FollowBounds() is true | AllConsoles().Count(c => c.Pane?.FollowBounds() is true) > 0)
             {
                 Region();
             }
@@ -1157,19 +1289,28 @@ public static class LiveTreeDemo
                 Expand(true);
             }
 
-            foreach (var c in run)
-            {
-                typedAhead.Add(new KeyInput(KeyCode.Character, c)); // -Run: typed at the first prompt
-            }
-
-            if (run.Length > 0)
-            {
-                typedAhead.Add(new KeyInput(KeyCode.Enter));
-            }
-
             if (execute)
             {
-                ui.Post(() => Guarded("eXecute", ExecuteAsync));
+                // -Run: each line typed at the prompt of a console of its own
+                // on this drive (the first is the drive's console, then as X),
+                // a few seconds apart so each is running before the next opens.
+                var lines = run.Length > 0 ? run : [""];
+                for (var i = 0; i < lines.Length; i++)
+                {
+                    var target = i == 0 ? ConsoleFor(active) : NewConsole(active);
+                    target.TypedAhead.AddRange(lines[i].Select(c => new KeyInput(KeyCode.Character, c)));
+                    if (lines[i].Length > 0)
+                    {
+                        target.TypedAhead.Add(new KeyInput(KeyCode.Enter));
+                    }
+
+                    var delay = TimeSpan.FromSeconds(4 * i);
+                    ui.Post(async () =>
+                    {
+                        await Task.Delay(delay);
+                        Guarded("eXecute", () => ExecuteAsync(target));
+                    });
+                }
             }
         });
         // The clock in the taskbar.
@@ -1205,9 +1346,9 @@ public static class LiveTreeDemo
                     }
                 }
 
-                if (input is KeyInput { Key: KeyCode.Character, Character: 'c', Modifiers: KeyModifiers.Control } && promptLine is { IsRunning: true } && console is { IsRunning: false })
+                if (input is KeyInput { Key: KeyCode.Character, Character: 'c', Modifiers: KeyModifiers.Control } && current is { Prompt.IsRunning: true, Pane.IsRunning: false } stopping)
                 {
-                    promptLine.Stop(); // Ctrl-C stops the command running in the console runspace
+                    stopping.Prompt.Stop(); // Ctrl-C stops the command of the console last used
                     continue;
                 }
 
@@ -1222,15 +1363,22 @@ public static class LiveTreeDemo
         finally
         {
             readCancel?.Cancel(); // a prompt still reading ends
-            consoleSpace?.Dispose(); // a command still running is stopped, as closing a console tab does
+            foreach (var closing in AllConsoles().ToList())
+            {
+                CloseConsole(closing); // a command still running is stopped, as closing a console tab does
+            }
+
             promptInput?.Dispose();
-            CloseConsole();
             foreach (var drive in drives)
             {
                 drive.Live.Dispose();
             }
 
-            if (hiddenNewest)
+            if (!cursorHidden)
+            {
+                mouse.Dispose(); // the hidden cursor was given back to a prompt
+            }
+            else if (hiddenNewest)
             {
                 hidden.Dispose();
                 mouse.Dispose();

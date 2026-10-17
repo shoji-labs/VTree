@@ -109,6 +109,23 @@ public sealed class ConsoleSpaceTests : IDisposable
     }
 
     [Fact]
+    public async Task A_drive_the_user_made_after_the_console_started_is_mirrored_into_it()
+    {
+        using var space = Start();
+        _engine.Run($"New-PSDrive -Name Later -PSProvider FileSystem -Root '{_dir}' -Scope Global | Out-Null");
+        var drive = DriveSpec.Of(_engine.Session, "Later:\\");
+
+        var location = await space.InvokeAsync(s =>
+        {
+            ConsoleSpace.Mirror(s, drive);
+            s.Path.SetLocation("Later:\\");
+            return s.Path.CurrentFileSystemLocation.ProviderPath;
+        });
+
+        Assert.Equal(_dir, location.TrimEnd('\\', '/'), ignoreCase: OperatingSystem.IsWindows());
+    }
+
+    [Fact]
     public async Task It_starts_where_the_user_is()
     {
         _engine.Run($"Set-Location -LiteralPath '{_dir}'");

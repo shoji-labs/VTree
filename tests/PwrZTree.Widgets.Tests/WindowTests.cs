@@ -295,6 +295,20 @@ public class WindowTests
     }
 
     [Fact]
+    public void Restoring_a_window_from_the_taskbar_tells_the_host_which_window()
+    {
+        var (screen, desktop, _, files) = NewDesktop();
+        var restored = new List<object?>();
+        desktop.Restored += (s, _) => restored.Add(s);
+        Click(screen, files.ScreenBounds.Row, 3); // minimised
+        screen.Render(new Surface(20, 60));
+
+        Click(screen, 0, TextCells.Width(TaskBar.TextOf(desktop.TaskBar.Entries[0])) + 2);
+
+        Assert.Equal([files], restored);
+    }
+
+    [Fact]
     public void The_green_light_makes_a_window_full_screen_and_back_into_its_tile()
     {
         var (screen, desktop, tree, files) = NewDesktop();

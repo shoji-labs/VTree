@@ -62,6 +62,13 @@ public sealed class Desktop : Element
     /// </summary>
     public event EventHandler<WindowCommandEventArgs>? CloseRequested;
 
+    /// <summary>
+    /// A window came back from the taskbar or to the front (<see cref="Restore"/>);
+    /// the sender is the window. A host that shows one window of a kind at a
+    /// time (consoles) minimises the others here.
+    /// </summary>
+    public event EventHandler? Restored;
+
     /// <summary>The windows this desktop manages, in order.</summary>
     public IReadOnlyList<Window> Windows => _windows;
 
@@ -118,6 +125,7 @@ public sealed class Desktop : Element
         window.IsMinimised = false;
         window.IsVisible = true;
         Focus(window);
+        Restored?.Invoke(window, EventArgs.Empty);
     }
 
     /// <summary>The whole screen, or back to its tile.</summary>

@@ -90,6 +90,23 @@ public sealed class ConsoleSpace : IDisposable
         return space;
     }
 
+    /// <summary>
+    /// Makes sure <paramref name="drive"/> (snapshot from the user's session
+    /// with <see cref="DriveSpec.Of"/>) exists in the console, as
+    /// <see cref="ProviderSpace"/> mirrors drives: a drive the user made after
+    /// the console started (<c>New-PSDrive</c>) is there too. Call on the
+    /// console's thread (inside work); null does nothing.
+    /// </summary>
+    public static void Mirror(SessionState console, DriveSpec? drive)
+    {
+        ArgumentNullException.ThrowIfNull(console);
+        if (drive is not null)
+        {
+            console.InvokeCommand.InvokeScript(console, ScriptBlock.Create(ProviderSpace.MirrorScript),
+                drive.Name, drive.Provider, drive.Root, drive.Description, drive.Credential, drive.Module);
+        }
+    }
+
     /// <summary>Whether a piece of work (a prompt, a command) is running now.</summary>
     public bool IsBusy => _busy;
 

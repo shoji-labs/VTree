@@ -1087,6 +1087,40 @@ using co routines and awaitable code in C#, (very important)".
   panes; a line typed while a job animated the tree stayed intact; a click
   interrupted a half-typed line and `x` resumed it.
 
+### One console per drive (decided 2026-10-17)
+
+User: "what if there are multiple executes from different PSDrives? Will
+all of them share the same space?", then chose a console per drive.
+
+- **Each logged drive has its own consoles** (`DriveConsole` in the demo:
+  a `ConsoleSpace`, and its window once `x` opened it), like terminal tabs:
+  a build on `C:` and a command on `HKCU:` run side by side, each with its
+  own variables and location. `$Tagged` is one set for all of them.
+- `x`: the drive's console last used (a new one the first time). `X`:
+  another console on the same drive (`eXecute C: 2`). `E`: a console of
+  the drive with nothing running, else a new one, so an edit never waits
+  behind a build.
+- **One console window shows at a time**; the others step aside to the
+  taskbar, still running (`Desktop.Restored`, however a window comes back).
+  Two were tried tiled: they squeezed the Directory window out.
+- **One prompt reads at a time** (one keyboard; PSReadLine is one object per
+  process): a read waits for the previous one to unwind (`lastRead`). While
+  a command runs, the keyboard goes back to the tree, so `x` on another
+  drive opens that drive's console; Ctrl-C stops the command of the console
+  in view (`current`: the one `x` or the taskbar brought back).
+- **Drives are mirrored into a console** before its prompt or `ef` runs
+  (`ConsoleSpace.Mirror`, `ProviderSpace`'s script): a drive made with
+  `New-PSDrive` after the console started was missing ("Cannot find drive").
+- Session scopes: a frame may reopen the scroll region while a command
+  runs, after the hidden cursor; `EnterPrompt` closes the region first.
+- **`PromptInput` is installed once, on the UI thread.** Two consoles
+  loading their profiles together each installed one from their own thread;
+  the second wrapped the first, and PSReadLine read from a queue nothing fed.
+- A prompt opening in one console while another's reads interrupts that read
+  right before its own (not when `x` is pressed: the other may still be
+  loading), and clears and feeds the key queue only after it has unwound.
+- `-Execute -Run 'line1', 'line2'` types each line into a console of its own
+  (for screenshots without sending keys to the desktop).
 ## Layers: terminal writes stay separate from the UI (design rule, 2026-10-14)
 
 `PwrZTree.Terminal` is the low-level write component: transactions, scopes,
