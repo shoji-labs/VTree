@@ -34,6 +34,15 @@ public sealed class PromptInput : IDisposable
         _proxy = proxy;
     }
 
+    /// <summary>
+    /// Held while PSReadLine draws (every call to its console but reading
+    /// keys). PSReadLine reads on a console runspace's thread while the UI
+    /// thread keeps drawing frames: a frame takes this lock, so it never cuts
+    /// into PSReadLine's output, and puts the cursor back where PSReadLine
+    /// left it.
+    /// </summary>
+    public object OutputLock => _proxy.OutputLock;
+
     /// <summary>Keys fed so far and not yet read by PSReadLine.</summary>
     public int Pending => _proxy.Keys.Count;
 
@@ -159,6 +168,8 @@ public class PromptConsole : DispatchProxy
     // Taken out: a read still waiting here finishes from the real console.
     internal volatile bool Detached;
 
+    internal object OutputLock { get; } = new();
+
     /// <inheritdoc/>
     protected override object? Invoke(MethodInfo? targetMethod, object?[]? args)
     {
@@ -178,13 +189,16 @@ public class PromptConsole : DispatchProxy
             case "get_KeyAvailable" when !Detached:
                 return Keys.Count > 0;
             default:
-                try
+                lock (OutputLock)
                 {
-                    return targetMethod.Invoke(Target, args);
-                }
-                catch (TargetInvocationException ex) when (ex.InnerException is not null)
-                {
-                    throw ex.InnerException;
+                    try
+                    {
+                        return targetMethod.Invoke(Target, args);
+                    }
+                    catch (TargetInvocationException ex) when (ex.InnerException is not null)
+                    {
+                        throw ex.InnerException;
+                    }
                 }
         }
     }

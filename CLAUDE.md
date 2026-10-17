@@ -126,9 +126,11 @@ one of them is wrong even if it works.
      user's key bindings, predictions and colours for free. Fall back to our
      own line editor on top of `TabExpansion2` and the history file only if
      PSReadLine cannot be hosted inside the full-screen UI.
-   - Commands run **in the caller's runspace**, with the current item and
-     tagged items bound as variables, so they behave exactly as if typed at
-     the prompt.
+   - Commands run **in an eXecute console runspace** (`ConsoleSpace`, user,
+     2026-10-17), never on the UI thread: created once like a new terminal
+     tab, with the user's host, profile, location and the same live
+     `, so they behave as if typed at a new prompt. See "The UI
+     thread never runs commands".
 6. **Clean room.** ZTreeWin is commercial; its license forbids decompiling
    and derivative works. Behaviour is specified from the manual and from
    observing the running program, in our own words. Never commit ZTreeWin's
@@ -1032,9 +1034,58 @@ focus, dispatches input or renders. `UiThread` (in Widgets):
   `SynchronizationContext`, so `await` on the UI thread resumes on it.
   `Idle` fires once after each batch of work: render there, so many events
   produce one frame. An exception in posted work ends `Run` and is rethrown.
-- In session mode the UI thread is pwsh's pipeline thread (it must run the
-  runspace's cmdlets). Real thread identity is right here, unlike transaction
+- The UI thread is pwsh's pipeline thread, for the short calls into the
+  user's runspace (`SetLocation`, `ItemFor`, `DriveSpec.Of`, list views,
+  folder prompts). Real thread identity is right here, unlike transaction
   nesting, which follows logical flow (AsyncLocal).
+
+### The UI thread never runs commands (design rule, 2026-10-17)
+
+User: `while ($true) { sleep 1; echo "Hola" }` at the eXecute prompt froze
+the UI ("we cannot ever block this thread"), and "the execute command must
+use a threadjob or something like that that allows it to have access to
+`"; on the options, chose **one console runspace**; and "are we
+using co routines and awaitable code in C#, (very important)".
+
+- **Three threads.** The **input thread** reads and parses (and does what
+  cannot wait: feeding PSReadLine, interrupting a read, Ctrl-C). The **UI
+  thread** dispatches and renders, and never runs user code or waits for
+  anything that does. A **console thread** (`ConsoleSpace`, module) runs
+  commands: eXecute's lines, `E`'s `ef`, the profile.
+- **`ConsoleSpace`**: a runspace on its own thread, created on first `x` or
+  `E` and kept, like a terminal tab: the user's `System.Management.Automation.Internal.Host.InternalHost` (profiles and
+  prompts that read it work), location, `C:\Users\oscar\OneDrive\Documents\PowerShell\Microsoft.PowerShell_profile.ps1` and profiles (as the
+  console host loads them; `-NoConsoleProfile`, or a pwsh started
+  `-NoProfile`, skips them), and ` (`TagSet.ShareWith`, the same
+  object). Work runs inside one long pipeline (`Pump`), so it can use
+  `InvokeScript`, `PowerShell.Create(RunspaceMode.CurrentRunspace)` and
+  PSReadLine; `InvokeAsync` returns a task. Its own state (variables, `cd`)
+  stays in it; `X:\source\HomeOps\PwrZTree` goes to the tree and the user's session after each
+  command.
+- **Coroutines, not blocking.** eXecute and `E` are `async Task` methods on
+  the UI thread: they `await consoleSpace.InvokeAsync(...)` for reading a
+  line and running it, and resume on the UI thread (`UiThread`'s
+  `SynchronizationContext`). The UI thread never calls `.Wait()` or
+  `.Result`. Only code already inside a running command blocks, on the
+  console thread: `PaneSession.Run` waits for its program
+  (`RunAside`), and a fast writer waits for the UI every 64 writes, so
+  the queue stays short. The console thread may wait for the UI; the UI
+  never waits for it.
+- **PSReadLine reads on the console thread** (`[runspace]::DefaultRunspace`,
+  not `System.Management.Automation.Internal.Host.InternalHost.Runspace`, which is the user's) while frames keep coming:
+  `PromptInput.OutputLock` is held by every call PSReadLine makes to its
+  console but reading keys, and by the prompt's own write; a frame drawn
+  while it reads takes the lock and puts the cursor back where PSReadLine
+  left it.
+- **Ctrl-C is a key while PwrZTree reads input** (`Console.TreatControlCAsInput`
+  in `ConsoleTerminalInput`). As a signal, pwsh's console host stopped the
+  pipeline the UI runs in, not the command in the console runspace (seen:
+  the command kept running, the UI stalled).
+- Verified through wmux: during the Hola loop the tree moved and loaded
+  files; Ctrl-C stopped it; `cd` moved the tree; ` = ...` in the
+  console was the user's ` after quitting; `cmd` and vim ran in
+  panes; a line typed while a job animated the tree stayed intact; a click
+  interrupted a half-typed line and `x` resumed it.
 
 ## Layers: terminal writes stay separate from the UI (design rule, 2026-10-14)
 
@@ -1382,9 +1433,9 @@ ZTW, from the manual:
 - **Configuration:** an editor started with `START` runs separately.
 
 How PwrZTree does it:
-- **`ef <file>` runs in the user's own runspace**, on the UI thread (in
-  session mode, the pipeline thread), as if typed at the prompt. No
-  second pwsh is started.
+- **`ef <file>` runs in the eXecute console runspace** (`ConsoleSpace`,
+  where the user's profile defines `ef`), awaited by the UI thread, as if
+  typed at its prompt. No second pwsh is started.
 - **`NativeCommandRoute` (module)** sends the native programs the command
   starts into the pane:
   - While the route lives, the engine's `PostCommandLookupAction`
@@ -1406,8 +1457,10 @@ How PwrZTree does it:
     `WriteTransaction.WritePane`, so it never interleaves with frames;
   - keys and mouse events go through `ViewportProxy.Key`/`Mouse`
     (re-encoded as VT for the program's modes);
-  - **`UiThread.RunUntil(exit)`** pumps the UI until the program ends,
-    since the UI thread is blocked inside `ef` (like WPF's `PushFrame`).
+  - called from the console thread, `Run` waits there for the program
+    while the UI thread draws it; called on the UI thread (tests),
+    **`UiThread.RunUntil(exit)`** pumps the UI meanwhile (like WPF's
+    `PushFrame`).
 - **`TerminalPane` + `TerminalPaneController` (Widgets)**: the frame shows
   the program's title, focus and progress, and the interior is
   `Canvas.Reserve`d, so the `SurfaceRenderer` never draws or diffs those
@@ -1561,10 +1614,8 @@ Verified at the prompt, in functions and in script blocks:
   resolved first. `[Console]::Clear()` and native `clear` are not caught.
 
 **Long work stays usable: the build scenario.**
-- A routed program runs through `PaneSession.Run`, which pumps the UI
-  (`RunUntil`).
-- Output written by a PowerShell command pumps it too, every 50 ms
-  (`UiThread.Pump`).
+- Commands run on the console thread (see "The UI thread never runs
+  commands"): the UI is never held, and a command's output is posted to it.
 - `F12 m` minimises the pane to its strip and gives focus to the tree;
   `F12` from anywhere comes back (`backToPane`).
 - **The pane keeps a bounded history of its VT stream (256 KB)**, replayed
@@ -1572,8 +1623,7 @@ Verified at the prompt, in functions and in script blocks:
   repaints a running program on resize.
 - A program that ends while minimised brings its pane back.
 - Ctrl-C during a PowerShell command (no program in the pane) stops it:
-  the reader thread calls `PromptLine.Stop`, because the UI thread is
-  running the command.
+  Ctrl-C arrives as a key, and the input thread calls `PromptLine.Stop`.
 
 Verified through wmux:
 - `dir` and a `Select-Object` table appear in the pane;
@@ -2462,6 +2512,13 @@ The user's Windows Terminal now defaults to **CaskaydiaCove NFM**
 showed as `�` in Cascadia Mono.
 
 **Driving PwrZTree demos through wmux** (`wmux kill NAME`, not `-t`):
+- **`wmux capture` trims trailing blanks and breaks lines only after a
+  short row**: full-width rows run together. Split each line into
+  screen-width chunks; never re-chunk the joined text (that made correct
+  output look like `HolaHolaHola` on one row).
+- Debug logs of the demo: `PWRZTREE_INPUT_LOG` (every input as it arrives,
+  `prompt` when PSReadLine was reading), `PWRZTREE_OUTPUT_LOG` (every
+  frame written), `PWRZTREE_DEBUG` (exceptions of commands).
 - `wmux send` **appends Enter** unless given `--no-enter`. In a menu,
   that Enter chose the first item (it looked like a right-click bug).
 - Mouse input works by sending SGR reports as text:

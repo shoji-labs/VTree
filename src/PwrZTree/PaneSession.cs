@@ -12,11 +12,11 @@ namespace PwrZTree;
 /// UI thread's transactions, its input the pane's keys and mouse events.
 /// </summary>
 /// <remarks>
-/// <see cref="Run"/> is called on the UI thread (in session mode, the
-/// pipeline thread, from a command such as <c>ef</c>) and returns when the
-/// program ends; meanwhile it pumps the UI (<see cref="UiThread.RunUntil"/>),
-/// so the screen stays alive, the pane can be left, minimised or
-/// maximised, and the rest of the UI keeps working.
+/// <see cref="Run"/> is called by a command (<c>ef</c>, a program run at the
+/// eXecute prompt) on its <see cref="ConsoleSpace"/>'s thread, and returns
+/// when the program ends; the UI thread draws the program's output and stays
+/// free meanwhile, so the pane can be left, minimised or maximised, and the
+/// rest of the UI keeps working.
 /// </remarks>
 public sealed class PaneSession : IDisposable
 {
@@ -61,29 +61,21 @@ public sealed class PaneSession : IDisposable
     /// Runs <paramref name="fileName"/> in the pane and returns its exit code
     /// once it ends, pumping the UI meanwhile. On the UI thread.
     /// </summary>
+    /// <remarks>
+    /// Off the UI thread (a <see cref="ConsoleSpace"/> running a command),
+    /// the caller waits for the program while the UI thread draws its output;
+    /// on the UI thread, the UI is pumped meanwhile.
+    /// </remarks>
     public int Run(string fileName, IReadOnlyList<string> arguments, string? workingDirectory)
     {
         ArgumentNullException.ThrowIfNull(fileName);
         ArgumentNullException.ThrowIfNull(arguments);
-        _ui.VerifyAccess();
-        if (_program is not null)
+        if (!_ui.CheckAccess())
         {
-            throw new InvalidOperationException("A program is already running in this pane.");
+            return RunAside(fileName, arguments, workingDirectory);
         }
 
-        var title = Pane.Title;
-        Pane.Title = Path.GetFileNameWithoutExtension(fileName) + (arguments.Count > 0 ? " " + Path.GetFileName(arguments[^1]) : string.Empty);
-        var area = Viewport();
-        _proxy.Move(area.Row, area.Column, Math.Max(1, area.Height), Math.Max(1, area.Width));
-        _proxy.HorizontalMargins = area.Column > 0 || area.Width < _terminal.Size.Width;
-        using var program = PseudoConsole.Start(new PtyStartInfo(fileName, arguments)
-        {
-            Columns = _proxy.Columns,
-            Rows = _proxy.Rows,
-            WorkingDirectory = workingDirectory,
-            InheritCursor = true, // continue below what the pane shows, as in a terminal
-        });
-        _program = program;
+        var (program, title) = Begin(fileName, arguments, workingDirectory);
         try
         {
             var reading = Task.Factory.StartNew(() => Read(program), CancellationToken.None, TaskCreationOptions.LongRunning, TaskScheduler.Default);
@@ -94,33 +86,93 @@ public sealed class PaneSession : IDisposable
                 program.Kill(); // the UI is closing: do not leave the program behind
             }
 
-            var code = exit.Wait(TimeSpan.FromSeconds(5)) ? exit.Result : -1;
-            // ConPTY sends the program's last frame just after it exits, and
-            // ends its output only when closed: wait a moment, close, and draw
-            // what is still queued before the caller writes anything else.
-            reading.Wait(TimeSpan.FromMilliseconds(300));
-            program.Dispose();
-            reading.Wait(TimeSpan.FromSeconds(2));
+            var code = Finish(program, exit, reading);
             _ui.Pump();
-            if (_alternateUsed)
-            {
-                // A full-screen program: its screens are gone, and so is what
-                // ConPTY repainted after it (its own, blank, main screen). The
-                // pane shows what it showed before, as a terminal does.
-                _history.RemoveRange(_alternateMark, _history.Count - _alternateMark);
-                ClearPane();
-                Replay();
-            }
-
+            RestoreTranscript();
             return code;
         }
         finally
         {
-            _program = null;
-            _alternateMark = -1;
-            _alternateUsed = false;
-            Pane.Title = title;
+            End(program, title);
         }
+    }
+
+    // A program run for a command on another thread: that thread waits for
+    // it; everything the pane does happens on the UI thread.
+    private int RunAside(string fileName, IReadOnlyList<string> arguments, string? workingDirectory)
+    {
+        var (program, title) = _ui.InvokeAsync(() => Begin(fileName, arguments, workingDirectory)).GetAwaiter().GetResult();
+        try
+        {
+            var reading = Task.Factory.StartNew(() => Read(program), CancellationToken.None, TaskCreationOptions.LongRunning, TaskScheduler.Default);
+            var exit = program.WaitForExitAsync();
+            exit.Wait();
+            var code = Finish(program, exit, reading);
+            _ui.InvokeAsync(RestoreTranscript).GetAwaiter().GetResult(); // after the output still queued
+            return code;
+        }
+        finally
+        {
+            _ui.InvokeAsync(() => End(program, title)).GetAwaiter().GetResult();
+        }
+    }
+
+    // On the UI thread: the program starts on a pseudo console the pane's size.
+    private (PseudoConsole Program, string Title) Begin(string fileName, IReadOnlyList<string> arguments, string? workingDirectory)
+    {
+        if (_program is not null)
+        {
+            throw new InvalidOperationException("A program is already running in this pane.");
+        }
+
+        var title = Pane.Title;
+        Pane.Title = Path.GetFileNameWithoutExtension(fileName) + (arguments.Count > 0 ? " " + Path.GetFileName(arguments[^1]) : string.Empty);
+        var area = Viewport();
+        _proxy.Move(area.Row, area.Column, Math.Max(1, area.Height), Math.Max(1, area.Width));
+        _proxy.HorizontalMargins = area.Column > 0 || area.Width < _terminal.Size.Width;
+        var program = PseudoConsole.Start(new PtyStartInfo(fileName, arguments)
+        {
+            Columns = _proxy.Columns,
+            Rows = _proxy.Rows,
+            WorkingDirectory = workingDirectory,
+            InheritCursor = true, // continue below what the pane shows, as in a terminal
+        });
+        _program = program;
+        return (program, title);
+    }
+
+    // ConPTY sends the program's last frame just after it exits, and ends its
+    // output only when closed: wait a moment, close, and let the reader post
+    // what is still queued before the caller writes anything else.
+    private static int Finish(PseudoConsole program, Task<int> exit, Task reading)
+    {
+        var code = exit.Wait(TimeSpan.FromSeconds(5)) ? exit.Result : -1;
+        reading.Wait(TimeSpan.FromMilliseconds(300));
+        program.Dispose();
+        reading.Wait(TimeSpan.FromSeconds(2));
+        return code;
+    }
+
+    // A full-screen program: its screens are gone, and so is what ConPTY
+    // repainted after it (its own, blank, main screen). The pane shows what
+    // it showed before, as a terminal does.
+    private void RestoreTranscript()
+    {
+        if (_alternateUsed)
+        {
+            _history.RemoveRange(_alternateMark, _history.Count - _alternateMark);
+            ClearPane();
+            Replay();
+        }
+    }
+
+    private void End(PseudoConsole program, string title)
+    {
+        program.Dispose();
+        _program = null;
+        _alternateMark = -1;
+        _alternateUsed = false;
+        Pane.Title = title;
     }
 
     /// <summary>The pane's width in columns (what output is formatted for).</summary>
@@ -129,13 +181,32 @@ public sealed class PaneSession : IDisposable
     /// <summary>
     /// Writes text into the pane as a program's output would be (line breaks
     /// as CR LF, SGR colours kept): PowerShell's formatted output, a command
-    /// line's echo. On the UI thread.
+    /// line's echo. From any thread: off the UI thread (a command running in
+    /// a <see cref="ConsoleSpace"/>) it is drawn by the UI thread, in order,
+    /// and a fast writer waits for the UI now and then (never the UI for it).
     /// </summary>
     public void Write(string text)
     {
         ArgumentNullException.ThrowIfNull(text);
-        _ui.VerifyAccess();
         var bytes = System.Text.Encoding.UTF8.GetBytes(text);
+        if (!_ui.CheckAccess())
+        {
+            _ui.Post(() => WriteNow(bytes, pump: false));
+            if (Interlocked.Increment(ref _posted) % 64 == 0)
+            {
+                _ui.InvokeAsync(() => { }).GetAwaiter().GetResult(); // the queue stays short
+            }
+
+            return;
+        }
+
+        WriteNow(bytes, pump: true);
+    }
+
+    private int _posted;
+
+    private void WriteNow(byte[] bytes, bool pump)
+    {
         Remember(bytes);
         if (Pane.IsMinimised || !Pane.IsEffectivelyVisible)
         {
@@ -151,7 +222,7 @@ public sealed class PaneSession : IDisposable
         // its input and redraw now and then, so a long command (a build)
         // can be minimised, and the tree browsed, while it runs.
         var now = Environment.TickCount64;
-        if (now - _lastPump >= 50)
+        if (pump && now - _lastPump >= 50)
         {
             _lastPump = now;
             _ui.Pump();

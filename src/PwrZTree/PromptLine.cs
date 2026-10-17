@@ -12,10 +12,10 @@ namespace PwrZTree;
 /// </summary>
 /// <remarks>
 /// <para>
-/// Call on the runspace's pipeline thread (the UI thread), with the
-/// console's input lent (<c>Terminal.LendInput</c>): PSReadLine, and any
-/// program the command starts (<c>cmd.exe</c>, <c>vim.exe</c>), read the
-/// keyboard and write to the console directly.
+/// Call on the runspace's pipeline thread: in PwrZTree, a
+/// <see cref="ConsoleSpace"/>'s thread, never the UI thread. PSReadLine gets
+/// its keys from <see cref="PromptInput"/> (or, without it, from the
+/// console, with its input lent: <c>Terminal.LendInput</c>).
 /// </para>
 /// <para>
 /// <see cref="Read"/> draws the user's <c>prompt</c> (oh-my-posh, Starship
@@ -58,7 +58,7 @@ public sealed class PromptLine
             # $null for anything else.
             $method = $readLine.GetMethods() | Where-Object { $_.Name -eq 'ReadLine' -and $_.GetParameters().ParameterType.Name -contains 'CancellationToken' } | Select-Object -First 1
             $arguments = [object[]]::new($method.GetParameters().Count)
-            $arguments[0] = $Host.Runspace
+            $arguments[0] = [runspace]::DefaultRunspace # this runspace, not $Host's: a console runspace shares the user's host
             $arguments[1] = $ExecutionContext
             $arguments[2] = $args[0]
             $method.Invoke($null, $arguments)
@@ -92,7 +92,11 @@ public sealed class PromptLine
     {
         Interrupted = false;
         LastPrompt = PromptText();
-        Console.Write(LastPrompt);
+        lock (OutputLock ?? new object())
+        {
+            Console.Write(LastPrompt);
+        }
+
         if (!UsesPSReadLine)
         {
             return Console.ReadLine();
@@ -119,7 +123,7 @@ public sealed class PromptLine
     /// would, adds it to the session's history, and returns whether it
     /// succeeded (<c>$?</c>). Ctrl-C stops the command, not the UI.
     /// </summary>
-    public bool Run(string line) => Run(line, sink: null, error => Console.Error.WriteLine(error));
+    public bool Run(string line) => Run(line, sink: null, error => Console.Error.WriteLine(error), addToHistory: true);
 
     /// <summary>
     /// Runs <paramref name="line"/> like <see cref="Run(string)"/>, with its
@@ -128,7 +132,14 @@ public sealed class PromptLine
     /// <see cref="OutPaneCommand"/> instead of <c>Out-Default</c>, in colour
     /// (<c>$PSStyle.OutputRendering</c> is <c>Ansi</c> meanwhile).
     /// </summary>
-    public bool Run(string line, Action<string> pane, int width)
+    public bool Run(string line, Action<string> pane, int width) => Run(line, pane, width, addToHistory: true);
+
+    /// <summary>
+    /// <see cref="Run(string, Action{string}, int)"/>, recording the line in
+    /// the session's history or not (a profile loaded for a console is not
+    /// something the user typed).
+    /// </summary>
+    public bool Run(string line, Action<string> pane, int width, bool addToHistory)
     {
         ArgumentNullException.ThrowIfNull(pane);
         using var output = OutPaneCommand.To(pane, width);
@@ -136,7 +147,7 @@ public sealed class PromptLine
         _session.InvokeCommand.InvokeScript("$PSStyle.OutputRendering = 'Ansi'");
         try
         {
-            return Run(line, new CmdletInfo("Out-PwrZTreePane", typeof(OutPaneCommand)), error => pane(error + "\r\n"));
+            return Run(line, new CmdletInfo("Out-PwrZTreePane", typeof(OutPaneCommand)), error => pane(error + "\r\n"), addToHistory);
         }
         finally
         {
@@ -151,6 +162,13 @@ public sealed class PromptLine
     /// </summary>
     public string LastPrompt { get; private set; } = string.Empty;
 
+    /// <summary>
+    /// Held while the prompt is written to the console. PSReadLine's own
+    /// writes hold it too (<see cref="PromptInput.OutputLock"/>), so a UI
+    /// frame drawn on another thread never lands in the middle of them.
+    /// </summary>
+    public object? OutputLock { get; set; }
+
     /// <summary>The last <see cref="Read"/> was cut short by its token (it returned null).</summary>
     public bool Interrupted { get; private set; }
 
@@ -162,7 +180,7 @@ public sealed class PromptLine
 
     private PSPowerShell? _running;
 
-    private bool Run(string line, CmdletInfo? sink, Action<string> showError)
+    private bool Run(string line, CmdletInfo? sink, Action<string> showError, bool addToHistory)
     {
         ArgumentNullException.ThrowIfNull(line);
         if (line.Trim().Length == 0)
@@ -207,7 +225,11 @@ public sealed class PromptLine
             Console.CancelKeyPress -= stop;
         }
 
-        AddToHistory(line, started, succeeded);
+        if (addToHistory)
+        {
+            AddToHistory(line, started, succeeded);
+        }
+
         return succeeded;
     }
 

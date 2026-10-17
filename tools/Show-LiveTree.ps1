@@ -70,8 +70,15 @@ param(
     [switch]$Execute,
     # Where the taskbar sits: Top (macOS, the default), BottomCenter, BottomRight (Windows 7).
     [ValidateSet('Top', 'BottomCenter', 'BottomRight')]
-    [string]$TaskBar = 'Top'
+    [string]$TaskBar = 'Top',
+    # The eXecute console runs your profile, as a new terminal tab would; not with this switch,
+    # nor when this pwsh was started with -NoProfile.
+    [switch]$NoConsoleProfile,
+    # With -Execute: a command line typed at the first prompt (for screenshots).
+    [string]$Run = ''
 )
+
+$loadProfile = -not $NoConsoleProfile -and -not ([Environment]::GetCommandLineArgs() | Where-Object { $_ -match '^-nop(rofile)?$' })
 
 Write-Verbose "Creating the sandbox at '$Sandbox'."
 if (Test-Path $Sandbox) { Remove-Item $Sandbox -Recurse -Force }
@@ -125,6 +132,15 @@ using PwrZTree;
 using PwrZTree.Terminal;
 using PwrZTree.Widgets;
 
+public sealed class TeeOutput(ITerminalOutput inner, string path) : ITerminalOutput
+{
+    public void Write(ReadOnlySpan<byte> frame)
+    {
+        inner.Write(frame);
+        System.IO.File.AppendAllText(path, $"--- {DateTime.Now:HH:mm:ss.fff} T{Environment.CurrentManagedThreadId}\n{System.Text.Encoding.UTF8.GetString(frame).Replace("\u001b", "\\e")}\n");
+    }
+}
+
 public static class LiveTreeDemo
 {
     // A real Copy-Item per item, slowed down so the demo can be watched.
@@ -158,9 +174,9 @@ public static class LiveTreeDemo
         public readonly List<Job> Jobs = new();
     }
 
-    public static void Run(SessionState session, string sandbox, string select, bool expand, string[] tag, bool execute, string bar)
+    public static void Run(SessionState session, string sandbox, string select, bool expand, string[] tag, bool execute, string bar, bool loadProfile, string run)
     {
-        using var term = Terminal.ForConsole();
+        using var term = Environment.GetEnvironmentVariable("PWRZTREE_OUTPUT_LOG") is { } outputLog ? new Terminal(new TeeOutput(new ConsoleTerminalOutput(), outputLog), new ConsoleTerminalInput(), new TerminalSize(Console.WindowWidth, Console.WindowHeight)) : Terminal.ForConsole();
         var ui = new UiThread();
         // $Tagged: the tags, a live variable of this session; a change made
         // anywhere (the prompt, a script, another thread) redraws.
@@ -607,11 +623,64 @@ public static class LiveTreeDemo
             }
         }
 
-        // E: edit with `ef`, run in this session as typed at the prompt. The
-        // program it starts (vim) runs in a terminal pane window: a
-        // NativeCommandRoute sends it onto the pane's pseudo console, and the
-        // UI keeps running until it exits.
-        void Edit(FileEntry entry)
+        // The console runspace (CLAUDE.md, "The UI thread never runs
+        // commands"): E's ef and x's commands run there, on its own thread,
+        // with your profile and $Tagged; the UI thread only awaits it.
+        ConsoleSpace consoleSpace = null;
+        const string LoadingProfile = "loading your profile for the console…";
+        var consoleLoading = false;
+        var profileText = new System.Text.StringBuilder(); // the profile's output, until the console's pane exists
+        PromptInput promptInput = null;
+        Task consoleReady = Task.CompletedTask; // PSReadLine's input installed (after the profile)
+
+        ConsoleSpace Space()
+        {
+            if (consoleSpace is not null)
+            {
+                return consoleSpace;
+            }
+
+            consoleLoading = true;
+            consoleSpace = ConsoleSpace.Start(session, tags, loadProfile, text => ui.Post(() =>
+            {
+                if (console is not null) { console.Write(text); } else { profileText.Append(text); }
+            }), size.Width);
+            // PwrZTree keeps the keyboard and the mouse while the prompt is
+            // open: PSReadLine (imported in the console if the profile did
+            // not) gets its keys from PromptInput.
+            consoleReady = LoadedAsync();
+            return consoleSpace;
+
+            async Task LoadedAsync()
+            {
+                try
+                {
+                    promptInput = await consoleSpace.InvokeAsync(s =>
+                    {
+                        s.InvokeCommand.InvokeScript("Import-Module PSReadLine -ErrorAction Ignore");
+                        return PromptInput.Install();
+                    });
+                }
+                catch (Exception ex)
+                {
+                    status = "the console could not load PSReadLine: " + ex.GetBaseException().Message;
+                }
+                finally
+                {
+                    consoleLoading = false;
+                    if (status == LoadingProfile)
+                    {
+                        status = "";
+                    }
+                }
+            }
+        }
+
+        // E: edit with `ef`, in the console runspace as typed at its prompt.
+        // The program it starts (vim) runs in a terminal pane window: a
+        // NativeCommandRoute sends it onto the pane's pseudo console. The UI
+        // thread awaits the end; the console's thread waits for the program.
+        async Task EditAsync(FileEntry entry)
         {
             if (editing is not null)
             {
@@ -621,28 +690,33 @@ public static class LiveTreeDemo
 
             var (pane, paneController, window) = NewPaneWindow("ef " + entry.Name, 0);
             editWindow = window;
-            using var paneSession = new PaneSession(term, ui, paneController);
+            var paneSession = new PaneSession(term, ui, paneController);
             editing = paneSession;
             paneController.Command += (s, e) => PaneCommand(paneSession, window, e.Command);
             screen.Focus.Focus(pane);
             DrawFrame();
             paneSession.Clear(); // a fresh pane: nothing of the windows that were there
+            var directory = System.IO.Path.GetDirectoryName(entry.Path);
             try
             {
-                var directory = session.Path.CurrentFileSystemLocation.ProviderPath;
-                var exitCode = 0;
-                using var route = NativeCommandRoute.Into(session, (program, arguments) => exitCode = paneSession.Run(program, arguments, directory));
-                session.InvokeCommand.InvokeScript(session, ScriptBlock.Create("param($file) ef $file"), entry.Path);
-                status = route.Launches == 0 ? $"ef opened {entry.Name} without a console program"
-                    : exitCode == 0 ? $"edited {entry.Name}"
-                    : $"the editor ended with exit code {exitCode} ({entry.Name})";
+                status = consoleLoading ? LoadingProfile : status;
+                status = await Space().InvokeAsync(s =>
+                {
+                    var exitCode = 0;
+                    using var route = NativeCommandRoute.Into(s, (program, arguments) => exitCode = paneSession.Run(program, arguments, directory));
+                    s.InvokeCommand.InvokeScript(s, ScriptBlock.Create("param($file) ef $file"), entry.Path);
+                    return route.Launches == 0 ? $"ef opened {entry.Name} without a console program"
+                        : exitCode == 0 ? $"edited {entry.Name}"
+                        : $"the editor ended with exit code {exitCode} ({entry.Name})";
+                });
             }
             catch (Exception ex)
             {
-                status = "ef failed: " + ex.Message;
+                status = "ef failed: " + ex.GetBaseException().Message;
             }
             finally
             {
+                paneSession.Dispose();
                 editing = null;
                 desktop.Forget(window);
                 window.Parent?.Remove(window);
@@ -662,19 +736,17 @@ public static class LiveTreeDemo
         // PowerShell would give the console continue from where the prompt
         // left the cursor. Esc on an empty line, or exit, returns to the
         // tree; the window keeps its transcript until its red light closes it.
-        var promptLine = new PromptLine(session);
-        // PwrZTree keeps the keyboard and the mouse while the prompt is open:
-        // PSReadLine gets its keys from PromptInput. A click elsewhere
-        // interrupts the read (the typed text is kept) and goes to the UI;
-        // x or a click on the console comes back with the text restored.
-        PromptInput promptInput = null;
+        //
+        // A coroutine on the UI thread: reading a line and running it are
+        // awaited on the console's thread, so a command that runs for ever
+        // (while ($true) { sleep 1; echo "Hola" }) never holds the UI.
+        PromptLine promptLine = null; // the turn's, for Ctrl-C from the reader thread
         CancellationTokenSource readCancel = null;
         var reading = false;
         var typedAhead = new List<KeyInput>(); // keys typed into the idle console: the prompt resumes with them
         var consoleArea = default(Rect); // the console's interior, for the reader thread
-        void Execute()
+        async Task ExecuteAsync()
         {
-
             if (editing is not null)
             {
                 status = "an editor is running: finish it first (F12 goes back to it)";
@@ -686,15 +758,17 @@ public static class LiveTreeDemo
                 Expand(false);
             }
 
+            var here = view().Cursor.Item.Path; // ZTW: the command line starts in the cursor's folder
             try
             {
-                session.Path.SetLocation(view().Cursor.Item.Path); // ZTW: the command line starts in the cursor's folder
+                session.Path.SetLocation(here);
             }
             catch (Exception ex) when (ex is RuntimeException or ArgumentException)
             {
-                status = $"could not go to {view().Cursor.Item.Path}: {ex.Message}";
+                status = $"could not go to {here}: {ex.Message}";
             }
 
+            var console0 = Space();
             if (console is null)
             {
                 var (pane, paneController, window) = NewPaneWindow("eXecute", Math.Max(8, (size.Height - 4) / 2));
@@ -704,7 +778,7 @@ public static class LiveTreeDemo
                 {
                     if (!prompting && console is { IsRunning: false } && editing is null)
                     {
-                        ui.Post(() => Guarded("eXecute", Execute)); // back to the prompt
+                        ui.Post(() => Guarded("eXecute", ExecuteAsync)); // back to the prompt
                     }
                 };
                 // Typing into the console while no program runs there is typing at the prompt.
@@ -715,7 +789,7 @@ public static class LiveTreeDemo
                         typedAhead.Add(key);
                         if (typedAhead.Count == 1)
                         {
-                            ui.Post(() => Guarded("eXecute", Execute));
+                            ui.Post(() => Guarded("eXecute", ExecuteAsync));
                         }
                     }
                 };
@@ -727,6 +801,11 @@ public static class LiveTreeDemo
                 };
                 DrawFrame();
                 console.Clear(); // the console starts empty (the UI drew there before)
+                if (profileText.Length > 0)
+                {
+                    console.Write(profileText.ToString()); // what the profile said while loading
+                    profileText.Clear();
+                }
             }
 
             desktop.Restore(consoleWindow);
@@ -745,40 +824,56 @@ public static class LiveTreeDemo
                 mouse = term.EnableMouse(MouseTracking.Drag);
             }
 
-            promptInput ??= PromptInput.Install();
             prompting = true;
             menu.IsVisible = false; // the console reaches the last row, as PSReadLine's scrolling assumes (with the taskbar on top)
+            if (consoleLoading)
+            {
+                status = LoadingProfile;
+            }
+
             DrawFrame();
             Region();
             var paneSession = console;
-            // Programs PowerShell would give the console (cmd.exe, vim.exe,
-            // also from scripts) run in the pane; captured ones run as usual.
-            using var route = NativeCommandRoute.Into(session, (program, arguments) =>
-            {
-                screen.Focus.Focus(paneSession.Pane);
-                try
-                {
-                    return paneSession.Run(program, arguments, session.Path.CurrentFileSystemLocation.ProviderPath);
-                }
-                finally
-                {
-                    if (consoleWindow.IsMinimised)
-                    {
-                        desktop.Restore(consoleWindow); // it finished while minimised: show how it ended
-                        paneSession.Relayout();
-                        Region();
-                    }
-
-                    DrawFrame();
-                }
-            }, NativeCommandRoute.RouteMode.Uncaptured, () =>
-            {
-                // cls: the console is the pane, so clearing the screen clears the pane.
-                paneSession.Clear();
-                consoleArea = paneSession.Pane.ScreenInterior;
-            });
+            IDisposable route = null;
             try
             {
+                await consoleReady; // the first x can come before the profile has loaded
+                // On the console's thread: its location is the tree's, and
+                // the programs PowerShell would give the console (cmd.exe,
+                // vim.exe, also from scripts) run in the pane; captured ones
+                // run as usual. Inside a command, the console's thread waits
+                // for the UI, never the other way round.
+                promptLine = await console0.InvokeAsync(s =>
+                {
+                    s.Path.SetLocation(here);
+                    route = NativeCommandRoute.Into(s, (program, arguments) =>
+                    {
+                        ui.InvokeAsync(() => screen.Focus.Focus(paneSession.Pane)).GetAwaiter().GetResult();
+                        try
+                        {
+                            return paneSession.Run(program, arguments, s.Path.CurrentFileSystemLocation.ProviderPath);
+                        }
+                        finally
+                        {
+                            ui.InvokeAsync(() =>
+                            {
+                                if (consoleWindow.IsMinimised)
+                                {
+                                    desktop.Restore(consoleWindow); // it finished while minimised: show how it ended
+                                    paneSession.Relayout();
+                                    Region();
+                                }
+                            }).GetAwaiter().GetResult();
+                        }
+                    }, NativeCommandRoute.RouteMode.Uncaptured, () => ui.InvokeAsync(() =>
+                    {
+                        // cls: the console is the pane, so clearing the screen clears the pane.
+                        paneSession.Clear();
+                        consoleArea = paneSession.Pane.ScreenInterior;
+                    }).GetAwaiter().GetResult());
+                    return new PromptLine(s) { OutputLock = promptInput?.OutputLock };
+                });
+
                 while (true)
                 {
                     // The prompt goes where the output ended, as in a console
@@ -796,40 +891,48 @@ public static class LiveTreeDemo
                         tx.MoveTo(row, column);
                     }
 
+                    var prompt = promptLine;
+                    var input = promptInput;
                     string line;
-                    if (promptInput is null)
+                    int cursorRow, cursorColumn;
+                    if (input is null)
                     {
+                        // Without PromptInput, PSReadLine reads the console itself (the mouse waits).
                         using (term.LendInput())
                         {
-                            line = promptLine.Read(); // without PromptInput: PSReadLine reads the console (the mouse waits)
+                            (line, cursorRow, cursorColumn) = await console0.InvokeAsync(s => (prompt.Read(), Console.CursorTop - Console.WindowTop, Console.CursorLeft));
                         }
                     }
                     else
                     {
-                        readCancel = new CancellationTokenSource();
-                        promptInput.Clear();
+                        var cancel = readCancel = new CancellationTokenSource();
+                        input.Clear();
                         // An interrupted line needs nothing from here: PSReadLine
                         // keeps it and shows it again when the prompt resumes
                         // (verified with 2.1; typing it back in doubled it).
-
                         foreach (var key in typedAhead)
                         {
-                            promptInput.Feed(key);
+                            input.Feed(key);
                         }
 
                         typedAhead.Clear();
-                        reading = true;
-                        try
+                        (line, cursorRow, cursorColumn) = await console0.InvokeAsync(s =>
                         {
-                            line = promptLine.Read(readCancel.Token);
-                        }
-                        finally
-                        {
-                            reading = false;
-                        }
-
-
-                        if (promptLine.Interrupted)
+                            reading = true;
+                            try
+                            {
+                                var read = prompt.Read(cancel.Token);
+                                lock (input.OutputLock)
+                                {
+                                    return (read, Console.CursorTop - Console.WindowTop, Console.CursorLeft);
+                                }
+                            }
+                            finally
+                            {
+                                reading = false;
+                            }
+                        });
+                        if (prompt.Interrupted)
                         {
                             break; // a click elsewhere: the UI takes it; the prompt waits, drawn, until x or a click on the console
                         }
@@ -838,8 +941,8 @@ public static class LiveTreeDemo
                     // PSReadLine drew the prompt and the line and moved on:
                     // the pane's output continues where it left the cursor,
                     // and the history keeps what it drew for replays.
-                    paneSession.Note(promptLine.LastPrompt.Replace("\r\n", "\n").Replace("\n", "\r\n") + (line ?? string.Empty) + "\r\n");
-                    paneSession.Place(Console.CursorTop - Console.WindowTop, Console.CursorLeft);
+                    paneSession.Note(prompt.LastPrompt.Replace("\r\n", "\n").Replace("\n", "\r\n") + (line ?? string.Empty) + "\r\n");
+                    paneSession.Place(cursorRow, cursorColumn);
                     if (line is null || line.Trim() == "exit")
                     {
                         break;
@@ -847,15 +950,25 @@ public static class LiveTreeDemo
 
                     consoleWindow.State = ProgressState.Indeterminate;
                     consoleWindow.IsFinished = false;
-                    var ok = promptLine.Run(line, paneSession.Write, paneSession.Columns);
+                    var columns = paneSession.Columns;
+                    var (ok, pwd) = await console0.InvokeAsync(s => (prompt.Run(line, paneSession.Write, columns), s.Path.CurrentLocation.Path));
                     consoleWindow.State = ok ? ProgressState.Hidden : ProgressState.Error;
                     consoleWindow.IsFinished = !ok;
 
-                    // $PWD → the tree (rule 4: both ways).
-                    var pwd = session.Path.CurrentLocation.Path.TrimEnd('\\', '/');
-                    if (active.Model.Rows.FirstOrDefault(n => string.Equals(n.Item.Path.TrimEnd('\\', '/'), pwd, StringComparison.OrdinalIgnoreCase)) is { } here)
+                    // The console's $PWD → the tree and your session (rule 4: both ways).
+                    try
                     {
-                        view().MoveTo(here);
+                        session.Path.SetLocation(pwd);
+                    }
+                    catch (Exception ex) when (ex is RuntimeException or ArgumentException)
+                    {
+                        status = $"could not follow the console to {pwd}: {ex.Message}";
+                    }
+
+                    var trimmed = pwd.TrimEnd('\\', '/');
+                    if (active.Model.Rows.FirstOrDefault(n => string.Equals(n.Item.Path.TrimEnd('\\', '/'), trimmed, StringComparison.OrdinalIgnoreCase)) is { } there)
+                    {
+                        view().MoveTo(there);
                     }
 
                     DrawFrame();
@@ -863,6 +976,11 @@ public static class LiveTreeDemo
             }
             finally
             {
+                if (route is not null)
+                {
+                    _ = console0.InvokeAsync(_ => route.Dispose()); // the console's own hook, removed on its thread
+                }
+
                 prompting = false;
                 region?.Dispose();
                 region = null;
@@ -897,7 +1015,7 @@ public static class LiveTreeDemo
                 }
                 else if (expanded && fileView.Current is { } entry)
                 {
-                    Guarded("Edit", () => Edit(entry));
+                    Guarded("Edit", () => EditAsync(entry));
                 }
                 else
                 {
@@ -915,18 +1033,18 @@ public static class LiveTreeDemo
                 }
                 else
                 {
-                    Guarded("eXecute", Execute);
+                    Guarded("eXecute", ExecuteAsync);
                 }
             }
         };
 
         // A command that fails says so (status line, and the whole exception
         // in $env:PWRZTREE_DEBUG if set) and the UI carries on.
-        void Guarded(string what, Action action)
+        async void Guarded(string what, Func<Task> action)
         {
             try
             {
-                action();
+                await action();
             }
             catch (Exception ex)
             {
@@ -984,7 +1102,23 @@ public static class LiveTreeDemo
                 ];
             surface.Clear();
             screen.Render(surface);
-            renderer.Render(surface);
+            if (reading && promptInput is { } input)
+            {
+                // PSReadLine is reading on the console's thread and owns the
+                // cursor: the frame waits for whatever it is drawing, then
+                // gives the cursor back where it left it.
+                lock (input.OutputLock)
+                {
+                    var (row, column) = (Console.CursorTop - Console.WindowTop, Console.CursorLeft);
+                    renderer.Render(surface);
+                    using var tx = term.BeginWrite();
+                    tx.MoveTo(row, column);
+                }
+            }
+            else
+            {
+                renderer.Render(surface);
+            }
 
             // A dragged border, a minimised or full-screen window: the panes follow their windows.
             if (editing?.FollowBounds() is true || console?.FollowBounds() is true)
@@ -1023,9 +1157,19 @@ public static class LiveTreeDemo
                 Expand(true);
             }
 
+            foreach (var c in run)
+            {
+                typedAhead.Add(new KeyInput(KeyCode.Character, c)); // -Run: typed at the first prompt
+            }
+
+            if (run.Length > 0)
+            {
+                typedAhead.Add(new KeyInput(KeyCode.Enter));
+            }
+
             if (execute)
             {
-                ui.Post(Execute);
+                ui.Post(() => Guarded("eXecute", ExecuteAsync));
             }
         });
         // The clock in the taskbar.
@@ -1036,6 +1180,11 @@ public static class LiveTreeDemo
             while (!stop.IsCancellationRequested)
             {
                 var input = await term.ReadInputAsync(stop.Token);
+                if (Environment.GetEnvironmentVariable("PWRZTREE_INPUT_LOG") is { } inputLog)
+                {
+                    System.IO.File.AppendAllText(inputLog, $"{DateTime.Now:HH:mm:ss.fff} {(reading ? "prompt " : string.Empty)}{input}{Environment.NewLine}");
+                }
+
                 if (reading && promptInput is { } feed && readCancel is { IsCancellationRequested: false })
                 {
                     if (input is KeyInput key)
@@ -1056,15 +1205,10 @@ public static class LiveTreeDemo
                     }
                 }
 
-                if (input is KeyInput { Key: KeyCode.Character, Character: 'c', Modifiers: KeyModifiers.Control } && promptLine.IsRunning && console is { IsRunning: false })
+                if (input is KeyInput { Key: KeyCode.Character, Character: 'c', Modifiers: KeyModifiers.Control } && promptLine is { IsRunning: true } && console is { IsRunning: false })
                 {
-                    promptLine.Stop(); // Ctrl-C stops the command; the UI thread is busy running it
+                    promptLine.Stop(); // Ctrl-C stops the command running in the console runspace
                     continue;
-                }
-
-                if (Environment.GetEnvironmentVariable("PWRZTREE_INPUT_LOG") is { } inputLog)
-                {
-                    System.IO.File.AppendAllText(inputLog, $"{DateTime.Now:HH:mm:ss.fff} {input}{Environment.NewLine}");
                 }
 
                 ui.Post(() => screen.Dispatch(input));
@@ -1077,6 +1221,8 @@ public static class LiveTreeDemo
         }
         finally
         {
+            readCancel?.Cancel(); // a prompt still reading ends
+            consoleSpace?.Dispose(); // a command still running is stopped, as closing a console tab does
             promptInput?.Dispose();
             CloseConsole();
             foreach (var drive in drives)
@@ -1103,7 +1249,7 @@ public static class LiveTreeDemo
 '@
 
 try {
-    [LiveTreeDemo]::Run($ExecutionContext.SessionState, (Resolve-Path $Sandbox).ProviderPath, $Select, $Expand.IsPresent, $Tag, $Execute.IsPresent, $TaskBar)
+    [LiveTreeDemo]::Run($ExecutionContext.SessionState, (Resolve-Path $Sandbox).ProviderPath, $Select, $Expand.IsPresent, $Tag, $Execute.IsPresent, $TaskBar, $loadProfile, $Run)
 }
 finally {
     Get-Job | Remove-Job -Force -ErrorAction SilentlyContinue

@@ -88,10 +88,21 @@ public sealed class TagSet : IReadOnlyList<PSObject>, IFileTags
             return set;
         }
 
-        session.InvokeCommand.InvokeScript(
-            $"Set-Variable -Name {VariableName} -Scope Global -Value $args[0] -Description 'Tagged items (PwrZTree)'", set);
-        session.PSVariable.Get("global:" + VariableName).Attributes.Add(new TaggedTransformation(set));
+        set.ShareWith(session);
         return set;
+    }
+
+    /// <summary>
+    /// Makes <c>$Tagged</c> in another runspace (an eXecute console) this
+    /// same set, by reference: tags made there are the UI's and the user's.
+    /// Call on that runspace's pipeline thread.
+    /// </summary>
+    public void ShareWith(SessionState session)
+    {
+        ArgumentNullException.ThrowIfNull(session);
+        session.InvokeCommand.InvokeScript(
+            $"Set-Variable -Name {VariableName} -Scope Global -Value $args[0] -Description 'Tagged items (PwrZTree)'", this);
+        session.PSVariable.Get("global:" + VariableName).Attributes.Add(new TaggedTransformation(this));
     }
 
     /// <summary>

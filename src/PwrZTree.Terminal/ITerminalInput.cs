@@ -39,6 +39,8 @@ public interface ITerminalInput : IDisposable
 /// and clicks arrive as VT text (otherwise they are console mouse records
 /// that ReadKey drops), and puts the user's mode back while input is lent
 /// (PSReadLine and commands see the console as before) and on dispose.
+/// On every platform, Ctrl-C is read as a key meanwhile
+/// (<see cref="Console.TreatControlCAsInput"/>), not raised as a signal.
 /// TODO(verify): on Linux and macOS, that ReadKey passes unknown sequences
 /// (query answers, mouse reports) through as characters.
 /// </para>
@@ -98,6 +100,15 @@ public sealed class ConsoleTerminalInput : ITerminalInput
         lock (_modeLock)
         {
             _originalMode ??= NativeMethods.EnableVirtualTerminalInputMode();
+            if (_controlCWasInput is null && !Console.IsInputRedirected)
+            {
+                // Ctrl-C is a key while PwrZTree reads: otherwise the console
+                // makes it a signal, and pwsh stops the pipeline PwrZTree runs
+                // in instead of the command the user meant (a command in an
+                // eXecute console runs on another thread, in another runspace).
+                _controlCWasInput = Console.TreatControlCAsInput;
+                Console.TreatControlCAsInput = true;
+            }
         }
     }
 
@@ -110,8 +121,16 @@ public sealed class ConsoleTerminalInput : ITerminalInput
                 NativeMethods.RestoreInputMode(mode);
                 _originalMode = null;
             }
+
+            if (_controlCWasInput is { } wasInput)
+            {
+                Console.TreatControlCAsInput = wasInput;
+                _controlCWasInput = null;
+            }
         }
     }
+
+    private bool? _controlCWasInput;
 
     private void Run(ITerminalInputSink sink)
     {
