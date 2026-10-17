@@ -40,6 +40,8 @@ public sealed class PromptLine
     private const string ReadScript = """
         $readLine = [Microsoft.PowerShell.PSConsoleReadLine]
         $escape = Get-PSReadLineKeyHandler -Chord Escape | Select-Object -First 1
+        # F24 does nothing: PwrZTree hands it to PSReadLine's key thread after an interrupted read.
+        Set-PSReadLineKeyHandler -Chord F24 -BriefDescription 'PwrZTree' -ScriptBlock { }
         Set-PSReadLineKeyHandler -Chord Escape -BriefDescription 'PwrZTree' -Description 'Empty line: back to the tree' -ScriptBlock {
             $line = $null; $cursor = $null
             [Microsoft.PowerShell.PSConsoleReadLine]::GetBufferState([ref]$line, [ref]$cursor)
@@ -51,15 +53,18 @@ public sealed class PromptLine
             }
         }
         try {
-            # 2.1 has ReadLine(runspace, intrinsics); 2.3 has (runspace, intrinsics, lastRunStatus):
-            # take the shortest and pass $null for anything after the first two.
-            $method = $readLine.GetMethods() | Where-Object Name -eq ReadLine | Sort-Object { $_.GetParameters().Count } | Select-Object -First 1
+            # The overload with a CancellationToken (2.1: runspace, intrinsics, token;
+            # 2.3: ..., token, lastRunStatus), so PwrZTree can interrupt the read;
+            # $null for anything else.
+            $method = $readLine.GetMethods() | Where-Object { $_.Name -eq 'ReadLine' -and $_.GetParameters().ParameterType.Name -contains 'CancellationToken' } | Select-Object -First 1
             $arguments = [object[]]::new($method.GetParameters().Count)
             $arguments[0] = $Host.Runspace
             $arguments[1] = $ExecutionContext
+            $arguments[2] = $args[0]
             $method.Invoke($null, $arguments)
         }
         finally {
+            Remove-PSReadLineKeyHandler -Chord F24
             if ($escape -and $escape.Function -ne 'CustomAction') {
                 Set-PSReadLineKeyHandler -Chord Escape -Function $escape.Function
             } else {
@@ -83,8 +88,9 @@ public sealed class PromptLine
     /// user leaves (Esc on an empty line). The cursor must be where the
     /// prompt goes.
     /// </summary>
-    public string? Read()
+    public string? Read(CancellationToken cancellation = default)
     {
+        Interrupted = false;
         LastPrompt = PromptText();
         Console.Write(LastPrompt);
         if (!UsesPSReadLine)
@@ -93,7 +99,12 @@ public sealed class PromptLine
         }
 
         _session.PSVariable.Remove(LeaveVariable);
-        var line = _session.InvokeCommand.InvokeScript(ReadScript).FirstOrDefault()?.BaseObject as string ?? string.Empty;
+        var line = _session.InvokeCommand.InvokeScript(ReadScript, cancellation).FirstOrDefault()?.BaseObject as string ?? string.Empty;
+        if (cancellation.IsCancellationRequested && _session.PSVariable.GetValue(LeaveVariable) is not true)
+        {
+            Interrupted = true; // cut short (a click elsewhere): not a line, nothing to run
+            return null;
+        }
         if (_session.PSVariable.GetValue(LeaveVariable) is true)
         {
             _session.PSVariable.Remove(LeaveVariable);
@@ -139,6 +150,9 @@ public sealed class PromptLine
     /// line, so it reads like a console session.
     /// </summary>
     public string LastPrompt { get; private set; } = string.Empty;
+
+    /// <summary>The last <see cref="Read"/> was cut short by its token (it returned null).</summary>
+    public bool Interrupted { get; private set; }
 
     /// <summary>Whether a command is running.</summary>
     public bool IsRunning => _running is not null;

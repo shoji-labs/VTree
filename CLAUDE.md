@@ -1660,15 +1660,62 @@ Gotchas:
   proxy starts at one cell, and `FollowBounds` or `Run` set the real size.
 - `Env:` lists the user's environment (including secret names): no
   screenshots of it in PRs.
-- **While the eXecute prompt is open, the mouse is off** (PSReadLine reads
-  the keyboard; mouse reports would arrive as typed text). Clicks and drags
-  work again after Esc. To fix: read mouse events alongside PSReadLine.
+- **The mouse works while the eXecute prompt is open** (fixed 2026-10-16;
+  see "PwrZTree owns the input while the prompt is open" below).
 - **Never test with the user's real mouse.** A probe that moved the cursor
   and clicked (`SetCursorPos`, `mouse_event`) hit another application
   because the Windows Terminal window had not come to the front, and its
   screenshot captured that application. Test through wmux, typing SGR
   mouse reports as text, and ask the user to confirm in their terminal,
   with `$env:PWRZTREE_INPUT_LOG` set if needed.
+
+### PwrZTree owns the input while the prompt is open (built 2026-10-16)
+
+The problem: PSReadLine read the console itself, and the UI thread was
+blocked inside `ReadLine`. So the mouse had to be off (its reports would
+have been typed into the line), and nothing reached the windows until Esc.
+
+**PSReadLine gets its keys from PwrZTree (`PromptInput`, module):**
+- PSReadLine reads through its own console abstraction: the
+  `_console` field of `PSConsoleReadLine._singleton`, of type
+  `Microsoft.PowerShell.Internal.IConsole`, public in 2.1. `PromptInput`
+  puts a `DispatchProxy` (`PromptConsole`) there, built at run time with
+  nothing compiled against PSReadLine. It forwards every member to the real
+  console, except `ReadKey` and `KeyAvailable`, which come from a queue
+  PwrZTree feeds.
+- PwrZTree's input reader keeps reading (VT input mode, mouse reporting on)
+  for the whole prompt. While PSReadLine reads, it sends keys to PSReadLine
+  (`Feed`, converted to the `ConsoleKeyInfo` a Windows console reports:
+  `ToConsoleKey`).
+- **A mouse press or wheel outside the console interrupts the read**
+  (`PromptLine.Read(token)` uses PSReadLine's `ReadLine` overload with a
+  `CancellationToken`; `Interrupted` says so). The event goes to the UI: a
+  window's lights and border drags work while the prompt is open. Moves and
+  releases inside the console are ignored, since PSReadLine has no mouse.
+- **Resuming:** `x`, a click on the console, or keys typed into the idle
+  console (kept and fed after the prompt). The rows the interrupted prompt
+  left are erased, and the prompt is drawn again.
+- **PSReadLine (2.1) keeps an interrupted line and shows it again by
+  itself.** Typing it back in doubled it ("echo halfecho half"), so
+  PwrZTree restores nothing.
+- **The first key after an interruption was lost.** PSReadLine's key thread
+  is still waiting in the proxy for the cancelled read, and drops what it
+  gets. `ReleaseInterruptedRead` hands it F24, bound to an empty handler
+  while the prompt is open (PSReadLine 2.1 has no `Ignore` function).
+- After an interruption the keyboard goes back to the Directory window, so
+  `x` is the command again, not a letter typed into the console.
+- `PromptInput` stays installed while the demo runs. Taken out (`Dispose`),
+  a read still waiting in it carries on from the real console, so the
+  user's own prompt neither loses nor gains a key.
+- Without PSReadLine, or if it looks different, `Install` returns null and
+  the prompt borrows the console as before (the mouse waits).
+
+Verified through wmux:
+- typing reached PSReadLine;
+- with `echo half` typed, a click on Info's yellow light minimised Info;
+  `x` resumed with one `echo half`, and one Enter printed "half";
+- a click in the tree interrupted an empty prompt and moved the cursor;
+- the console's border was dragged with the prompt open.
 
 Not built yet:
 - **jobs as their own taskbar entries** (each with a window that drills

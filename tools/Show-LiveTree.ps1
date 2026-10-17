@@ -657,8 +657,18 @@ public static class LiveTreeDemo
         // left the cursor. Esc on an empty line, or exit, returns to the
         // tree; the window keeps its transcript until its red light closes it.
         var promptLine = new PromptLine(session);
+        // PwrZTree keeps the keyboard and the mouse while the prompt is open:
+        // PSReadLine gets its keys from PromptInput. A click elsewhere
+        // interrupts the read (the typed text is kept) and goes to the UI;
+        // x or a click on the console comes back with the text restored.
+        PromptInput promptInput = null;
+        CancellationTokenSource readCancel = null;
+        var reading = false;
+        var typedAhead = new List<KeyInput>(); // keys typed into the idle console: the prompt resumes with them
+        var consoleArea = default(Rect); // the console's interior, for the reader thread
         void Execute()
         {
+
             if (editing is not null)
             {
                 status = "an editor is running: finish it first (F12 goes back to it)";
@@ -684,6 +694,25 @@ public static class LiveTreeDemo
                 var (pane, paneController, window) = NewPaneWindow("eXecute", Math.Max(8, (size.Height - 4) / 2));
                 consoleWindow = window;
                 console = new PaneSession(term, ui, paneController);
+                pane.Click += (s, e) =>
+                {
+                    if (!prompting && console is { IsRunning: false } && editing is null)
+                    {
+                        ui.Post(() => Guarded("eXecute", Execute)); // back to the prompt
+                    }
+                };
+                // Typing into the console while no program runs there is typing at the prompt.
+                paneController.ProgramInput += (s, e) =>
+                {
+                    if (e.Input is KeyInput key && !prompting && console is { IsRunning: false } && editing is null)
+                    {
+                        typedAhead.Add(key);
+                        if (typedAhead.Count == 1)
+                        {
+                            ui.Post(() => Guarded("eXecute", Execute));
+                        }
+                    }
+                };
                 var session0 = console;
                 paneController.Command += (s, e) =>
                 {
@@ -695,10 +724,14 @@ public static class LiveTreeDemo
             }
 
             desktop.Restore(consoleWindow);
-            // Session scopes close in reverse order: give back the mouse and
-            // the hidden cursor before the scroll region opens (a frame may open it).
+            // The cursor shows for the prompt; the mouse stays on (PSReadLine
+            // never sees it). Session scopes close in reverse order, so the
+            // mouse is reopened after the cursor is given back, and both
+            // before the scroll region opens (a frame may open it).
             mouse.Dispose();
             hidden.Dispose();
+            mouse = term.EnableMouse(MouseTracking.Drag);
+            promptInput ??= PromptInput.Install();
             prompting = true;
             menu.IsVisible = false; // the console reaches the last row, as PSReadLine's scrolling assumes (with the taskbar on top)
             DrawFrame();
@@ -729,17 +762,58 @@ public static class LiveTreeDemo
             {
                 while (true)
                 {
-                    // The prompt goes where the output ended, as in a console.
+                    // The prompt goes where the output ended, as in a console
+                    // (rows an interrupted prompt left there are erased first).
+                    consoleArea = paneSession.Pane.ScreenInterior;
                     using (var tx = term.BeginWrite())
                     {
                         var (row, column) = paneSession.TerminalCursor;
+                        for (var r = row; r < consoleArea.Bottom; r++)
+                        {
+                            tx.MoveTo(r, consoleArea.Column);
+                            tx.EraseToEndOfLine();
+                        }
+
                         tx.MoveTo(row, column);
                     }
 
                     string line;
-                    using (term.LendInput())
+                    if (promptInput is null)
                     {
-                        line = promptLine.Read();
+                        using (term.LendInput())
+                        {
+                            line = promptLine.Read(); // without PromptInput: PSReadLine reads the console (the mouse waits)
+                        }
+                    }
+                    else
+                    {
+                        readCancel = new CancellationTokenSource();
+                        promptInput.Clear();
+                        // An interrupted line needs nothing from here: PSReadLine
+                        // keeps it and shows it again when the prompt resumes
+                        // (verified with 2.1; typing it back in doubled it).
+
+                        foreach (var key in typedAhead)
+                        {
+                            promptInput.Feed(key);
+                        }
+
+                        typedAhead.Clear();
+                        reading = true;
+                        try
+                        {
+                            line = promptLine.Read(readCancel.Token);
+                        }
+                        finally
+                        {
+                            reading = false;
+                        }
+
+
+                        if (promptLine.Interrupted)
+                        {
+                            break; // a click elsewhere: the UI takes it; the prompt waits, drawn, until x or a click on the console
+                        }
                     }
 
                     // PSReadLine drew the prompt and the line and moved on:
@@ -774,9 +848,13 @@ public static class LiveTreeDemo
                 region?.Dispose();
                 region = null;
                 menu.IsVisible = true;
+                mouse.Dispose();
                 hidden = term.HideCursor();
                 mouse = term.EnableMouse(MouseTracking.Drag);
+                // The keyboard goes back to the Directory window; the click that
+                // interrupted the prompt (dispatched next) focuses what it hits.
                 screen.Focus.Focus(view());
+
                 renderer.Invalidate();
             }
         }
@@ -940,6 +1018,26 @@ public static class LiveTreeDemo
             while (!stop.IsCancellationRequested)
             {
                 var input = await term.ReadInputAsync(stop.Token);
+                if (reading && promptInput is { } feed && readCancel is { IsCancellationRequested: false })
+                {
+                    if (input is KeyInput key)
+                    {
+                        feed.Feed(key); // the prompt has the keyboard
+                        continue;
+                    }
+
+                    if (input is MouseInput click)
+                    {
+                        if (consoleArea.Contains(click.Row, click.Column) || click.Action is MouseAction.Move or MouseAction.Release)
+                        {
+                            continue; // PSReadLine has no mouse; the console's own area keeps the prompt
+                        }
+
+                        readCancel?.Cancel(); // a click elsewhere: the line waits in PSReadLine, the UI gets the click
+                        feed.ReleaseInterruptedRead();
+                    }
+                }
+
                 if (input is KeyInput { Key: KeyCode.Character, Character: 'c', Modifiers: KeyModifiers.Control } && promptLine.IsRunning && console is { IsRunning: false })
                 {
                     promptLine.Stop(); // Ctrl-C stops the command; the UI thread is busy running it
@@ -961,6 +1059,7 @@ public static class LiveTreeDemo
         }
         finally
         {
+            promptInput?.Dispose();
             CloseConsole();
             foreach (var drive in drives)
             {
