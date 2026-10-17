@@ -120,6 +120,71 @@ public class WindowTests
         Assert.Equal(split.MinimumSize, top.Bounds.Height);
     }
 
+    [Fact]
+    public void A_window_stacked_below_uses_its_title_bar_as_the_border_and_spends_no_row_on_a_line()
+    {
+        var screen = NewScreen();
+        var split = screen.Add(new SplitContainer(SplitOrientation.Rows) { Bounds = new Rect(0, 0, 20, 40) });
+        var top = split.Add(new Element(), 0);
+        var window = split.Add(new Window(new Element(), "eXecute"), 8);
+        var surface = new Surface(20, 60);
+
+        screen.Render(surface);
+
+        Assert.Equal(12, top.Bounds.Height);
+        Assert.Equal(12, window.Bounds.Row);   // right under the content above: no "───" row
+        Assert.DoesNotContain('─', surface.RowText(11) + surface.RowText(12));
+    }
+
+    [Fact]
+    public void Dragging_a_title_bar_resizes_but_its_lights_stay_buttons()
+    {
+        var screen = NewScreen();
+        var split = screen.Add(new SplitContainer(SplitOrientation.Rows) { Bounds = new Rect(0, 0, 20, 40) });
+        var top = split.Add(new Element(), 0);
+        var window = split.Add(new Window(new Element(), "eXecute"), 8);
+        var asked = new List<WindowCommand>();
+        window.Command += (_, e) => asked.Add(e.Command);
+        screen.Render(new Surface(20, 60));
+
+        screen.Dispatch(new MouseInput(MouseAction.Press, MouseButton.Left, 12, 20));
+        screen.Dispatch(new MouseInput(MouseAction.Move, MouseButton.Left, 6, 20));
+        screen.Dispatch(new MouseInput(MouseAction.Release, MouseButton.Left, 6, 20));
+        screen.Render(new Surface(20, 60));
+        Assert.Equal(6, top.Bounds.Height);
+        Assert.Equal(6, window.Bounds.Row);
+        Assert.Equal(14, window.Bounds.Height);
+
+        Click(screen, 6, 3);   // the yellow light: still a button, not a drag
+        Assert.Equal([WindowCommand.Minimise], asked);
+        Assert.Equal(6, window.Bounds.Row);
+    }
+    [Fact]
+    public void A_click_on_the_title_bar_focuses_the_client_area_where_it_was_last()
+    {
+        var screen = NewScreen();
+        var split = screen.Add(new SplitContainer(SplitOrientation.Columns) { Bounds = new Rect(0, 0, 20, 60) });
+        var list = new Element { IsFocusable = true };
+        var second = new Element { IsFocusable = true };
+        var inner = new SplitContainer(SplitOrientation.Rows);
+        inner.Add(list, 0);
+        inner.Add(second, 0);
+        var left = split.Add(new Window(inner, "Directory"), 0);
+        var other = new Element { IsFocusable = true };
+        var right = split.Add(new Window(other, "Info"), 0);
+        screen.Render(new Surface(20, 60));
+
+        Click(screen, 0, 20);              // Directory's title bar: its first focusable element
+        Assert.Same(list, screen.Focus.Focused);
+
+        screen.Focus.Focus(second);
+        Click(screen, 0, right.Bounds.Column + 15);   // Info's title bar
+        Assert.Same(other, screen.Focus.Focused);
+
+        Click(screen, 0, 20);              // back: where it was, not the first
+        Assert.Same(second, screen.Focus.Focused);
+        Assert.True(left.IsFocusWithin);
+    }
     [Theory]
     [InlineData(TaskBarPosition.Top, 0)]
     [InlineData(TaskBarPosition.BottomRight, -1)]

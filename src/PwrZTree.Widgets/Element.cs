@@ -31,6 +31,18 @@ public class Element
     /// <summary>Can receive logical focus (keyboard input).</summary>
     public bool IsFocusable { get; set; }
 
+    /// <summary>
+    /// A focus scope (a window): it remembers the element last focused inside
+    /// it (<see cref="LastFocused"/>), and a press on any part of it that
+    /// cannot take focus itself (a title bar, a frame, a panel) gives focus
+    /// back to that element, else to its first focusable one, as clicking a
+    /// window's title bar activates its client area in WinUI.
+    /// </summary>
+    public bool IsFocusScope { get; set; }
+
+    /// <summary>For a focus scope, the element last focused inside it.</summary>
+    public Element? LastFocused { get; internal set; }
+
     /// <summary>Hidden elements are not drawn, not hit, and cannot hold focus.</summary>
     public bool IsVisible
     {

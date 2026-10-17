@@ -46,6 +46,7 @@ public sealed class Window : Element
     {
         Title = title ?? throw new ArgumentNullException(nameof(title));
         Content = content ?? throw new ArgumentNullException(nameof(content));
+        IsFocusScope = true; // a click on the title bar activates the client area
         Click += OnClick;
     }
 
@@ -104,6 +105,9 @@ public sealed class Window : Element
 
     /// <summary>A title bar button was clicked.</summary>
     public event EventHandler<WindowCommandEventArgs>? Command;
+
+    /// <summary>Whether <paramref name="column"/> of the title bar is one of the lights.</summary>
+    public static bool IsLight(int column) => column is CloseColumn or MinimiseColumn or FullScreenColumn;
 
     /// <summary>Raises <see cref="Command"/> (the host's keys use it too).</summary>
     public void Request(WindowCommand command) => Command?.Invoke(this, new WindowCommandEventArgs(command));

@@ -19,10 +19,15 @@ public enum SplitOrientation
 /// moved, only the borders between them resized). Hidden children (a
 /// minimised window) give their space to the others.
 /// </summary>
+/// <remarks>
+/// Stacked as rows, a <see cref="Window"/> needs no border above it: its
+/// title bar is the border, and dragging it (anywhere but on its lights)
+/// resizes the two neighbours. No row is spent on a line.
+/// </remarks>
 public sealed class SplitContainer : Element
 {
     private readonly Dictionary<Element, int> _sizes = [];
-    private readonly List<(int Position, Element Before, Element After)> _borders = [];
+    private readonly List<(int Position, Element Before, Element After, bool TitleBar)> _borders = [];
     private int _dragging = -1;
 
     /// <summary>A container tiling its children as <paramref name="orientation"/> says.</summary>
@@ -86,6 +91,11 @@ public sealed class SplitContainer : Element
         Arrange(canvas.Height, canvas.Width);
         for (var i = 0; i < _borders.Count; i++)
         {
+            if (_borders[i].TitleBar)
+            {
+                continue; // the window draws its title bar there
+            }
+
             var style = i == _dragging ? DragStyle : BorderStyle;
             var position = _borders[i].Position;
             if (Orientation == SplitOrientation.Columns)
@@ -110,7 +120,8 @@ public sealed class SplitContainer : Element
         }
 
         var total = Orientation == SplitOrientation.Columns ? width : height;
-        var space = Math.Max(0, total - (visible.Count - 1));
+        var titleBars = Enumerable.Range(1, visible.Count - 1).Select(i => IsTitleBar(visible[i])).ToArray();
+        var space = Math.Max(0, total - titleBars.Count(t => !t));
         var fixedSizes = visible.Select(c => _sizes.GetValueOrDefault(c)).ToArray();
         var flexible = fixedSizes.Count(s => s == 0);
         var wanted = fixedSizes.Sum();
@@ -146,8 +157,12 @@ public sealed class SplitContainer : Element
             position += size;
             if (i < visible.Count - 1)
             {
-                _borders.Add((position, visible[i], visible[i + 1]));
-                position++;
+                var titleBar = titleBars[i];
+                _borders.Add((position, visible[i], visible[i + 1], titleBar));
+                if (!titleBar)
+                {
+                    position++;
+                }
             }
         }
     }
@@ -161,7 +176,8 @@ public sealed class SplitContainer : Element
         switch (e.Action)
         {
             case MouseAction.Press when e.Button == MouseButton.Left:
-                _dragging = _borders.FindIndex(b => b.Position == along);
+                // A title bar's lights stay buttons; the rest of it is the border.
+                _dragging = _borders.FindIndex(b => b.Position == along && !(b.TitleBar && Window.IsLight(at.Column - b.After.Bounds.Column)));
                 e.Handled = _dragging >= 0;
                 break;
             case MouseAction.Move when _dragging >= 0:
@@ -175,12 +191,17 @@ public sealed class SplitContainer : Element
         }
     }
 
+    // A window stacked below another uses its title bar as the border.
+    private bool IsTitleBar(Element after) => Orientation == SplitOrientation.Rows && after is Window;
+
     private void Drag(int to)
     {
-        var (position, before, after) = _borders[_dragging];
+        var (position, before, after, titleBar) = _borders[_dragging];
         var beforeSize = SizeOf(before);
         var afterSize = SizeOf(after);
-        var delta = Math.Clamp(to - position, MinimumSize - beforeSize, afterSize - MinimumSize);
+        // A title bar belongs to the window below: it keeps its rows, its content shrinks.
+        var afterMinimum = titleBar ? MinimumSize + 1 : MinimumSize;
+        var delta = Math.Clamp(to - position, MinimumSize - beforeSize, afterSize - afterMinimum);
         if (delta == 0)
         {
             return;

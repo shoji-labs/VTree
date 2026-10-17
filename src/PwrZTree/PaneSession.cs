@@ -203,10 +203,16 @@ public sealed class PaneSession : IDisposable
     /// <summary>Where the pane's output continues (0-based terminal coordinates).</summary>
     public (int Row, int Column) TerminalCursor => _proxy.TerminalCursor;
 
-    /// <summary>Erases the pane.</summary>
+    /// <summary>
+    /// Erases the pane, as <c>cls</c> erases a console: its history goes too
+    /// (a replay would bring the old output back), and the cursor goes home.
+    /// </summary>
     public void Clear()
     {
         _ui.VerifyAccess();
+        _history.Clear();
+        _alternateMark = -1;
+        _proxy.ResetState();
         ClearPane();
     }
 

@@ -150,14 +150,11 @@ public sealed class Desktop : Element
         }
     }
 
-    /// <summary>Focuses the first focusable element of <paramref name="window"/>.</summary>
+    /// <summary>Activates <paramref name="window"/>: focus goes back to its client area (the element last focused there, else the first).</summary>
     public void Focus(Window window)
     {
         ArgumentNullException.ThrowIfNull(window);
-        if (Screen is { } screen && FirstFocusable(window) is { } target)
-        {
-            screen.Focus.Focus(target);
-        }
+        Screen?.Focus.FocusWithin(window);
     }
 
     /// <inheritdoc/>

@@ -343,6 +343,13 @@ focus manager. Events are routed like WPF's routed events:
 - **The wheel goes to the element under the pointer**, not the focused one:
   scrolling the item list does not steal focus from the tree.
 - **A click focuses** the nearest focusable element at or above the target.
+  **Windows are focus scopes** (`Element.IsFocusScope`, `LastFocused`;
+  user, 2026-10-16: "a click in the window bar must move focus to the
+  client area", "just like WinUI"): a press on a part of a window that
+  cannot take focus (its title bar, a border, a panel) focuses the window's
+  client area, which means the element last focused in it, else its first
+  focusable one (`LogicalFocus.FocusWithin`). `Desktop.Focus` (restore from the taskbar) does the
+  same. The window's lights still act on release, as before.
 - **Keyboard → logical focus.** Exactly one focused element. Keys tunnel
   root → focused (preview), then bubble focused → root. Global keys (F1, F9,
   `x` for the prompt) are handled at the root; window keys at the window,
@@ -1545,6 +1552,13 @@ Verified at the prompt, in functions and in script blocks:
   "exit" showed as "e", with "xit" after the next prompt.
 - `ef $profile` at the prompt opens vim in the pane: `Edit-File`'s
   `& $vimExe` has the pane's output downstream.
+- **`cls` clears the pane, not the screen.** PowerShell's `Clear-Host` writes
+  to the whole console buffer (`$Host.UI.RawUI.SetBufferContents`). While
+  the route lives, `NativeCommandRoute`'s `clearHost` replaces any
+  `Clear-Host` not from a module (the built-in one, or a profile's) with
+  `PaneSession.Clear`, which also drops the pane's history and homes its
+  cursor. The lookup reports `cls` as the alias itself, so aliases are
+  resolved first. `[Console]::Clear()` and native `clear` are not caught.
 
 **Long work stays usable: the build scenario.**
 - A routed program runs through `PaneSession.Run`, which pumps the UI
@@ -1603,7 +1617,7 @@ The Widgets parts (`src/PwrZTree.Widgets/Windows`):
 | Part | Does |
 |---|---|
 | `Window` | **macOS title bar:** three lights on the left (red close, yellow minimise, green full screen); coloured on the active window (`IsFocusWithin`), grey otherwise; the title centred, a `Status` on the right. The content fills the rest. A click on a light raises `Command`; the window only asks. `TaskTitle` is its short name on the taskbar. `State`, `Percent` and `IsFinished` feed its taskbar entry. |
-| `SplitContainer` | **Tiling.** Children side by side (`Columns`) or stacked (`Rows`), a one-cell border between neighbours. **Windows cannot be moved; the borders are dragged with the mouse:** a press on a border captures it, moves resize the two neighbours, never below `MinimumSize`. A child sized 0 takes what is left; when every child is sized, sizes scale to the space. A hidden child gives its space away. `Insert` and `PreferredSize` let a window return to its exact tile. |
+| `SplitContainer` | **Tiling.** Children side by side (`Columns`) or stacked (`Rows`), a one-cell border between neighbours. **A `Window` stacked below another child uses its title bar as that border** (user: the extra `───` row was wasted space): no row is spent on a line, and the title bar is dragged anywhere except on its lights, which stay buttons. **Windows cannot be moved; the borders are dragged with the mouse:** a press on a border captures it, moves resize the two neighbours, never below `MinimumSize`. A child sized 0 takes what is left; when every child is sized, sizes scale to the space. A hidden child gives its space away. `Insert` and `PreferredSize` let a window return to its exact tile. |
 | `TaskBar` | **One row.** `Position`: `Top` (the default, macOS: entries on the left, the clock on the right), `BottomCenter` (Dock), `BottomRight` (Windows 7). Each entry has a light in the OSC 9;4 colours (running cyan, failed red, warnings yellow, done green, idle white), its title, an eighths bar for a known percent (`…` when unknown), and `▾` when it has a `Menu`. Clicking an entry raises `Activated`, or opens its menu. |
 | `Desktop` | The screen: the taskbar (top or bottom row), `Root` (the tiles) and a `Footer` (ZTW's command menu). It carries out the lights: **minimise** (hidden, entry dimmed, focus moves on), **restore** from the taskbar, **full screen** (the window leaves its tile for the whole screen and goes back to the same index and size, focus kept), **close** (asked of the host with `CloseRequested`; unhandled, it minimises, as on macOS). Its entries are its windows' plus `MoreEntries` (the logged drives). |
 | `MenuItem.Light` / `Detail` | A state light before the label and text on the right: a job's state and progress in a drive's menu. |
@@ -1702,6 +1716,14 @@ have been typed into the line), and nothing reached the windows until Esc.
   is still waiting in the proxy for the cancelled read, and drops what it
   gets. `ReleaseInterruptedRead` hands it F24, bound to an empty handler
   while the prompt is open (PSReadLine 2.1 has no `Ignore` function).
+- **Never turn mouse reporting off and on while a button may be held.** The
+  press that interrupts the prompt is often the start of a border drag. The
+  demo re-enabled mouse reporting when the prompt ended, and Windows
+  Terminal then reported no motion for that press: the border did not move
+  until the prompt was out of the way (user: "drag does not work, if it
+  loses focus, then it works"). Mouse reporting now stays on through the
+  prompt; only the hidden cursor is reopened, so the session scopes are
+  closed in the order they were opened (`hiddenNewest`).
 - After an interruption the keyboard goes back to the Directory window, so
   `x` is the command again, not a letter typed into the console.
 - `PromptInput` stays installed while the demo runs. Taken out (`Dispose`),

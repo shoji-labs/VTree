@@ -68,4 +68,19 @@ public sealed class NativeCommandRouteTests : IDisposable
 
         Assert.Equal(routed ? 1 : 0, calls);
     }
+
+    [Theory]
+    [InlineData("Clear-Host")]
+    [InlineData("cls")]
+    [InlineData("function Reset-Screen { Clear-Host }; Reset-Screen")]
+    public void Clear_host_clears_the_pane_instead_of_the_console(string line)
+    {
+        var cleared = 0;
+        using (NativeCommandRoute.Into(_engine.Session, (_, _) => 0, NativeCommandRoute.RouteMode.Uncaptured, () => cleared++))
+        {
+            _engine.Run(line);
+        }
+
+        Assert.Equal(1, cleared);
+    }
 }

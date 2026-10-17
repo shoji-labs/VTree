@@ -94,6 +94,24 @@ public sealed class LogicalFocus
         return true;
     }
 
+    /// <summary>
+    /// Focuses inside <paramref name="scope"/>: the element last focused
+    /// there if it still can be, else its first focusable element (document
+    /// order). Returns false when nothing in it can take focus.
+    /// </summary>
+    public bool FocusWithin(Element scope)
+    {
+        ArgumentNullException.ThrowIfNull(scope);
+        _screen.UiThread.VerifyAccess();
+        if (scope.LastFocused is { } last && last.IsDescendantOf(scope) && Focus(last))
+        {
+            return true;
+        }
+
+        var first = DocumentOrder(scope).FirstOrDefault(CanFocus);
+        return first is not null && Focus(first);
+    }
+
     /// <summary>Moves focus to the next focusable element in document order (wrapping).</summary>
     public bool FocusNext() => Step(+1);
 
@@ -183,6 +201,14 @@ public sealed class LogicalFocus
         }
 
         Focused = next;
+        for (var scope = next?.Parent; scope is not null; scope = scope.Parent)
+        {
+            if (scope.IsFocusScope)
+            {
+                scope.LastFocused = next;
+            }
+        }
+
         previous?.RaiseLostFocus();
         next?.RaiseGotFocus();
         FocusChanged?.Invoke(this, new FocusChangedEventArgs(previous, next));
@@ -376,7 +402,10 @@ public sealed class InputDispatcher
         return Route(target, args, static (e, a) => e.RaisePreviewClick(a), static (e, a) => e.RaiseClick(a));
     }
 
-    /// <summary>A press focuses the nearest focusable element at or above the target.</summary>
+    /// <summary>
+    /// A press focuses the nearest focusable element at or above the target;
+    /// reaching a focus scope (a window) first, focus goes inside it.
+    /// </summary>
     private void FocusFrom(Element target)
     {
         for (Element? e = target; e is not null; e = e.Parent)
@@ -384,6 +413,11 @@ public sealed class InputDispatcher
             if (_screen.Focus.CanFocus(e))
             {
                 _screen.Focus.Focus(e);
+                return;
+            }
+
+            if (e.IsFocusScope && _screen.Focus.FocusWithin(e))
+            {
                 return;
             }
         }

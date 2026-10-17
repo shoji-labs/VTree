@@ -47,14 +47,16 @@ public sealed class NativeCommandRoute : IDisposable
     private readonly EventHandler<CommandLookupEventArgs>? _previous;
     private readonly Func<string, IReadOnlyList<string>, int> _run;
     private readonly RouteMode _mode;
+    private readonly Action? _clearHost;
     private readonly int _id;
     private bool _disposed;
 
-    private NativeCommandRoute(CommandInvocationIntrinsics commands, Func<string, IReadOnlyList<string>, int> run, RouteMode mode)
+    private NativeCommandRoute(CommandInvocationIntrinsics commands, Func<string, IReadOnlyList<string>, int> run, RouteMode mode, Action? clearHost)
     {
         _commands = commands;
         _run = run;
         _mode = mode;
+        _clearHost = clearHost;
         _id = Interlocked.Increment(ref _lastId);
         _previous = commands.PostCommandLookupAction;
         Routes[_id] = this;
@@ -68,12 +70,24 @@ public sealed class NativeCommandRoute : IDisposable
     /// Routes the applications the runspace of <paramref name="session"/>
     /// starts to <paramref name="run"/> (the program's path and arguments →
     /// its exit code), until disposed. Call on the runspace's pipeline thread.
+    /// With <paramref name="clearHost"/>, PowerShell's own <c>Clear-Host</c>
+    /// (<c>cls</c>, <c>clear</c> on Windows) calls it instead of clearing the
+    /// whole console: in a pane, clearing the screen means clearing the pane.
     /// </summary>
-    public static NativeCommandRoute Into(SessionState session, Func<string, IReadOnlyList<string>, int> run, RouteMode mode = RouteMode.All)
+    public static NativeCommandRoute Into(SessionState session, Func<string, IReadOnlyList<string>, int> run, RouteMode mode = RouteMode.All, Action? clearHost = null)
     {
         ArgumentNullException.ThrowIfNull(session);
         ArgumentNullException.ThrowIfNull(run);
-        return new NativeCommandRoute(session.InvokeCommand, run, mode);
+        return new NativeCommandRoute(session.InvokeCommand, run, mode, clearHost);
+    }
+
+    /// <summary>The routed <c>Clear-Host</c>: called by the script block that replaces it.</summary>
+    public static void ClearHost(int route)
+    {
+        if (Routes.TryGetValue(route, out var target))
+        {
+            target._clearHost?.Invoke();
+        }
     }
 
     /// <summary>
@@ -166,6 +180,18 @@ public sealed class NativeCommandRoute : IDisposable
                     if ($MyInvocation.ExpectingInput) { $input | & $__app @args } else { & $__app @args }
                 }
                 """);
+            e.StopSearch = true;
+            return;
+        }
+
+        // PowerShell's own Clear-Host writes to the whole console buffer
+        // through $Host.UI.RawUI (cls is its alias, which the lookup reports as
+        // such). Any Clear-Host not from a module is taken
+        // (the built-in one has none, nor does one defined in a profile); a
+        // module's own Clear-Host is left alone.
+        if (!_disposed && _clearHost is not null && (e.Command is AliasInfo alias ? alias.ResolvedCommand : e.Command) is FunctionInfo { Name: "Clear-Host", Module: null })
+        {
+            e.CommandScriptBlock = ScriptBlock.Create($"[PwrZTree.NativeCommandRoute]::ClearHost({_id.ToString(CultureInfo.InvariantCulture)})");
             e.StopSearch = true;
             return;
         }

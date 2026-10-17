@@ -187,7 +187,7 @@ public static class LiveTreeDemo
         // ZTW: the tree above, the files below, the border between them
         // resizable, and no title bar of its own (it is not closed or
         // minimised by itself).
-        var panel = new InfoPanel();
+        var panel = new InfoPanel { IsFocusable = true }; // a click on Info activates it (focus scopes, as in WinUI)
         var treeSlot = new SplitContainer(SplitOrientation.Rows); // holds the active drive's tree view
         var directory = new SplitContainer(SplitOrientation.Rows);
         directory.Add(treeSlot, 0);
@@ -504,6 +504,12 @@ public static class LiveTreeDemo
         // Drag reporting: the borders between windows are dragged with the mouse.
         var hidden = term.HideCursor();
         var mouse = term.EnableMouse(MouseTracking.Drag);
+        // Session scopes close in reverse order. After the first prompt the
+        // hidden cursor is opened after the mouse, never the other way round:
+        // turning mouse reporting off and on while a button is held (the press
+        // that interrupted the prompt, starting a border drag) makes the
+        // terminal forget the drag, so no motion is reported until release.
+        var hiddenNewest = false;
 
         // A program's window (E's editor, x's console): a terminal pane in
         // a window at the bottom of the desktop, full width.
@@ -728,9 +734,17 @@ public static class LiveTreeDemo
             // never sees it). Session scopes close in reverse order, so the
             // mouse is reopened after the cursor is given back, and both
             // before the scroll region opens (a frame may open it).
-            mouse.Dispose();
-            hidden.Dispose();
-            mouse = term.EnableMouse(MouseTracking.Drag);
+            if (hiddenNewest)
+            {
+                hidden.Dispose(); // the mouse stays as it is
+            }
+            else
+            {
+                mouse.Dispose();
+                hidden.Dispose();
+                mouse = term.EnableMouse(MouseTracking.Drag);
+            }
+
             promptInput ??= PromptInput.Install();
             prompting = true;
             menu.IsVisible = false; // the console reaches the last row, as PSReadLine's scrolling assumes (with the taskbar on top)
@@ -757,7 +771,12 @@ public static class LiveTreeDemo
 
                     DrawFrame();
                 }
-            }, NativeCommandRoute.RouteMode.Uncaptured);
+            }, NativeCommandRoute.RouteMode.Uncaptured, () =>
+            {
+                // cls: the console is the pane, so clearing the screen clears the pane.
+                paneSession.Clear();
+                consoleArea = paneSession.Pane.ScreenInterior;
+            });
             try
             {
                 while (true)
@@ -848,9 +867,8 @@ public static class LiveTreeDemo
                 region?.Dispose();
                 region = null;
                 menu.IsVisible = true;
-                mouse.Dispose();
-                hidden = term.HideCursor();
-                mouse = term.EnableMouse(MouseTracking.Drag);
+                hidden = term.HideCursor(); // the mouse is not touched: a drag may have just begun
+                hiddenNewest = true;
                 // The keyboard goes back to the Directory window; the click that
                 // interrupted the prompt (dispatched next) focuses what it hits.
                 screen.Focus.Focus(view());
@@ -1066,8 +1084,16 @@ public static class LiveTreeDemo
                 drive.Live.Dispose();
             }
 
-            mouse.Dispose();
-            hidden.Dispose();
+            if (hiddenNewest)
+            {
+                hidden.Dispose();
+                mouse.Dispose();
+            }
+            else
+            {
+                mouse.Dispose();
+                hidden.Dispose();
+            }
         }
 
         stop.Cancel();
