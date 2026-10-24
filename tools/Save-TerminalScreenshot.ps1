@@ -24,7 +24,11 @@ param(
     # Keys to send (SendKeys syntax); several strings are sent one at a time, -AfterKeys apart.
     [string[]]$Keys = @(),
     # Seconds to wait after sending -Keys (a program the keys start may need longer).
-    [int]$AfterKeys = 2
+    [int]$AfterKeys = 2,
+    # Resize the window to this many pixels (width, height) before capturing, to check that the program follows.
+    [int[]]$Resize = @(),
+    # Seconds to wait after -Resize.
+    [int]$AfterResize = 3
 )
 
 Add-Type -AssemblyName System.Drawing, System.Windows.Forms
@@ -33,6 +37,7 @@ $native = @(
     '[DllImport("user32.dll")] public static extern bool SetForegroundWindow(IntPtr h);'
     '[DllImport("user32.dll")] public static extern bool PostMessage(IntPtr h, uint msg, IntPtr w, IntPtr l);'
     '[DllImport("user32.dll")] public static extern bool PrintWindow(IntPtr h, IntPtr hdc, uint flags);'
+    '[DllImport("user32.dll")] public static extern bool SetWindowPos(IntPtr h, IntPtr after, int x, int y, int cx, int cy, uint flags);'
     'public struct RECT { public int Left, Top, Right, Bottom; }'
 ) -join "`n"
 Add-Type -Namespace PwrZTreeShot -Name Win -MemberDefinition $native
@@ -54,6 +59,11 @@ Write-Verbose "Waiting $Wait s for the command to draw."
 Start-Sleep $Wait
 [PwrZTreeShot.Win]::SetForegroundWindow($h) | Out-Null
 foreach ($k in $Keys) { [System.Windows.Forms.SendKeys]::SendWait($k); Start-Sleep $AfterKeys }
+if ($Resize.Count -eq 2) {
+    Write-Verbose "Resizing the window to $($Resize[0])x$($Resize[1]) px."
+    [PwrZTreeShot.Win]::SetWindowPos($h, [IntPtr]::Zero, 0, 0, $Resize[0], $Resize[1], 0x0006) | Out-Null   # SWP_NOMOVE | SWP_NOZORDER
+    Start-Sleep $AfterResize
+}
 
 $r = New-Object PwrZTreeShot.Win+RECT
 [PwrZTreeShot.Win]::GetWindowRect($h, [ref]$r) | Out-Null

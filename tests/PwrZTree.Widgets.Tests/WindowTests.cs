@@ -85,6 +85,25 @@ public class WindowTests
     }
 
     [Fact]
+    public void In_a_smaller_window_a_sized_child_gives_way_and_gets_its_size_back()
+    {
+        var screen = NewScreen();
+        var split = screen.Add(new SplitContainer(SplitOrientation.Columns) { Bounds = new Rect(0, 0, 10, 41) });
+        var left = split.Add(new Element(), 0);
+        var right = split.Add(new Element(), 15);
+        var surface = new Surface(20, 60);
+
+        split.Bounds = new Rect(0, 0, 10, 12); // the terminal shrank
+        screen.Render(surface);
+        Assert.Equal(new Rect(0, 0, 10, 3), left.Bounds); // the minimum, not squeezed out
+        Assert.Equal(new Rect(0, 4, 10, 8), right.Bounds);
+
+        split.Bounds = new Rect(0, 0, 10, 41); // and grew again
+        screen.Render(surface);
+        Assert.Equal(new Rect(0, 26, 10, 15), right.Bounds);
+    }
+
+    [Fact]
     public void Dragging_a_border_resizes_the_two_windows_beside_it()
     {
         var screen = NewScreen();

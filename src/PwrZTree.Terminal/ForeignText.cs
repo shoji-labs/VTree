@@ -65,6 +65,16 @@ public sealed class ForeignText : IEquatable<ForeignText>
     }
 
     /// <summary>
+    /// One line someone else formatted for a terminal, without its escape
+    /// sequences, spacing kept (a table's columns stay aligned).
+    /// </summary>
+    public static string WithoutEscapes(string line)
+    {
+        ArgumentNullException.ThrowIfNull(line);
+        return Vt.StripSgr(Vt.SanitizeForeign(line));
+    }
+
+    /// <summary>
     /// The pieces between full SGR resets. A prompt resets at the boundaries
     /// of its segments (user, path, git, time), so these are its segments;
     /// each carries all of its own colours.

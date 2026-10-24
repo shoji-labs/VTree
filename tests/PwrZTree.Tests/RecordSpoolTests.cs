@@ -49,6 +49,28 @@ public sealed class RecordSpoolTests : IDisposable
     }
 
     [Fact]
+    public async Task Records_are_plain_text_even_while_a_console_renders_in_colour()
+    {
+        // $PSStyle is one for the process; an eXecute command sets Ansi while it runs.
+        var style = System.Management.Automation.PSStyle.Instance;
+        var before = style.OutputRendering;
+        style.OutputRendering = System.Management.Automation.OutputRendering.Ansi;
+        try
+        {
+            using var spool = RecordSpool.For(Write("colour.json", """[{"Name":"Ada","Age":36},{"Name":"Alan","Age":41}]"""), 80)!;
+            await UntilAsync(() => spool.IsComplete);
+
+            var text = await TextAsync(spool);
+            Assert.DoesNotContain('\u001b', text);
+            Assert.Matches(@"\n\s*Alan\s+41", text); // the table's spacing kept
+        }
+        finally
+        {
+            style.OutputRendering = before;
+        }
+    }
+
+    [Fact]
     public async Task CSV_and_XML_have_records_too_and_other_files_none()
     {
         using var csv = RecordSpool.For(Write("a.csv", "Id,Colour\n1,red\n2,blue\n"), 80)!;

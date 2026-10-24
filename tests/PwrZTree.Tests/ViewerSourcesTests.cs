@@ -72,14 +72,15 @@ public sealed class ViewerSourcesTests : IDisposable
             return;
         }
 
-        const string key = @"HKCU:\Software\PwrZTree.ViewerTest";
+        var key = $@"HKCU:\Software\PwrZTree.ViewerTest-{Guid.NewGuid():N}";
         _engine.Run($"New-Item -Path '{key}' -Force | Out-Null; New-ItemProperty -Path '{key}' -Name Answer -Value 42 -PropertyType DWord -Force | Out-Null");
         try
         {
             using var model = await ViewAsync(key, "Answer");
 
-            Assert.Contains(model.Page, r => r.Text.StartsWith("Value", StringComparison.Ordinal) && r.Text.EndsWith("42", StringComparison.Ordinal));
-            Assert.Contains(model.Page, r => r.Text.Contains("DWord", StringComparison.Ordinal));
+            var shown = string.Join(" | ", model.Page.Select(r => r.Text)) + $" (notice: {model.Notice}; message: {model.Message})";
+            Assert.True(model.Page.Any(r => r.Text.StartsWith("Value", StringComparison.Ordinal) && r.Text.TrimEnd().EndsWith("42", StringComparison.Ordinal)), shown);
+            Assert.True(model.Page.Any(r => r.Text.Contains("DWord", StringComparison.Ordinal)), shown);
         }
         finally
         {

@@ -39,7 +39,12 @@ public sealed class SessionMode : IDisposable
     private readonly Terminal.Terminal _term;
     private readonly UiThread _ui = new();
     private readonly TagSet _tags;
-    private readonly TerminalSize _size;
+    // Smaller than this, the windows cannot be laid out: the screen says so instead.
+    private const int MinimumWidth = 40;
+    private const int MinimumHeight = 10;
+
+    private TerminalSize _size; // follows the console's window (FollowWindowSize)
+    private int _settleTicks; // after a resize: ticks of the same size before the screen is drawn once more
     private readonly Screen _screen;
     private readonly ProviderSpace _space = new();
     private readonly ProviderTreeSource _source;
@@ -54,7 +59,7 @@ public sealed class SessionMode : IDisposable
     private readonly Desktop _desktop;
     private readonly FolderPrompts _prompts;
     private readonly List<LoggedDrive> _drives = [];
-    private readonly Surface _surface;
+    private Surface _surface;
     private readonly SurfaceRenderer _renderer;
     private readonly CancellationTokenSource _stop = new();
 
@@ -77,6 +82,7 @@ public sealed class SessionMode : IDisposable
     private volatile bool _reading; // a console's prompt is reading (PSReadLine owns the cursor)
     private PromptInput? _promptInput;
     private CancellationTokenSource? _readCancel;
+    private DriveConsole? _promptAgain; // its read was interrupted by a resize: read again at once
     private Rect _consoleArea; // the reading console's interior, for the input thread
     private Task _lastRead = Task.CompletedTask; // PSReadLine is one per process: a read starts after the last one has ended
 
@@ -272,7 +278,14 @@ public sealed class SessionMode : IDisposable
         _ui.Post(() => Guarded("Start", () => StartAsync(started, location.Path)));
 
         _ui.Idle += (s, e) => DrawFrame();
-        using var spinner = new Timer(_ => _ui.Post(() => { if (_active?.Live.IsBusy is true) { View.Frame++; } }), null, 120, 120); // spinners turn while a job runs
+        using var spinner = new Timer(_ => _ui.Post(() =>
+        {
+            FollowWindowSize(); // rule 3: the size is polled (SSH forwards resizes; there is no portable event)
+            if (_active?.Live.IsBusy is true)
+            {
+                View.Frame++; // spinners turn while a job runs
+            }
+        }), null, 120, 120);
         using var clock = new Timer(_ => _ui.Post(() => { }), null, 1000, 1000); // the clock in the taskbar
         var reader = Task.Run(ReadInputAsync);
         _ui.Post(() => { });
@@ -317,7 +330,7 @@ public sealed class SessionMode : IDisposable
             Expand(true);
         }
 
-        if (_options.View is { } viewed)
+        if (_options.View is { Length: > 0 } viewed)
         {
             if (_files.Entries.FirstOrDefault(f => f.Name.Equals(viewed, PathComparison)) is { } entry)
             {
@@ -1326,6 +1339,12 @@ public sealed class SessionMode : IDisposable
             (line, cursorRow, cursorColumn) = await readTask;
             if (prompt.Interrupted)
             {
+                if (_promptAgain == dc)
+                {
+                    _promptAgain = null;
+                    return true; // the window was resized: the same prompt, read again at once
+                }
+
                 return false; // a click elsewhere: the UI takes it; the prompt waits, drawn, until x or a click on the console
             }
         }
@@ -1459,8 +1478,96 @@ public sealed class SessionMode : IDisposable
     }
 #pragma warning restore CA1031
 
+    // The console's window changed size: the terminal's model, the screen,
+    // the desktop and the surface take the new size, and the next frame is
+    // drawn whole (the terminal may have reflowed or cleared what was there).
+    // Panes follow their windows after that frame (FollowBounds), and the
+    // console's scroll region with them.
+    private void FollowWindowSize()
+    {
+        TerminalSize now;
+        try
+        {
+            now = new TerminalSize(Console.WindowWidth, Console.WindowHeight);
+        }
+        catch (IOException)
+        {
+            return; // no console to ask right now: keep the last size
+        }
+
+        if (now == _size || now.Width <= 0 || now.Height <= 0)
+        {
+            // A resize comes in steps, and the terminal may still rearrange
+            // its screen after a frame: once the size has held for a few
+            // ticks, the whole screen is drawn once more.
+            if (_settleTicks > 0 && --_settleTicks == 0)
+            {
+                Repaint();
+            }
+
+            return;
+        }
+
+        _settleTicks = 3;
+
+        _size = now;
+        _region?.Dispose(); // set again for the new size below, if a prompt is open
+        _region = null;
+        _term.Resize(now);
+        _screen.Bounds = new Rect(0, 0, now.Height, now.Width);
+        _desktop.Bounds = new Rect(0, 0, now.Height, now.Width);
+        _surface = new Surface(now.Height, now.Width);
+        Repaint();
+        Region();
+    }
+
+    // The whole screen again: erased (the terminal reflowed the old one, and
+    // what the new frame leaves blank must not keep it), then every cell
+    // drawn, and every pane shown redrawn (their programs draw them, not the
+    // renderer: the transcript is replayed and a running program nudged).
+    private void Repaint()
+    {
+        if (_reading && _current is { } reading && _promptInput is { } input && _readCancel is { IsCancellationRequested: false } cancel)
+        {
+            // What PSReadLine drew is not in the pane's history, so the
+            // redraw erases it: the read is interrupted (as by a click
+            // elsewhere) and starts again where the output ends; PSReadLine
+            // shows the half-typed line again by itself.
+            _promptAgain = reading;
+            cancel.Cancel();
+            input.ReleaseInterruptedRead();
+        }
+
+        using (var tx = _term.BeginWrite())
+        {
+            tx.EraseScreen();
+        }
+
+        _renderer.Invalidate();
+        DrawFrame();
+        foreach (var pane in AllConsoles().Select(c => c.Pane).Append(_editing))
+        {
+            if (pane is { Pane.IsEffectivelyVisible: true })
+            {
+                pane.Relayout();
+            }
+        }
+
+        Region();
+    }
+
     private void DrawFrame()
     {
+        if (_size.Width < MinimumWidth || _size.Height < MinimumHeight)
+        {
+            // Too small to lay the windows out: say so, until it grows.
+            _surface.Clear();
+            var canvas = _surface.Canvas;
+            canvas.Write(0, 0, TextCells.Truncate($"PwrZTree needs {MinimumWidth}x{MinimumHeight} (now {_size.Width}x{_size.Height})", _size.Width), Style.Colors(Color.BrightYellow, Color.Black));
+            _renderer.Render(_surface);
+            return;
+        }
+
         var active = _active!;
         var current = _expanded ? _fileView.Current : null;
         var treeView = View;

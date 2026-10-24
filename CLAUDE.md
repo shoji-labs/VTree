@@ -1811,6 +1811,39 @@ Gotchas:
   mouse reports as text, and ask the user to confirm in their terminal,
   with `$env:PWRZTREE_INPUT_LOG` set if needed.
 
+### The terminal's window is resized (built 2026-10-24)
+
+User: "We need to implement window re-size".
+- **Polled**, as rule 3 says (SSH forwards a resize, and there is no
+  portable event): the UI's 120 ms timer reads `Console.WindowWidth` /
+  `WindowHeight` (`SessionMode.FollowWindowSize`). On a change the
+  terminal's model (`Terminal.Resize`), the screen, the desktop and the
+  surface take the new size, the next frame is drawn whole
+  (`SurfaceRenderer.Invalidate`: the terminal may have reflowed or cleared
+  the screen), and the panes and the console's scroll region follow their
+  windows as for a dragged border.
+- **Tiles give way in proportion** (`SplitContainer`): in a smaller
+  window the children with a size (the file window, Info, a console)
+  shrink so the others keep `MinimumSize`; their sizes come back when it
+  grows. Before, the tree could be squeezed to nothing.
+- **A prompt that is reading is read again.** What PSReadLine draws is not
+  in the pane's history, so the pane's redraw for the new size erased the
+  prompt: the read is interrupted as by a click elsewhere and started again
+  at once where the output ends (`_promptAgain`); PSReadLine shows the
+  half-typed line again by itself.
+- Smaller than 40x10, the screen says how big it must be instead of laying
+  out windows that cannot fit.
+- Verified in a real Windows Terminal (`Save-TerminalScreenshot.ps1
+  -Resize w,h` resizes only the window it opened): grown and shrunk, with
+  the tree, with an eXecute prompt open (prompt back after the resize), and
+  in the viewer. wmux cannot resize a session.
+- **`$PSStyle` is one for the process** (found by a flaky test): an eXecute
+  command sets `OutputRendering = 'Ansi'` while it runs, so anything
+  formatted meanwhile in another runspace (the viewer's records, a registry
+  value's properties) came with colour codes, shown as `·[32;1m`. Formatted
+  lines are now reduced to plain text (`ForeignText.WithoutEscapes`,
+  spacing kept); a test forces Ansi and checks.
+
 ### PwrZTree owns the input while the prompt is open (built 2026-10-16)
 
 The problem: PSReadLine read the console itself, and the UI thread was

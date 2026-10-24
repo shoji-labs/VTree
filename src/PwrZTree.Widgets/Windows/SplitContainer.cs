@@ -138,6 +138,16 @@ public sealed class SplitContainer : Element
         }
         else
         {
+            // A smaller window: the sized children give way, in proportion, so
+            // the others keep their minimum (their sizes come back when it grows).
+            var reserve = MinimumSize * flexible;
+            if (wanted > 0 && space - wanted < reserve)
+            {
+                var room = Math.Max(0, space - reserve);
+                fixedSizes = fixedSizes.Select(s => s == 0 ? 0 : Math.Max(1, (int)((long)s * room / wanted))).ToArray();
+                wanted = fixedSizes.Sum();
+            }
+
             var left = Math.Max(0, space - wanted);
             var share = left / flexible;
             var extra = left - (share * flexible);

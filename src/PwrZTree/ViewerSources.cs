@@ -25,8 +25,11 @@ public static class ViewerSources
     // In the space: the content, as the provider's reader returns it, line by
     // line; objects as Out-String shows them; without content (registry
     // values, items whose provider has no reader), the item as Format-List shows it.
+    // What PowerShell formats is made plain: $PSStyle is one for the process,
+    // and an eXecute command sets OutputRendering to Ansi while it runs.
     private const string ContentScript = """
         param([string] $Path, [object] $Item, [int] $Width, [int] $Limit)
+        function Plain([string] $s) { ($s -split "`n" | ForEach-Object { [PwrZTree.Terminal.ForeignText]::WithoutEscapes($_.TrimEnd("`r")) }) -join "`n" }
         $text = [System.Text.StringBuilder]::new()
         $cut = $false
         try {
@@ -34,7 +37,7 @@ public static class ViewerSources
             try {
                 while (-not $cut -and ($block = $reader.Read(1000)).Count -gt 0) {
                     foreach ($line in $block) {
-                        $shown = if ($line -is [string]) { $line } else { ($line | Out-String -Width $Width).TrimEnd() }
+                        $shown = if ($line -is [string]) { $line } else { Plain ($line | Out-String -Width $Width).TrimEnd() }
                         [void]$text.Append($shown).Append("`n")
                         if ($text.Length -ge $Limit) { $cut = $true; break }
                     }
@@ -45,7 +48,7 @@ public static class ViewerSources
         catch {
             $why = $_.Exception.Message
             [void]$text.Clear()
-            [void]$text.Append(($Item | Format-List -Property * | Out-String -Width $Width).Trim()).Append("`n")
+            [void]$text.Append((Plain ($Item | Format-List -Property * | Out-String -Width $Width).Trim())).Append("`n")
         }
         $text.ToString()
         $cut

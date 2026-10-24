@@ -2,6 +2,7 @@ using System.Globalization;
 using System.Management.Automation;
 using System.Management.Automation.Runspaces;
 using System.Text;
+using PwrZTree.Terminal;
 using PwrZTree.Widgets;
 using PSPowerShell = System.Management.Automation.PowerShell;
 
@@ -182,7 +183,11 @@ public sealed class RecordSpool : IGrowingByteSource, IDisposable
     {
         foreach (var line in output.ReadAll())
         {
-            var bytes = Encoding.UTF8.GetBytes((line?.BaseObject as string ?? line?.ToString() ?? string.Empty) + "\n");
+            // Plain: $PSStyle is one for the process, and an eXecute command
+            // sets its OutputRendering to Ansi while it runs, so lines
+            // formatted meanwhile came with colours.
+            var text = ForeignText.WithoutEscapes(line?.BaseObject as string ?? line?.ToString() ?? string.Empty);
+            var bytes = Encoding.UTF8.GetBytes(text + "\n");
             lock (_gate)
             {
                 Write(bytes);
