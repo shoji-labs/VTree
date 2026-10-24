@@ -457,7 +457,25 @@ public sealed class ViewerModel : IDisposable
             await LoadPageAsync(token);
             await ClampAsync(token);
         }
-    });
+    }, keepMessage: true);
+
+    /// <summary>What a growing source is doing (records read so far), or null.</summary>
+    public string? SourceStatus => (Source as IGrowingByteSource)?.Status;
+
+    /// <summary>A growing source is still producing.</summary>
+    public bool IsGrowing => Source is IGrowingByteSource { IsComplete: false };
+
+    /// <summary>
+    /// Call often (every frame): when a growing source has more and the page
+    /// shows its end, reads it again, so the new rows appear.
+    /// </summary>
+    public void FollowGrowth()
+    {
+        if (Source is IGrowingByteSource && !_disposed && _last.IsCompleted && Source.Length != Length && (AtEnd || Page.Count < Rows))
+        {
+            _ = ReloadAsync();
+        }
+    }
 
     /// <summary>Stops the operation running (a long scan); those waiting behind it run.</summary>
     public void Stop()
@@ -822,6 +840,21 @@ public sealed class ViewerModel : IDisposable
     private async Task FindAsync(string text, bool forward, long from, CancellationToken token)
     {
         var found = forward ? await FindForwardAsync(text, from, token) : await FindBackwardAsync(text, from, token);
+        while (forward && found is null && Source is IGrowingByteSource { IsComplete: false } growing)
+        {
+            // Records still being read: the search goes on into them as they come.
+            var searched = Length;
+            _activity = $"searching for '{text}' in the records being read";
+            while (growing.Length == searched && !growing.IsComplete)
+            {
+                await Task.Delay(20, token);
+            }
+
+            Length = growing.Length;
+            Forget();
+            found = await FindForwardAsync(text, Math.Max(from, searched - (TextEncoding.GetMaxByteCount(text.Length) + Unit)), token);
+        }
+
         if (found is not { } hit)
         {
             Say($"'{text}' not found {(forward ? "after" : "before")} here");

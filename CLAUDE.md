@@ -2370,9 +2370,25 @@ viewer (spec §3.8), on any provider and any size.
 - Gotcha: **`Get-ChildItem -LiteralPath Env:\` gives items with an empty
   `PSChildName`** in a plain runspace: the file list gave every `Env:` item
   the drive's path. The name is now taken from `Name` when that happens.
-- Not built yet: structured views (JSON and XML through
-  `Convert-FromJson`/`Convert-FromXml`, CSV, databases through PwrSqlite),
-  Junk mode, Line mode, bookmarks, Gather, the hex editor, tail mode
+- **Records (built 2026-10-24):** `.json`, `.jsonl`, `.ndjson`, `.geojson`
+  (`Convert-FromJson`), `.xml` (`Convert-FromXml`), `.csv`, `.tsv`
+  (`Import-Csv`) open on their records, **as PowerShell formats them**:
+  `… | Out-String -Stream -Width <window>`, so a few properties make a
+  table and more a list, as at the prompt (`RecordSpool`). The text grows
+  while you read (`IGrowingByteSource`; `ViewerModel.FollowGrowth` each
+  frame): the pipeline runs in a runspace of its own and **pauses 4 MB past
+  what the viewer has read**, so a file of any size is read only as far as
+  it is looked at. The status line counts records ("500 records", "… so
+  far (more as you go)", or the parse error after the last good one).
+  `r` switches to the raw text and back (each keeps its place); every
+  viewer key works on both.
+- **Databases (built 2026-10-24):** `v` on a file PwrSqlite's
+  `Test-SqliteDatabase` recognises mounts it (`Mount-SqliteDatabase`,
+  global, named after the file; the drive already mounted for it is reused)
+  and logs that drive: Indexes, Tables, Views as the tree, a table's rows
+  as its files. (The user first called the test `Test-IsSqlite`; PwrSqlite
+  ships it as `Test-SqliteDatabase`.)
+- Not built yet: Junk mode, Line mode, bookmarks, Gather, the hex editor, tail mode
   (Ctrl-F3), Ctrl-View of the tagged files, Autoview (F7), images.
 
 ## Thumbnails (measured and decided 2026-10-16)

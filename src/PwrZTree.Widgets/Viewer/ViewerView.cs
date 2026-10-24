@@ -43,11 +43,19 @@ public sealed record ViewerColors
 /// <remarks>The view sizes the model's page to itself as it draws.</remarks>
 public sealed class ViewerView : Element
 {
-    /// <summary>The command line at the bottom.</summary>
-    public static readonly CommandLine Commands = new("VIEW",
+    private static readonly string[] CommonCommands =
     [
         "&Alpha", "&Dump", "&Hex", "&Wrap", "&Charset", "&Tab", "&Find", "&Back", "{/\\} Search", "{+-} Next", "&Goto", "{F3} Reload", "&Quit",
-    ]);
+    ];
+
+    /// <summary>The command line at the bottom (with <c>Records</c> when the host can switch, <see cref="CanSwitch"/>).</summary>
+    public CommandLine Commands => new("VIEW", CanSwitch ? [IsRecords ? "&Raw" : "&Records", .. CommonCommands] : CommonCommands);
+
+    /// <summary>The host has another view of the same item (records and raw text): <c>R</c> switches.</summary>
+    public bool CanSwitch { get; set; }
+
+    /// <summary>This view shows the item's records (as PowerShell formats them), not its raw content.</summary>
+    public bool IsRecords { get; set; }
 
     /// <summary>A view of <paramref name="model"/>.</summary>
     public ViewerView(ViewerModel model)
@@ -89,7 +97,7 @@ public sealed class ViewerView : Element
 
         if (page.Count == 0 && Model.Length == 0 && !Model.IsBusy)
         {
-            canvas.Write(0, 0, "(empty)", Colors.Status);
+            canvas.Write(0, 0, Model.IsGrowing ? "Reading…" : "(empty)", Colors.Status);
         }
 
         if (canvas.Height < 2)
@@ -226,6 +234,11 @@ public sealed class ViewerView : Element
             column = canvas.Write(row, column, "  " + notice, Colors.Value);
         }
 
+        if (m.SourceStatus is { } growing)
+        {
+            column = canvas.Write(row, column, "  " + growing, Colors.Value);
+        }
+
         var (said, style) = m.Activity is { } activity ? (m.ActivityPercent is { } p ? $"{activity}… {p}%  (Esc stops)" : $"{activity}…  (Esc stops)", Colors.Value)
             : m.Message is { } message ? (message.ReplaceLineEndings(" "), m.Failed ? Colors.Error : Colors.Value)
             : (null, Colors.Status);
@@ -239,9 +252,10 @@ public sealed class ViewerView : Element
 
     private void DrawCommands(Canvas canvas, int row)
     {
-        var column = canvas.Write(row, 0, Commands.Title, Colors.Status);
+        var commands = Commands;
+        var column = canvas.Write(row, 0, commands.Title, Colors.Status);
         column = Math.Max(CommandMenu.TitleWidth, column + 1);
-        foreach (var command in Commands.Commands)
+        foreach (var command in commands.Commands)
         {
             foreach (var (text, isKey) in CommandMenu.Parse(command))
             {
@@ -259,7 +273,7 @@ public enum ViewerCommand
 #pragma warning disable CS1591 // The names are the documentation (spec §3.8).
     Alpha, Wrap, Hex, Dump, Charset, TabWidth, CaseSensitivity,
     GoTo, SearchFromStart, SearchFromEnd, SearchDown, SearchUp, NextHit, PreviousHit, RepeatSearch,
-    PageDown, PageUp, Start, End, WideLeft, WideRight, FarLeft, FarRight, Reload, Quit,
+    PageDown, PageUp, Start, End, WideLeft, WideRight, FarLeft, FarRight, Reload, Quit, Switch,
 #pragma warning restore CS1591
 }
 
@@ -298,6 +312,9 @@ public sealed class ViewerController
     /// <summary>Raised when the viewer is to close (Esc, Q).</summary>
     public event EventHandler? Closed;
 
+    /// <summary>Raised for <c>R</c> when the view can switch (<see cref="ViewerView.CanSwitch"/>): records and raw text.</summary>
+    public event EventHandler? SwitchRequested;
+
     /// <summary>Key → command; data, so any key can be rebound.</summary>
     public Dictionary<KeyInput, ViewerCommand> Keymap { get; } = new()
     {
@@ -329,6 +346,7 @@ public sealed class ViewerController
         [new KeyInput(KeyCode.Character, '-')] = ViewerCommand.PreviousHit,
         [new KeyInput(KeyCode.Character, 'N')] = ViewerCommand.PreviousHit,
         [new KeyInput(KeyCode.Character, ' ')] = ViewerCommand.RepeatSearch,
+        [new KeyInput(KeyCode.Character, 'r')] = ViewerCommand.Switch,
         [new KeyInput(KeyCode.Character, 'q')] = ViewerCommand.Quit,
         [new KeyInput(KeyCode.Character, 'Q')] = ViewerCommand.Quit,
     };
@@ -385,6 +403,9 @@ public sealed class ViewerController
                 break;
             case ViewerCommand.Quit:
                 Closed?.Invoke(this, EventArgs.Empty);
+                break;
+            case ViewerCommand.Switch when View.CanSwitch:
+                SwitchRequested?.Invoke(this, EventArgs.Empty);
                 break;
         }
 

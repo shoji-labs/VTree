@@ -80,8 +80,10 @@ public sealed class SessionMode : IDisposable
     private Rect _consoleArea; // the reading console's interior, for the input thread
     private Task _lastRead = Task.CompletedTask; // PSReadLine is one per process: a read starts after the last one has ended
 
-    // V's viewer: one at a time, full screen.
+    // V's viewer: one at a time, full screen; for a file with records, the
+    // other view of it (raw text or records) waits for R.
     private ViewerView? _viewer;
+    private ViewerView? _otherViewer;
     private Window? _viewWindow;
 
     private SessionMode(SessionState session, SessionModeOptions options)
@@ -206,6 +208,7 @@ public sealed class SessionMode : IDisposable
 
         _promptInput?.Dispose();
         _viewer?.Model.Dispose();
+        _otherViewer?.Model.Dispose();
         foreach (var drive in _drives)
         {
             drive.Sync?.Dispose();
@@ -931,11 +934,48 @@ public sealed class SessionMode : IDisposable
     // V: the viewer (CLAUDE.md, "The viewer"), full screen: any size, any
     // provider. Its search and go-to prompts use PowerShell's history (rule 5).
     // Esc, Q or its red light close it; viewing another file replaces it.
+    // A database (PwrSqlite's Test-SqliteDatabase) is mounted with
+    // Mount-SqliteDatabase and logged like any drive: its tables are the tree.
+    // JSON, XML and CSV open on their records, as PowerShell formats them
+    // (RecordSpool); R switches to the raw text and back.
     private async Task ViewAsync(FileEntry entry)
     {
         CloseViewer();
+        var file = (entry.Data as PSObject)?.BaseObject as FileInfo;
+        if (file is not null && IsDatabase(file))
+        {
+            MountDatabase(file);
+            return;
+        }
+
         var (source, notice) = await ViewerSources.OpenAsync(_session, _space, entry, _size.Width);
-        var model = new ViewerModel(source) { Notice = notice };
+        var raw = NewViewer(new ViewerModel(source) { Notice = notice });
+        var shown = raw;
+        if (file is not null && RecordSpool.For(file, _size.Width) is { } spool)
+        {
+            shown = NewViewer(new ViewerModel(spool));
+            shown.IsRecords = raw.CanSwitch = shown.CanSwitch = true;
+            _otherViewer = raw;
+        }
+
+        var window = new Window(shown, entry.Path) { TaskTitle = "View " + entry.Name };
+        _viewer = shown;
+        _viewWindow = window;
+        _root.Add(window, 0);
+        _desktop.Track(window);
+        _desktop.ToggleFullScreen(window);
+        _screen.Focus.Focus(shown);
+        DrawFrame(); // the view sizes its page as it draws: before the first read, so a search at once has its rows of context
+        if (_otherViewer is { } other)
+        {
+            _ = other.Model.OpenAsync();
+        }
+
+        await shown.Model.OpenAsync();
+    }
+
+    private ViewerView NewViewer(ViewerModel model)
+    {
         var view = new ViewerView(model);
         var controller = new ViewerController(view)
         {
@@ -948,16 +988,63 @@ public sealed class SessionMode : IDisposable
                 }
             },
         };
-        var window = new Window(view, entry.Path) { TaskTitle = "View " + entry.Name };
         controller.Closed += (s, e) => CloseViewer();
-        _viewer = view;
-        _viewWindow = window;
-        _root.Add(window, 0);
-        _desktop.Track(window);
-        _desktop.ToggleFullScreen(window);
-        _screen.Focus.Focus(view);
-        DrawFrame(); // the view sizes its page as it draws: before the first read, so a search at once has its rows of context
-        await model.OpenAsync();
+        controller.SwitchRequested += (s, e) => SwitchViewer();
+        return view;
+    }
+
+    // R: the records or the raw text of the same file, each where it was left.
+    private void SwitchViewer()
+    {
+        if (_viewWindow is not { } window || _otherViewer is not { } other)
+        {
+            return;
+        }
+
+        (_viewer, _otherViewer) = (other, _viewer);
+        window.Content = other;
+        _screen.Focus.Focus(other);
+    }
+
+    private bool IsDatabase(FileInfo file)
+    {
+        try
+        {
+            return _session.InvokeCommand.InvokeScript(
+                "param($path) if (Get-Command Test-SqliteDatabase -ErrorAction Ignore) { Test-SqliteDatabase -Path $path }", file.FullName)
+                .FirstOrDefault()?.BaseObject is true;
+        }
+        catch (RuntimeException ex)
+        {
+            _status = "could not tell whether it is a database: " + ex.Message;
+            return false;
+        }
+    }
+
+    private void MountDatabase(FileInfo file)
+    {
+        // The drive already mounted for this file, else one named after it.
+        const string Mount = """
+            param($path)
+            $known = Get-PSDrive -PSProvider PwrSqlite -ErrorAction Ignore | Where-Object Root -eq $path | Select-Object -First 1
+            if ($known) { return $known }
+            $name = [IO.Path]::GetFileNameWithoutExtension($path) -replace '\W', '_'
+            $base = $name
+            for ($n = 2; Get-PSDrive -Name $name -ErrorAction Ignore; $n++) { $name = "$base$n" }
+            Mount-SqliteDatabase -Path $path -Name $name -Scope Global -ErrorAction Stop
+            """;
+        try
+        {
+            if (_session.InvokeCommand.InvokeScript(Mount, file.FullName).Select(o => o.BaseObject).OfType<PSDriveInfo>().FirstOrDefault() is { } drive)
+            {
+                Log(drive, DriveRoot(drive));
+                _status = $"{file.Name} is a database: mounted as {drive.Name}: (Mount-SqliteDatabase)";
+            }
+        }
+        catch (RuntimeException ex)
+        {
+            _status = $"could not mount {file.Name}: {ex.Message}";
+        }
     }
 
     private void CloseViewer()
@@ -968,7 +1055,9 @@ public sealed class SessionMode : IDisposable
         }
 
         _viewer!.Model.Dispose();
+        _otherViewer?.Model.Dispose();
         _viewer = null;
+        _otherViewer = null;
         _viewWindow = null;
         _desktop.Forget(window);
         window.Parent?.Remove(window);
@@ -1413,6 +1502,7 @@ public sealed class SessionMode : IDisposable
                 new("COMMANDS", ["{+} Log", "{*} Branch", "{-} Release", "{Shift+F10} Menu", "{Ctrl+click} Open"]),
                 message.Length > 0 ? new("", [message]) : new("", ["{◄─┘} File", "{Tab} Sibling", "{Esc} Quit"]),
             ];
+        _viewer?.Model.FollowGrowth(); // records still being read show as they come
         _surface.Clear();
         _screen.Render(_surface);
         if (_reading && _promptInput is { } input)

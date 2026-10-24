@@ -87,6 +87,13 @@ for ($i = 0; $i -lt 200000; $i++) {
     $log.Add(('{0:yyyy-MM-dd HH:mm:ss.fff} {1} {2}' -f $start.AddMilliseconds($i * 61), $level, $what))
 }
 [IO.File]::WriteAllLines((Join-Path $alpha 'build.log'), $log)
+# Records for the viewer: JSON (V shows them as PowerShell formats them, R the raw text) and a database.
+$people = foreach ($i in 1..500) { [ordered]@{ Id = $i; Name = "person $i"; City = ('Seattle', 'Madrid', 'San José', 'Lisbon')[$i % 4]; Joined = $start.AddDays(-$i).ToString('yyyy-MM-dd') } }
+$people | ConvertTo-Json | Set-Content (Join-Path $alpha 'people.json')
+if (Get-Command New-SqliteDatabase -ErrorAction SilentlyContinue) {
+    $rows = ($people | Select-Object -First 50 | ForEach-Object { "($($_.Id), '$($_.Name)', '$($_.City)')" }) -join ', '
+    New-SqliteDatabase -Path (Join-Path $alpha 'people.db') -InitialSql "CREATE TABLE people (id INTEGER PRIMARY KEY, name TEXT, city TEXT); INSERT INTO people VALUES $rows;" | Out-Null
+}
 
 # Two repositories, so the prompt has something to show: alpha with changes, beta clean.
 if (Get-Command git -CommandType Application -ErrorAction SilentlyContinue) {
