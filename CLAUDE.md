@@ -771,6 +771,14 @@ FileSystem item (a link's `Target`); web addresses too. Linked values are
 underlined. Windows Terminal shows them with a dotted underline even while
 mouse reporting is on (verified in a screenshot); whether its Ctrl+click
 still opens them while PwrZTree reports the mouse is TODO(verify).
+**A file link is `file:///` and the full path, no host** (user,
+2026-10-24: "it should only be file:// and then fullpath"): with the
+machine's name as the host (`file://HOST/C:/…`, as OSC 8's spec suggests),
+Windows Terminal's menu showed it as an invalid link, since Windows reads
+it as a share. Windows Terminal Preview 1.26.2734 crashed when its link
+menu was used (event log: `Windows.UI.Xaml.dll`, stowed exception
+`0x800401D0` CLIPBRD_E_CANT_OPEN, an unhandled clipboard failure):
+Terminal's own bug, not something a link PwrZTree writes can cause.
 
 ## The module project (2026-10-15)
 

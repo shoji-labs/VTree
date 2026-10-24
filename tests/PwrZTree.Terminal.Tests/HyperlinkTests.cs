@@ -78,15 +78,16 @@ public class HyperlinkTests
     }
 
     [Fact]
-    public void File_links_carry_this_machines_host_name()
+    public void File_links_are_file_scheme_then_the_full_path()
     {
         var path = Path.Combine(Path.GetTempPath(), "dir with space", "file.txt");
         var link = Hyperlink.ForFile(path);
         var uri = new Uri(link.Uri);
 
-        Assert.Equal("file", uri.Scheme);
-        Assert.Equal(Environment.MachineName, uri.Host, ignoreCase: true);
-        Assert.Contains("dir%20with%20space", link.Uri, StringComparison.Ordinal);
+        var expected = "file:///" + Path.GetFullPath(path).Replace('\\', '/').TrimStart('/').Replace(" ", "%20", StringComparison.Ordinal);
+        Assert.Equal(expected, link.Uri); // file:///C:/… or file:///tmp/…: no host, which Windows read as a share
+        Assert.True(uri.IsFile);
+        Assert.Equal(Path.GetFullPath(path), uri.LocalPath);
     }
 
     [Theory]

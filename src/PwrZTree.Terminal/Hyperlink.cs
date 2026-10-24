@@ -55,18 +55,19 @@ public sealed record Hyperlink
     public string? Id { get; }
 
     /// <summary>
-    /// A <c>file://</c> link to a local path, with this machine's host name in
-    /// it. Terminals must refuse to open a file link whose host is not their
-    /// own machine, which is what keeps links safe over SSH: a remote file
-    /// never opens a same-named local one.
+    /// A <c>file://</c> link to a local path: <c>file:///</c> and the full
+    /// path (<c>file:///C:/Users/a%20b.txt</c>, <c>file:///home/a.txt</c>), no
+    /// host (user, 2026-10-24). With this machine's name as the host, Windows
+    /// read the link as a network path (<c>\\HOST\C:\…</c>) and could not
+    /// open it.
     /// </summary>
     public static Hyperlink ForFile(string path, string? id = null)
     {
         ArgumentException.ThrowIfNullOrEmpty(path);
-        var full = Path.GetFullPath(path);
-        var builder = new UriBuilder(System.Uri.UriSchemeFile, Environment.MachineName)
+        var full = Path.GetFullPath(path).Replace('\\', '/');
+        var builder = new UriBuilder(System.Uri.UriSchemeFile, string.Empty)
         {
-            Path = full.Replace('\\', '/'),
+            Path = full.StartsWith('/') ? full : "/" + full,
         };
         return new Hyperlink(builder.Uri, id);
     }
