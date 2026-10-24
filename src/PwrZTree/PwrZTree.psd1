@@ -11,7 +11,7 @@
     PowerShellVersion    = '7.6'
     CompatiblePSEditions = @('Core')
 
-    CmdletsToExport      = @()
+    CmdletsToExport      = @('Convert-FromJson', 'Convert-FromXml')
     FunctionsToExport    = @()
     AliasesToExport      = @()
     VariablesToExport    = @()

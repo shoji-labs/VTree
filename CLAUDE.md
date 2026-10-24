@@ -2234,6 +2234,60 @@ MVC, like the tree:
   resizing the small window, live updates of the list from jobs (it is
   re-read when a job changes the cursor's folder).
 
+## Streaming converters: `Convert-FromJson`, `Convert-FromXml` (built 2026-10-24)
+
+User: the viewer must handle files of any size, "Get-Content has -tail and
+-first, we should be able to use that to stream a large file, and same for
+xml and json", then "provide two new cmdlets Convert-FromXml and
+Convert-FromJson that stream automatically". Measured first (pwsh 7.6.8):
+
+| Read | Time |
+|---|---|
+| `Get-Content -TotalCount 50` / `-Tail 50`, 500 MB text | 17 ms / 8 ms |
+| line 2,500,000 via `-TotalCount ΓÇª \| Select -Last 50` | 6.5 s (0.76 s with `-ReadCount`) |
+| the provider's content reader, `Seek` to 50% (`InvokeProvider.Content.GetReader`) | 16 ms |
+| `ConvertFrom-Json`, 33 MB array, first object | 3.3 s: it **buffers all input**, even JSON Lines |
+| `Select-Xml -Path`, 99 MB, first item | 1.7 s and +778 MB: it loads the whole document; there is **no `ConvertFrom-Xml`** |
+| `XmlReader` / `JsonSerializer.DeserializeAsyncEnumerable`, first item | 3 ms / 10 ms, flat memory |
+
+So the viewer pages text with the provider's seekable reader, and the module
+has two cmdlets (`TextStreamCommand` base, exported):
+- **`Convert-FromJson`**: `ConvertFrom-Json`'s objects (`PSCustomObject` or
+  `-AsHashtable`, `Int64`/`BigInteger`/`Double`, ISO date-times with a time as
+  `DateTime`, `-NoEnumerate`, keys differing only in case fail), each element
+  of a top-level array and each value of JSON Lines written as soon as it is
+  complete (`JsonValueReader`: `Utf8JsonReader` over a buffer holding only the
+  value being read; each value then parsed by `JsonDocument`).
+- **`Convert-FromXml`**: `XmlElement`s, as `[xml]` gives them: the document
+  element's children, or `-Element name` at any depth (`XmlElementReader`).
+  `XmlReader` pulls text and the cmdlet pushes it, so the reader runs on its
+  own thread **as a coroutine**: it runs only while the pipeline thread waits
+  for it, and hands over batches, so no element is touched by two threads.
+  DTDs ignored, no external entities.
+- Input: the pipeline (all input one document; `-ReadCount` batches bind as
+  arrays) or `-Path`/`-LiteralPath`/piped items (each file a document, read
+  through the provider's content reader 1000 lines at a time, so any content
+  provider works, `Env:` too). A parse error fails a pipeline document; a bad
+  file is reported and the next is read. 99 MB XML, 2M elements: 3.1 s,
+  +29 MB peak; `ConvertFrom-Json` on the 33 MB file peaked at 1.9 GB.
+- **Lines, not bytes:** `Get-Content -AsByteStream -ReadCount` gives boxed
+  bytes, 6.4 s per 100 MB against 0.19 s by lines. The price: a file that is
+  one huge line (minified JSON) is held whole (33 MB file: 462 MB peak), and
+  XML is decoded as `Get-Content` decodes it (BOM, else UTF-8), not by its
+  declaration.
+- Gotchas found: `_batch.Add(Read())` evaluates `_batch` before the call, and
+  reading may hand the batch over: one element per chunk was lost. And
+  `XmlDocument.ReadNode(reader)` reads on to the next node, so the last
+  element of a chunk waited for the next chunk; read a `ReadSubtree()` instead.
+
+Viewer notes (2026-10-24):
+- A database file opens through the user's **PwrSqlite** provider
+  (`Mount-SqliteDatabase`, then logged like any drive). PwrZTree may depend
+  on PwrSqlite (user).
+- **Detection:** PwrSqlite's `Test-IsSqlite` (being written by another
+  agent), not PwrZTree's own check of the file's header.
+- One big JSON or XML document is browsed through these cmdlets.
+
 ## Thumbnails (measured and decided 2026-10-16)
 
 User: "a multi platform way of getting a thumbnail image of a file", fast.
