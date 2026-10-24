@@ -1,0 +1,110 @@
+using PwrZTree.Terminal;
+
+namespace PwrZTree.Widgets;
+
+/// <summary>
+/// A one-line prompt drawn inside another view (the viewer's "Search for:"):
+/// its text, the cursor, plain editing keys, and Up/Down through
+/// <see cref="History"/>, PowerShell's history (CLAUDE.md, rule 5: the host
+/// supplies it and records what is accepted). Enter and Esc are the owner's.
+/// </summary>
+/// <remarks>
+/// The fallback rule 5 allows when PSReadLine cannot be hosted in place: the
+/// viewer's prompt is one row of its own window.
+/// </remarks>
+public sealed class LineEditor(string label, string text = "")
+{
+    private int _back = -1; // the history entry shown: -1 is the line being typed
+    private string _typed = text;
+
+    /// <summary>What is asked (<c>Search for:</c>).</summary>
+    public string Label { get; } = label;
+
+    /// <summary>The line.</summary>
+    public string Text { get; private set; } = text;
+
+    /// <summary>The cursor: the index in <see cref="Text"/> it is before.</summary>
+    public int Cursor { get; private set; } = text.Length;
+
+    /// <summary>Earlier lines, newest first.</summary>
+    public IReadOnlyList<string> History { get; init; } = [];
+
+    /// <summary>Edits the line with <paramref name="key"/>; false for keys it has no use for (Enter, Esc...).</summary>
+    public bool Handle(KeyInput key)
+    {
+        ArgumentNullException.ThrowIfNull(key);
+        switch (key.Key)
+        {
+            case KeyCode.Character when (key.Modifiers & (KeyModifiers.Control | KeyModifiers.Alt)) == 0:
+                Set(Text.Insert(Cursor, key.Character.ToString()), Cursor + 1);
+                return true;
+            case KeyCode.Backspace when Cursor > 0:
+                Set(Text.Remove(Cursor - 1, 1), Cursor - 1);
+                return true;
+            case KeyCode.Delete when Cursor < Text.Length:
+                Set(Text.Remove(Cursor, 1), Cursor);
+                return true;
+            case KeyCode.Backspace or KeyCode.Delete:
+                return true;
+            case KeyCode.Left:
+                Cursor = Math.Max(0, Cursor - 1);
+                return true;
+            case KeyCode.Right:
+                Cursor = Math.Min(Text.Length, Cursor + 1);
+                return true;
+            case KeyCode.Home:
+                Cursor = 0;
+                return true;
+            case KeyCode.End:
+                Cursor = Text.Length;
+                return true;
+            case KeyCode.Up:
+                Recall(_back + 1);
+                return true;
+            case KeyCode.Down:
+                Recall(_back - 1);
+                return true;
+            default:
+                return false;
+        }
+    }
+
+    /// <summary>Draws the prompt on <paramref name="row"/> of <paramref name="canvas"/>, the cursor as an inverted cell.</summary>
+    public void Render(Canvas canvas, int row, Style label, Style text, Style cursor)
+    {
+        canvas.Fill(new Rect(row, 0, 1, canvas.Width), ' ', text);
+        var column = canvas.Write(row, 0, Label + " ", label);
+        var room = canvas.Width - column - 1;
+        if (room <= 0)
+        {
+            return;
+        }
+
+        // The cursor stays in view: the line scrolls under it.
+        var first = Math.Max(0, Cursor - room + 1);
+        var shown = Text[first..];
+        canvas.Write(row, column, TextCells.Truncate(shown, room, string.Empty), text);
+        var under = Cursor < Text.Length ? Text[Cursor].ToString() : " ";
+        canvas.Write(row, column + TextCells.Width(Text[first..Cursor]), under, cursor);
+    }
+
+    private void Set(string value, int cursor)
+    {
+        Text = value;
+        Cursor = cursor;
+        _typed = value;
+        _back = -1;
+    }
+
+    private void Recall(int back)
+    {
+        if (back < -1 || back >= History.Count)
+        {
+            return;
+        }
+
+        _back = back;
+        Text = back == -1 ? _typed : History[back];
+        Cursor = Text.Length;
+    }
+}

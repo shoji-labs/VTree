@@ -23,6 +23,8 @@
       Ctrl+T / Ctrl+U   file window: tag / untag every file listed
       e         file window: edit the file with `ef` (your Edit-File); the
                 program it starts runs in a terminal pane (F12 is its prefix)
+      v         file window: view the file (any size; Esc or q closes): a/w/h/d
+                modes, f/b/ / \ search, + - next, g or digits go to a line
       x / X     eXecute: the drive's console (your profile, PSReadLine,
                 history); X opens another one on the same drive
       q / Esc   leave (the sandbox is deleted)
@@ -54,7 +56,11 @@ param(
     # nor when this pwsh was started with -NoProfile.
     [switch]$NoConsoleProfile,
     # With -Execute: command lines typed at the first prompt, each further one in another console (for screenshots).
-    [string[]]$Run = @()
+    [string[]]$Run = @(),
+    # View this file of the selected folder at the start (for screenshots); src\alpha has build.log, a long one.
+    [string]$View,
+    # With -View: search it for this text.
+    [string]$Search
 )
 
 Write-Verbose "Creating the sandbox at '$Sandbox'."
@@ -71,6 +77,16 @@ $alpha = Join-Path $Sandbox 'src\alpha'
 foreach ($name in 'README.md', 'build.ps1', 'settings.json', 'notes.log', 'LICENSE', '.gitignore', 'app.config', 'a-rather-long-file-name-for-the-columns.txt') {
     Set-Content -Path (Join-Path $alpha $name) -Value ("line`n" * (Get-Random -Minimum 5 -Maximum 400))
 }
+# A long log for the viewer (V): 200,000 lines, a few errors among them.
+$levels = 'INFO ', 'INFO ', 'INFO ', 'DEBUG', 'WARN '
+$log = [System.Collections.Generic.List[string]]::new(200000)
+$start = [datetime]'2026-10-24 09:00:00'
+for ($i = 0; $i -lt 200000; $i++) {
+    $level = if ($i % 49999 -eq 4321) { 'ERROR' } else { $levels[$i % 5] }
+    $what = if ($level -eq 'ERROR') { "copy of file$($i % 997).txt failed: the network path was not found" } else { "worker $($i % 8): copied file$($i % 997).txt ($(($i * 37) % 65536) bytes)" }
+    $log.Add(('{0:yyyy-MM-dd HH:mm:ss.fff} {1} {2}' -f $start.AddMilliseconds($i * 61), $level, $what))
+}
+[IO.File]::WriteAllLines((Join-Path $alpha 'build.log'), $log)
 
 # Two repositories, so the prompt has something to show: alpha with changes, beta clean.
 if (Get-Command git -CommandType Application -ErrorAction SilentlyContinue) {
@@ -109,6 +125,8 @@ try {
         Tag         = $Tag
         Execute     = $Execute.IsPresent
         Run         = $Run
+        View        = $View
+        Search      = $Search
     }
     [PwrZTree.SessionMode]::Run($ExecutionContext.SessionState, $options)
 }

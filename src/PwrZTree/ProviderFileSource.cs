@@ -36,8 +36,10 @@ public sealed class ProviderFileSource : IFileSource
 
         foreach ($child in Get-ChildItem -LiteralPath $Path -ErrorAction Stop) {
             if (-not $child.PSIsContainer) {
+                # Env: items listed with -LiteralPath have an empty PSChildName: their Name is it.
+                $name = if ($child.PSChildName) { $child.PSChildName } else { $child.Name }
                 $child
-                $ExecutionContext.SessionState.Path.Combine($Path, $child.PSChildName)
+                $ExecutionContext.SessionState.Path.Combine($Path, $name)
                 $child.Mode
             }
         }

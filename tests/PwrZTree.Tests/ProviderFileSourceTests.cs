@@ -54,6 +54,7 @@ public sealed class ProviderFileSourceTests : IDisposable
 
             var entry = model.Entries.Single(e => e.Name == "PWRZTREE_TEST");
             Assert.Equal("hello", entry.Value);
+            Assert.Equal(@"Env:\PWRZTREE_TEST", entry.Path); // its own path, not the drive's (PSChildName is empty there)
             Assert.Null(entry.Length);
         }
         finally

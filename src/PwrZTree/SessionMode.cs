@@ -80,6 +80,10 @@ public sealed class SessionMode : IDisposable
     private Rect _consoleArea; // the reading console's interior, for the input thread
     private Task _lastRead = Task.CompletedTask; // PSReadLine is one per process: a read starts after the last one has ended
 
+    // V's viewer: one at a time, full screen.
+    private ViewerView? _viewer;
+    private Window? _viewWindow;
+
     private SessionMode(SessionState session, SessionModeOptions options)
     {
         _session = session;
@@ -201,6 +205,7 @@ public sealed class SessionMode : IDisposable
         }
 
         _promptInput?.Dispose();
+        _viewer?.Model.Dispose();
         foreach (var drive in _drives)
         {
             drive.Sync?.Dispose();
@@ -307,6 +312,22 @@ public sealed class SessionMode : IDisposable
         if (_options.Expand)
         {
             Expand(true);
+        }
+
+        if (_options.View is { } viewed)
+        {
+            if (_files.Entries.FirstOrDefault(f => f.Name.Equals(viewed, PathComparison)) is { } entry)
+            {
+                await ViewAsync(entry);
+                if (_options.Search is { Length: > 0 } search)
+                {
+                    await _viewer!.Model.SearchAsync(search, forward: true, SearchStart.Edge);
+                }
+            }
+            else
+            {
+                Say($"no file '{viewed}' here to view");
+            }
         }
 
         if (_options.Execute)
@@ -605,9 +626,9 @@ public sealed class SessionMode : IDisposable
             return;
         }
 
-        if (e.Key.Key != KeyCode.Character || (e.Key.Modifiers & (KeyModifiers.Control | KeyModifiers.Alt)) != 0)
+        if (e.Key.Key != KeyCode.Character || (e.Key.Modifiers & (KeyModifiers.Control | KeyModifiers.Alt)) != 0 || IsViewing)
         {
-            return;
+            return; // the viewer's letters are its own
         }
 
         switch (e.Key.Character)
@@ -656,6 +677,23 @@ public sealed class SessionMode : IDisposable
         if (e.Key.Key == KeyCode.F12 && (_editWindow ?? _current?.Window) is { } back)
         {
             _desktop.Restore(back); // F12 from anywhere: back to the window that runs something
+            e.Handled = true;
+        }
+        else if (IsViewing && e.Key != new KeyInput(KeyCode.Character, 'x') && e.Key != new KeyInput(KeyCode.Character, 'X'))
+        {
+            // In the viewer only eXecute (ZTW's viewer runs commands too) and F12 reach the windows.
+        }
+        else if (e.Key == new KeyInput(KeyCode.Character, 'v') || e.Key == new KeyInput(KeyCode.Character, 'V'))
+        {
+            if (_expanded && _fileView.Current is { } entry)
+            {
+                Guarded("View", () => ViewAsync(entry));
+            }
+            else
+            {
+                _status = "V: open the file window (Enter), then V views the file under the cursor";
+            }
+
             e.Handled = true;
         }
         else if (e.Key == new KeyInput(KeyCode.Character, 'e') || e.Key == new KeyInput(KeyCode.Character, 'E'))
@@ -722,6 +760,10 @@ public sealed class SessionMode : IDisposable
         if (window == _editWindow)
         {
             _editing?.Kill();
+        }
+        else if (window == _viewWindow)
+        {
+            CloseViewer();
         }
         else if (AllConsoles().FirstOrDefault(c => c.Window == window) is { } closing)
         {
@@ -882,6 +924,55 @@ public sealed class SessionMode : IDisposable
         }
 
         _desktop.Restore(shown.Window!); // the others step aside (OnRestored)
+    }
+
+    private bool IsViewing => _viewer is not null && _screen.Focus.Focused == _viewer;
+
+    // V: the viewer (CLAUDE.md, "The viewer"), full screen: any size, any
+    // provider. Its search and go-to prompts use PowerShell's history (rule 5).
+    // Esc, Q or its red light close it; viewing another file replaces it.
+    private async Task ViewAsync(FileEntry entry)
+    {
+        CloseViewer();
+        var (source, notice) = await ViewerSources.OpenAsync(_session, _space, entry, _size.Width);
+        var model = new ViewerModel(source) { Notice = notice };
+        var view = new ViewerView(model);
+        var controller = new ViewerController(view)
+        {
+            History = () => PromptHistory.Recent(_session),
+            Remember = line =>
+            {
+                if (PromptHistory.Add(_session, line) is { } failed)
+                {
+                    _status = "could not add to the history: " + failed;
+                }
+            },
+        };
+        var window = new Window(view, entry.Path) { TaskTitle = "View " + entry.Name };
+        controller.Closed += (s, e) => CloseViewer();
+        _viewer = view;
+        _viewWindow = window;
+        _root.Add(window, 0);
+        _desktop.Track(window);
+        _desktop.ToggleFullScreen(window);
+        _screen.Focus.Focus(view);
+        DrawFrame(); // the view sizes its page as it draws: before the first read, so a search at once has its rows of context
+        await model.OpenAsync();
+    }
+
+    private void CloseViewer()
+    {
+        if (_viewWindow is not { } window)
+        {
+            return;
+        }
+
+        _viewer!.Model.Dispose();
+        _viewer = null;
+        _viewWindow = null;
+        _desktop.Forget(window);
+        window.Parent?.Remove(window);
+        _screen.Focus.Focus(_expanded ? _fileView : View);
     }
 
     // E: edit with `ef`, in a console of the drive, as typed at its prompt.
@@ -1312,7 +1403,7 @@ public sealed class SessionMode : IDisposable
         _menu.Lines = _expanded
             ?
             [
-                new("FILE", ["&Edit", "{Alt+F} Format", "&Invert", "&Tag", "&Untag", "e&Xecute", "&Quit"]),
+                new("FILE", ["&Edit", "&View", "{Alt+F} Format", "&Invert", "&Tag", "&Untag", "e&Xecute", "&Quit"]),
                 new("COMMANDS", ["{Ctrl+click} Open", "{F12} Window"]),
                 message.Length > 0 ? new("", [message]) : new("", ["{◄─┘} Tree", "{Esc} Tree"]),
             ]

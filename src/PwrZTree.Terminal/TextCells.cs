@@ -28,6 +28,9 @@ public static class TextCells
         return width;
     }
 
+    /// <summary>Cells one character takes: 2 wide, 0 combining, 1 otherwise.</summary>
+    public static int Width(Rune rune) => CellWidth.Of(rune);
+
     /// <summary>
     /// <paramref name="text"/> cut to at most <paramref name="cells"/> cells,
     /// ending with <paramref name="ellipsis"/> when it was cut. A wide

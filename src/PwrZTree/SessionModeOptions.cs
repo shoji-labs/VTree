@@ -32,4 +32,10 @@ public sealed class SessionModeOptions
 
     /// <summary>With <see cref="Execute"/>: lines typed at the first prompt, each further one in another console.</summary>
     public IReadOnlyList<string> Run { get; init; } = [];
+
+    /// <summary>Views this file of the start folder at the start (V).</summary>
+    public string? View { get; init; }
+
+    /// <summary>With <see cref="View"/>: searches it for this text from the start (the viewer's F).</summary>
+    public string? Search { get; init; }
 }

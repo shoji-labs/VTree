@@ -2316,6 +2316,65 @@ Viewer notes (2026-10-24):
   agent), not PwrZTree's own check of the file's header.
 - One big JSON or XML document is browsed through these cmdlets.
 
+## The viewer (built 2026-10-24)
+
+User: "This is important, do it" (the viewer, for 1.0). ZTW's internal
+viewer (spec §3.8), on any provider and any size.
+
+- **Model** (`ViewerModel`, Widgets) over an `IByteSource` (`Length`,
+  `ReadAsync(offset)`): a page of rows, never the whole file. **No line
+  index:** a row is found from its neighbours (the next line end forward,
+  the previous one backward), so a move costs what is on screen wherever it
+  is. A 64 KB block cache serves the page; scans (1 MB chunks) go to the
+  source. A line longer than `MaxLineBytes` (64 KB) shows its start, then
+  `…`; moving past it scans to its end, saying so after 4 MB
+  (`Activity`, percent; Esc stops).
+- **Line numbers** are counted from the last known one when the move is
+  within 8 MB, else from the start in the background ("Line … (counting,
+  34%)"); a 14 MB log counts in a fraction of a second.
+- **Modes** (spec §3.8.2): Alpha (sideways scrolling), Wrap (rows that
+  never split a character), Hex (16 or 8 bytes a row), Dump; the same
+  letter again goes back to the previous mode. Encoding from the byte order
+  mark, else UTF-16 by its zeros, else binary (opens in Hex) on any NUL,
+  else UTF-8 if valid, else Latin-1; `c` cycles it. Tab width cycles 2, 3,
+  4, 6, 8.
+- **Search** (spec §3.8.5): `f` from the start, `b` from the end, `/` `s`
+  down from the page, `\` up, `+` `n` next, `-` `N` previous, Space the
+  same way (pages down before any search); F2 matches case. Chunks are cut
+  at a line end (matches never span one), else at a character with an
+  overlap. The hit is shown three rows down (VHITC colours), other matches
+  on the page in VHITO.
+- **Go to** (`g`, `o`, or a digit): a line number, `0x…` an offset (any
+  number in Hex and Dump), or `n%`.
+- **Nothing in a file reaches the terminal as a command:** C0, DEL, C1 and
+  Unicode format characters (bidi overrides, zero-width) are drawn as `·`
+  (`LaidOutLine`).
+- **Prompts** (`LineEditor`, Widgets): the search and go-to lines are drawn
+  on the viewer's status row; Up/Down recall **PowerShell's history**
+  (PSReadLine's `GetHistoryItems`), and an accepted line goes to PSReadLine's
+  history and `Get-History` (`PromptHistory`; rule 5's fallback, since
+  PSReadLine cannot read inside the viewer's row).
+- **Sources** (`ViewerSources`, module): a FileSystem file is read in place
+  (`FileByteSource`: positional reads on a handle shared for read, write
+  and delete, so a growing log reloads with F3). **This is a FileSystem
+  feature outside the provider cmdlets** (like the watcher): no provider
+  cmdlet reads bytes at an offset, and the spec asks for no size cap. Every
+  other provider: its content reader (`InvokeProvider.Content.GetReader`)
+  in the global space, up to 64 MB ("only the first 64 MB"); objects as
+  `Out-String` shows them; without content (a registry value), the item as
+  `Format-List *` shows it, with the reason in the status line.
+- **Session mode:** `v` in the file window opens it full screen (a window,
+  so its red light closes it); Esc or `q` close it, `x` still opens a
+  console. `-View` and `-Search` in the demo open it at the start for
+  screenshots: `docs/design/viewer.png`.
+- Gotcha: **`Get-ChildItem -LiteralPath Env:\` gives items with an empty
+  `PSChildName`** in a plain runspace: the file list gave every `Env:` item
+  the drive's path. The name is now taken from `Name` when that happens.
+- Not built yet: structured views (JSON and XML through
+  `Convert-FromJson`/`Convert-FromXml`, CSV, databases through PwrSqlite),
+  Junk mode, Line mode, bookmarks, Gather, the hex editor, tail mode
+  (Ctrl-F3), Ctrl-View of the tagged files, Autoview (F7), images.
+
 ## Thumbnails (measured and decided 2026-10-16)
 
 User: "a multi platform way of getting a thumbnail image of a file", fast.
@@ -2413,6 +2472,7 @@ reader:
 | v1 scope | Core browser (tree + item list on any PSDrive, navigation, filespec, tagging, copy/move/delete/rename, eXecute with pwsh completion, tagged items to the pipeline, ZTW look) **plus the viewer** (user, 2026-10-24: text and hex at any size, structured JSON/XML through `Convert-FromJson`/`Convert-FromXml`, databases through PwrSqlite). Compare, F9 menu, macros, mirror/graft come later. | 2026-10-14, viewer added 2026-10-24 |
 | Archives | **Moved to 1.1** (user, 2026-10-24: "move archives to 1.1"): the provider module below ships after 1.0. | 2026-10-24 |
 | Path to 1.0 | 1. session mode in the module (hotkey); 2. hide what does not work; 3. real copy/move/delete/rename/make dir with ZTW's prompts; 4. the viewer; 5. Linux over SSH and macOS; 6. Gallery publishing, tag 1.0. | 2026-10-24 |
+| Priorities for 1.0 (user, 2026-10-24) | **The viewer first** ("this is important, do it"). File operations with ZTW's prompts are **low priority** ("low-priority in context"). **1.0 is tested on Windows only**: Linux and macOS (step 5) come after it. **Gallery publishing is delayed.** | 2026-10-24 |
 
 ### Archives (1.1)
 
