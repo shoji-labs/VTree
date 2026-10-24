@@ -124,6 +124,19 @@ public sealed class ProviderTreeTests : IDisposable
     });
 
     [Fact]
+    public Task Hidden_folders_are_listed_so_PWD_can_be_in_one() => _engine.OnUiThreadAsync(async () =>
+    {
+        // Entering from under AppData moved $PWD to the nearest visible folder.
+        var hidden = Directory.CreateDirectory(Path.Combine(_dir, ".hidden", "inside"));
+        hidden.Parent!.Attributes |= FileAttributes.Hidden; // the dot is enough on Unix
+        var (model, _) = ModelAt(_dir);
+
+        var reached = await model.RevealAsync(hidden.FullName, StringComparison.OrdinalIgnoreCase);
+
+        Assert.Equal(hidden.FullName, reached.Item.Path);
+    });
+
+    [Fact]
     public Task A_PSDrive_shows_drive_qualified_paths() => _engine.OnUiThreadAsync(async () =>
     {
             _engine.Run($"New-PSDrive -Name ZT -PSProvider FileSystem -Root '{_dir}' | Out-Null");

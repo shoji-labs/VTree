@@ -28,4 +28,13 @@ public sealed class SessionHotKeyTests
 
         Assert.Null(SessionHotKey.Chord);
     }
+
+    [Fact]
+    public void Ztw_is_Enter_ZTree()
+    {
+        using var engine = new Engine();
+        engine.Run("Import-Module -Assembly ([PwrZTree.SessionHotKey].Assembly)");
+
+        Assert.Equal("Enter-ZTree", engine.Invoke<string>("(Get-Command ztw).ResolvedCommandName"));
+    }
 }

@@ -34,7 +34,8 @@ public sealed class ProviderFileSource : IFileSource
             return
         }
 
-        foreach ($child in Get-ChildItem -LiteralPath $Path -ErrorAction Stop) {
+        # -Force: hidden and system files too, as ZTW lists them (their Mode says so).
+        foreach ($child in Get-ChildItem -LiteralPath $Path -Force -ErrorAction Stop) {
             if (-not $child.PSIsContainer) {
                 # Env: items listed with -LiteralPath have an empty PSChildName: their Name is it.
                 $name = if ($child.PSChildName) { $child.PSChildName } else { $child.Name }

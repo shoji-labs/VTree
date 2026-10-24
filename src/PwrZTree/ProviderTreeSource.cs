@@ -27,7 +27,8 @@ public sealed class ProviderTreeSource : ITreeSource
     // Containers only, each with its drive-qualified path, built by the provider.
     private const string ChildrenScript = """
         param([string] $Path)
-        foreach ($child in Get-ChildItem -LiteralPath $Path -ErrorAction Stop) {
+        # -Force: hidden folders too (AppData, .git), as ZTW lists them; $PWD may be in one.
+        foreach ($child in Get-ChildItem -LiteralPath $Path -Force -ErrorAction Stop) {
             if ($child.PSIsContainer) {
                 $child
                 $ExecutionContext.SessionState.Path.Combine($Path, $child.PSChildName)

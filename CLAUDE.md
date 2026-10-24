@@ -166,7 +166,15 @@ leaves a visible result:
 
 PwrZTree is **not** a `Verb-Noun` command you run and that returns (no
 `Show-PwrZTree` / `Start-PwrZTree`; the spec's mentions of those are
-superseded). It is a different way of using the pwsh console:
+superseded). It is a different way of using the pwsh console.
+
+**`Enter-ZTree`, alias `ztw` (user, 2026-10-24):** besides the hotkey, a
+command enters the same mode (like `Enter-PSSession`: it returns nothing,
+and leaving puts the prompt at the UI's location); `-Path` moves `$PWD`
+first. With no command, nothing autoloaded the module, so the hotkey
+needed `Import-Module` in the profile; typing `ztw` autoloads it, which
+also binds the hotkey. (The user's profile had `ztw` for ZTreeWin itself:
+renamed `ztw_legacy`.)
 
 - Importing the module makes it available in the user's normal `pwsh`. A
   **hotkey** switches the console into PwrZTree mode and back. No command
