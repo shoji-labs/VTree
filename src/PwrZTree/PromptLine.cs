@@ -1,5 +1,6 @@
 using System.Management.Automation;
 using System.Management.Automation.Runspaces;
+using Microsoft.PowerShell.Commands;
 using PSPowerShell = System.Management.Automation.PowerShell;
 
 namespace PwrZTree;
@@ -172,6 +173,28 @@ public sealed class PromptLine
     /// <summary>The last <see cref="Read"/> was cut short by its token (it returned null).</summary>
     public bool Interrupted { get; private set; }
 
+    /// <summary>
+    /// The history entry the last <c>Run</c> added to this runspace's
+    /// <c>Get-History</c>, or null (a blank line, or not recorded).
+    /// </summary>
+    public HistoryInfo? LastHistory { get; private set; }
+
+    /// <summary>
+    /// Adds <see cref="LastHistory"/> to <paramref name="session"/>'s
+    /// <c>Get-History</c> (<c>Add-History</c>: its command line, status and
+    /// times; the next Id there), once: an eXecute console's commands are the
+    /// user's history too (rule 5). Call on that session's pipeline thread.
+    /// </summary>
+    public void CopyLastHistoryTo(SessionState session)
+    {
+        ArgumentNullException.ThrowIfNull(session);
+        if (LastHistory is { } entry)
+        {
+            LastHistory = null;
+            session.InvokeCommand.InvokeScript("param($entry) $entry | Add-History", entry);
+        }
+    }
+
     /// <summary>Whether a command is running.</summary>
     public bool IsRunning => _running is not null;
 
@@ -183,6 +206,7 @@ public sealed class PromptLine
     private bool Run(string line, CmdletInfo? sink, Action<string> showError, bool addToHistory)
     {
         ArgumentNullException.ThrowIfNull(line);
+        LastHistory = null;
         if (line.Trim().Length == 0)
         {
             return true;
@@ -248,7 +272,7 @@ public sealed class PromptLine
 
     // Get-History, as the console host records it (PSReadLine keeps its own file).
     private void AddToHistory(string line, DateTime started, bool succeeded) =>
-        _session.InvokeCommand.InvokeScript(
-            "param($line, $started, $succeeded) [pscustomobject]@{ CommandLine = $line; ExecutionStatus = if ($succeeded) { 'Completed' } else { 'Failed' }; StartExecutionTime = $started; EndExecutionTime = Get-Date } | Add-History",
-            line, started, succeeded);
+        LastHistory = _session.InvokeCommand.InvokeScript(
+            "param($line, $started, $succeeded) [pscustomobject]@{ CommandLine = $line; ExecutionStatus = if ($succeeded) { 'Completed' } else { 'Failed' }; StartExecutionTime = $started; EndExecutionTime = Get-Date } | Add-History -PassThru",
+            line, started, succeeded).Select(o => o.BaseObject).OfType<HistoryInfo>().LastOrDefault();
 }

@@ -295,6 +295,39 @@ public sealed class TreeModel
     /// <summary>The logged node with this path, or null.</summary>
     public TreeNode? Find(string path) => Find(Root, path);
 
+    /// <summary>
+    /// Logs the nodes on the way from the root to <paramref name="path"/>
+    /// (those only, not their branches), expanding them, and returns the
+    /// deepest node reached: the path's own node, or its nearest ancestor when
+    /// a step is missing or cannot be read. Paths compare with
+    /// <paramref name="comparison"/> (the provider's case rules); <c>\</c> and
+    /// <c>/</c> both separate.
+    /// </summary>
+    public async Task<TreeNode> RevealAsync(string path, StringComparison comparison)
+    {
+        ArgumentNullException.ThrowIfNull(path);
+        var target = path.TrimEnd('\\', '/');
+        var node = Root;
+        while (!string.Equals(node.Item.Path.TrimEnd('\\', '/'), target, comparison))
+        {
+            await LogAsync(node); // No ConfigureAwait(false): the model is mutated on the caller's (UI) context.
+            var next = node.ChildList.FirstOrDefault(child => IsOnTheWay(child.Item.Path.TrimEnd('\\', '/'), target, comparison));
+            if (next is null)
+            {
+                return node;
+            }
+
+            SetCollapsed(node, false);
+            node = next;
+        }
+
+        return node;
+    }
+
+    // Whether a node is the target or one of its ancestors.
+    private static bool IsOnTheWay(string node, string target, StringComparison comparison) =>
+        target.StartsWith(node, comparison) && (target.Length == node.Length || target[node.Length] is '\\' or '/');
+
     private async Task RefreshAfterAsync(TreeNode node, Task running)
     {
         await running; // No ConfigureAwait(false): the model is mutated on the caller's (UI) context.

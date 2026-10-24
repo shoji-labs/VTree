@@ -94,7 +94,7 @@ one of them is wrong even if it works.
      Containers the UI opens should be real PowerShell locations; where one
      is not (a place no provider can address), `$PWD` is the **nearest
      enclosing real container**. Archives are *not* such a case: they get a
-     provider (see "Archives in v1").
+     provider (see "Archives (1.1)").
    - Draw on the **alternate screen buffer** (`CSI ?1049h` / `l`) and restore
      cursor visibility, colours and console state on every exit path,
      including Ctrl-C and exceptions. The prompt, scrollback and anything
@@ -181,18 +181,46 @@ superseded). It is a different way of using the pwsh console:
 - The same hotkey leaves PwrZTree mode; the console is plain pwsh again,
   at the location the UI was on.
 
-### How it can be built (proposed, to be proven by the first slice)
+### How it is built (2026-10-24)
 
-- The hotkey is a PSReadLine key handler. Entering the mode reserves the top
-  of the screen for the UI with a VT scrolling region (`CSI t;b r`, DECSTBM),
-  so the prompt and command output scroll only in the bottom region while
-  the UI stays put.
-- Navigation keys in the mode are temporary PSReadLine key handlers that
-  move the UI selection, set the location and redraw the prompt
-  (`PSConsoleReadLine.InvokePrompt()`); the user's own handlers are saved
-  and restored on exit.
-- Nothing replaces PSReadLine or the prompt: the prompt line is literally
-  the user's prompt, which is what keeps oh-my-posh and friends working.
+The first proposal (a scroll region under the user's own prompt, navigation
+as temporary PSReadLine handlers) was superseded by the eXecute consoles:
+the UI takes the alternate screen, and the prompt is the user's real prompt
+in a console window (see "eXecute" and "One console per drive").
+
+- **`SessionHotKey`** (module): on import into an interactive console with
+  PSReadLine (`ModuleLifetime.OnImport`), binds **`Alt+z`** (free in
+  PSReadLine's Windows and Emacs defaults), or `$PwrZTreeHotKey` if set
+  before importing (`''`: none). A chord already bound is never taken: a
+  warning says so. Unbound on `Remove-Module`.
+- **The UI never runs inside the key handler.** That is inside PSReadLine's
+  `ReadLine`, and the consoles read lines with PSReadLine too (one per
+  process, not re-entrant). The handler puts the half-typed line in history
+  (Up brings it back), reverts it, and accepts the empty line; a one-shot
+  `PreCommandLookupAction` (chained to the previous one) runs the UI when
+  the host next looks up `prompt`, in an ordinary pipeline. When the UI
+  ends, the user's prompt is drawn at the UI's location. Verified through
+  wmux: a PSReadLine read on a console's thread inside it, the outer prompt
+  afterwards, `echo half` back with Up.
+- **`SessionMode.Run(session, options)`** is the UI (the demo's former host
+  loop): starts on the drive of `$PWD`, logs only the way down to it
+  (`TreeModel.RevealAsync`), and `$PWD` follows the cursor from there
+  (`LocationSync`, per logged drive; switching drives moves `$PWD` too).
+  `q`, Esc in the tree, or the hotkey (even at an eXecute prompt:
+  `SessionMode.Leave`) leave. The menu lists only the commands that work.
+- Verified through wmux in an interactive pwsh: Alt+z, two Downs, Alt+z: the
+  prompt at the new folder, `LocationChangedAction` fired twice; `x`, `cd ..`
+  in the console, `q`: the prompt there too.
+- **eXecute lines are the user's `Get-History` too** (rule 5): each console
+  runspace has its own history, so after each command the UI thread adds
+  the console's entry to the user's session with `Add-History`
+  (`PromptLine.CopyLastHistoryTo`: command line, status, times; the next Id
+  there). PSReadLine's history (Up, the file) is one per process and had
+  them already. `Add-History` needs a pipeline running in the runspace
+  (NullReferenceException otherwise): the UI always runs inside one (the
+  host's `prompt` pipeline, or the demo's script). Verified through wmux:
+  `echo histcheck` at an eXecute prompt was `Get-History`'s entry 1 at the
+  user's prompt afterwards.
 
 ### Familiar to ZTreeWin / XTreeGold users (design rule)
 
@@ -1007,14 +1035,14 @@ ends, `Changed`, or `Error` if it failed or wrote errors; `Seen(node)`
 clears changed and error (the host calls it when the cursor visits).
 `IsBusy` tells the host to keep advancing `Frame`.
 
-Try it: `pwsh -NoProfile -File tools\Show-LiveTree.ps1` (after `dotnet
-build`). It builds a throwaway sandbox under `%TEMP%` and hosts the module
-the way session mode will (pipeline thread = UI thread). Keys: `c` copy, `s`
-slow copy (item by item with `Write-Progress`, to watch the marks), `d`
-delete (sandbox only), `j` list `Get-Job`, `q` quit (deletes the sandbox).
-Verified through wmux: mid-copy the new folder appears under `dst` with the
-cyan path and the percent badge, then `∆` when done; visiting a node clears
-its mark; delete removes the folder; `Get-Job` lists both jobs.
+Verified through wmux (with the demo's former sandbox keys, removed when
+session mode moved into the module; copy, move and delete come back as ZTW
+commands with their prompts): mid-copy the new folder appears under `dst`
+with the cyan path and the percent badge, then `∆` when done; visiting a
+node clears its mark; delete removes the folder; `Get-Job` lists both jobs.
+
+Try it: `pwsh -File tools\Show-LiveTree.ps1` (after `dotnet build`): a
+throwaway sandbox mounted as `Demo:`, then `SessionMode.Run` there.
 
 Not built yet: the jobs strip and OSC 9;4, job errors shown in detail,
 the host loop (spinner timer, `Seen` on cursor moves), watchers and
@@ -2382,9 +2410,11 @@ reader:
 | Repository | **Private** GitHub repo `HomeOps/PwrZTree` | 2026-10-14 |
 | Tag set | Global variable `$Tagged` (live PwrZTree collection) | 2026-10-14 |
 | Interaction model | **Session mode** entered by hotkey, with the live pwsh prompt at the bottom; no `Show-`/`Start-` cmdlet | 2026-10-14 |
-| v1 scope | Core browser (tree + item list on any PSDrive, navigation, filespec, tagging, copy/move/delete/rename, eXecute with pwsh completion, tagged items to the pipeline, ZTW look) **plus browsing inside archives and extracting them** (`Expand-Archive`). Viewer, compare, F9 menu, macros, mirror/graft come later. | 2026-10-14 |
+| v1 scope | Core browser (tree + item list on any PSDrive, navigation, filespec, tagging, copy/move/delete/rename, eXecute with pwsh completion, tagged items to the pipeline, ZTW look) **plus the viewer** (user, 2026-10-24: text and hex at any size, structured JSON/XML through `Convert-FromJson`/`Convert-FromXml`, databases through PwrSqlite). Compare, F9 menu, macros, mirror/graft come later. | 2026-10-14, viewer added 2026-10-24 |
+| Archives | **Moved to 1.1** (user, 2026-10-24: "move archives to 1.1"): the provider module below ships after 1.0. | 2026-10-24 |
+| Path to 1.0 | 1. session mode in the module (hotkey); 2. hide what does not work; 3. real copy/move/delete/rename/make dir with ZTW's prompts; 4. the viewer; 5. Linux over SSH and macOS; 6. Gallery publishing, tag 1.0. | 2026-10-24 |
 
-### Archives in v1
+### Archives (1.1)
 
 Browsing an archive means treating it as a container in the tree, like a
 directory. **Archives are a PowerShell provider** (a `NavigationCmdletProvider`

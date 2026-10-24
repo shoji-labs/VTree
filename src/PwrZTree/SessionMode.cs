@@ -1,0 +1,1427 @@
+using System.Globalization;
+using System.Management.Automation;
+using PwrZTree.Terminal;
+using PwrZTree.Widgets;
+
+namespace PwrZTree;
+
+/// <summary>
+/// PwrZTree's session mode (CLAUDE.md, "Interaction model"): the whole UI,
+/// run on the user's pipeline thread, which becomes the UI thread until the
+/// user leaves. It starts at the user's <c>$PWD</c> and leaves the session
+/// wherever the UI was, so the prompt that follows is already there.
+/// </summary>
+/// <remarks>
+/// <para>
+/// Three threads (CLAUDE.md, "The UI thread never runs commands"): an input
+/// thread reads the terminal; this one dispatches and renders; each eXecute
+/// console runs its commands on its own. The UI thread never waits for a
+/// command: eXecute and Edit are coroutines that await their console.
+/// </para>
+/// <para>
+/// Entered from the hotkey (<see cref="SessionHotKey"/>), or by calling
+/// <see cref="Run"/> on the user's pipeline thread (the demo does).
+/// </para>
+/// </remarks>
+public sealed class SessionMode : IDisposable
+{
+    private const string LoadingProfile = "loading your profile for the console…";
+
+    // Drives shown as a list, not a tree (user: "env: should use a list view;
+    // registry can still use a TreeView; variables and functions can use a
+    // TreeView"). Data, so it can change.
+    private static readonly HashSet<string> ListProviders = new(StringComparer.OrdinalIgnoreCase) { "Environment" };
+
+    private static SessionMode? _running;
+
+    private readonly SessionState _session;
+    private readonly SessionModeOptions _options;
+    private readonly Terminal.Terminal _term;
+    private readonly UiThread _ui = new();
+    private readonly TagSet _tags;
+    private readonly TerminalSize _size;
+    private readonly Screen _screen;
+    private readonly ProviderSpace _space = new();
+    private readonly ProviderTreeSource _source;
+    private readonly InfoSections _sections;
+    private readonly FileListModel _files;
+    private readonly FileListView _fileView;
+    private readonly InfoPanel _panel = new() { IsFocusable = true }; // a click on Info activates it (focus scopes, as in WinUI)
+    private readonly SplitContainer _treeSlot = new(SplitOrientation.Rows); // holds the active drive's tree view
+    private readonly Window _treeWindow;
+    private readonly SplitContainer _root = new(SplitOrientation.Rows);
+    private readonly CommandMenu _menu = new();
+    private readonly Desktop _desktop;
+    private readonly FolderPrompts _prompts;
+    private readonly List<LoggedDrive> _drives = [];
+    private readonly Surface _surface;
+    private readonly SurfaceRenderer _renderer;
+    private readonly CancellationTokenSource _stop = new();
+
+    private string _status;
+    private bool _expanded;
+    private LoggedDrive? _active;
+
+    // Session scopes the prompt gives back while it runs (closed LIFO, reopened after).
+    private IDisposable? _alternate;
+    private IDisposable _hidden;
+    private IDisposable _mouse;
+    private bool _hiddenNewest; // the hidden cursor was opened after the mouse
+    private bool _cursorHidden = true; // no prompt shows the cursor
+    private ScrollRegion? _region;
+
+    // E's editor, and x's consoles.
+    private PaneSession? _editing;
+    private Window? _editWindow;
+    private DriveConsole? _current; // the console whose prompt is open, or was last
+    private volatile bool _reading; // a console's prompt is reading (PSReadLine owns the cursor)
+    private PromptInput? _promptInput;
+    private CancellationTokenSource? _readCancel;
+    private Rect _consoleArea; // the reading console's interior, for the input thread
+    private Task _lastRead = Task.CompletedTask; // PSReadLine is one per process: a read starts after the last one has ended
+
+    private SessionMode(SessionState session, SessionModeOptions options)
+    {
+        _session = session;
+        _options = options;
+        _term = Environment.GetEnvironmentVariable("PWRZTREE_OUTPUT_LOG") is { } outputLog
+            ? new Terminal.Terminal(new TeeTerminalOutput(new ConsoleTerminalOutput(), outputLog), new ConsoleTerminalInput(), new TerminalSize(Console.WindowWidth, Console.WindowHeight))
+            : Terminal.Terminal.ForConsole();
+
+        // $Tagged: the tags, a live variable of the session; a change made
+        // anywhere (the prompt, a script, another thread) redraws.
+        _tags = TagSet.Install(session, out var tagWarning);
+        _tags.Changed += (s, e) => _ui.Post(() => { });
+        _status = tagWarning ?? "";
+        _size = _term.Size;
+        _screen = new Screen(_size.Height, _size.Width, _ui);
+        _source = new ProviderTreeSource(session, _space);
+        _sections = new InfoSections(session);
+
+        // The file window: the cursor folder's items, read through the provider.
+        _files = new FileListModel(new ProviderFileSource(session, _space)) { Tags = _tags };
+        _fileView = new FileListView(_files) { ShowCursor = false, Links = entry => ItemInfo.LinkFor(entry.Data) };
+        var fileController = new FileListController(_fileView);
+        _files.Changed += (s, e) =>
+        {
+            foreach (var entry in _files.Entries)
+            {
+                _sections.Invalidate(entry.Path);
+            }
+        };
+        fileController.Activated += (s, e) => Expand(false);
+
+        // The desktop: the taskbar, tiled windows (the Directory window and
+        // Info on its right), ZTW's command menu as its footer. Windows cannot
+        // be moved; the borders between them can be dragged. The file window
+        // is a control inside the Directory window, as in ZTW.
+        var directory = new SplitContainer(SplitOrientation.Rows);
+        directory.Add(_treeSlot, 0);
+        directory.Add(_fileView, Math.Max(4, (_size.Height - 6) * 2 / 5));
+        _treeWindow = new Window(directory, "Directory") { TaskTitle = "Directory" };
+        var infoWindow = new Window(_panel, "Info") { TaskTitle = "Info" };
+        var upper = new SplitContainer(SplitOrientation.Columns);
+        upper.Add(_treeWindow, 0);
+        upper.Add(infoWindow, 22);
+        _root.Add(upper, 0);
+        _desktop = _screen.Add(new Desktop(_root)
+        {
+            Bounds = new Rect(0, 0, _size.Height, _size.Width),
+            Footer = _menu,
+            FooterRows = 3,
+            BarPosition = options.TaskBar,
+        });
+        _desktop.Track(_treeWindow);
+        _desktop.Track(infoWindow);
+        _desktop.MoreEntries = DriveEntries;
+        _desktop.CloseRequested += OnCloseRequested;
+        _desktop.Restored += OnRestored;
+
+        // Folder decorations from the user's prompt, for every logged tree.
+        _prompts = new FolderPrompts(session);
+        _prompts.Failed += (s, e) => _status = $"prompt failed in {e.Path}: {e.Error.Message}";
+
+        _screen.Navigate += OnNavigate;
+        _screen.KeyPressed += OnCommandKey;
+        _screen.KeyPressed += OnWindowKey;
+        _surface = new Surface(_size.Height, _size.Width);
+        _renderer = new SurfaceRenderer(_term);
+
+        _alternate = _term.UseAlternateScreen();
+        _hidden = _term.HideCursor();
+        // Drag reporting: the borders between windows are dragged with the
+        // mouse. After the first prompt the hidden cursor is opened after the
+        // mouse, never the other way round: turning mouse reporting off and on
+        // while a button is held (the press that interrupted a prompt,
+        // starting a border drag) makes the terminal forget the drag.
+        _mouse = _term.EnableMouse(MouseTracking.Drag);
+    }
+
+    /// <summary>Whether the UI is running (the hotkey then leaves it).</summary>
+    public static bool IsRunning => _running is not null;
+
+    /// <summary>
+    /// Runs the UI on this thread, the user's pipeline thread, until the user
+    /// leaves. The session's location is then the UI's.
+    /// </summary>
+    public static void Run(SessionState session, SessionModeOptions? options = null)
+    {
+        ArgumentNullException.ThrowIfNull(session);
+        if (_running is not null)
+        {
+            throw new InvalidOperationException("PwrZTree is already running in this process.");
+        }
+
+        using var mode = new SessionMode(session, options ?? new SessionModeOptions());
+        _running = mode;
+        try
+        {
+            mode.Loop();
+        }
+        finally
+        {
+            _running = null;
+        }
+    }
+
+    /// <summary>Leaves the running UI, from any thread (the hotkey pressed at an eXecute prompt).</summary>
+    public static void Leave() => _running?._ui.Post(() => _running?._ui.Exit());
+
+    /// <summary>Whether this pwsh was started with <c>-NoProfile</c>.</summary>
+    public static bool StartedWithoutProfile() =>
+        Environment.GetCommandLineArgs().Any(a => a.Equals("-NoProfile", StringComparison.OrdinalIgnoreCase) || a.Equals("-nop", StringComparison.OrdinalIgnoreCase));
+
+    /// <inheritdoc/>
+    public void Dispose()
+    {
+        _readCancel?.Cancel(); // a prompt still reading ends
+        foreach (var closing in AllConsoles().ToList())
+        {
+            CloseConsole(closing); // a command still running is stopped, as closing a console tab does
+        }
+
+        _promptInput?.Dispose();
+        foreach (var drive in _drives)
+        {
+            drive.Sync?.Dispose();
+            drive.Live.Dispose();
+        }
+
+        // Session scopes close in the order they were last opened, newest first.
+        _region?.Dispose();
+        if (!_cursorHidden)
+        {
+            _mouse.Dispose(); // the hidden cursor was given back to a prompt
+        }
+        else if (_hiddenNewest)
+        {
+            _hidden.Dispose();
+            _mouse.Dispose();
+        }
+        else
+        {
+            _mouse.Dispose();
+            _hidden.Dispose();
+        }
+
+        _alternate?.Dispose();
+        _alternate = null;
+        _stop.Cancel();
+        _files.Dispose();
+        _space.Dispose();
+        _term.Dispose();
+        _stop.Dispose();
+        _readCancel?.Dispose();
+    }
+
+    private static StringComparison PathComparison => OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal;
+
+    private TreeView View => _active!.View;
+
+    private IEnumerable<DriveConsole> AllConsoles() => _drives.SelectMany(d => d.Consoles);
+
+    private void Loop()
+    {
+        // Synchronized output, so a frame (and a decoration's overflow and
+        // its repair) shows only when complete.
+        try
+        {
+            var caps = _term.DetectCapabilitiesAsync(TimeSpan.FromMilliseconds(500)).GetAwaiter().GetResult();
+            if (!caps.SynchronizedOutput)
+            {
+                Say("this terminal has no synchronized output: frames may tear");
+            }
+        }
+        catch (Exception ex) when (ex is TimeoutException or InvalidOperationException)
+        {
+            Say("terminal did not answer its capability queries");
+        }
+
+        // The drive of $PWD, its root logged and the way down to $PWD.
+        var location = _session.Path.CurrentLocation;
+        var drive = location.Drive ?? throw new InvalidOperationException($"PwrZTree starts on a drive; '{location.Path}' has none.");
+        var started = Log(drive, DriveRoot(drive), follow: false);
+        _ui.Post(() => Guarded("Start", () => StartAsync(started, location.Path)));
+
+        _ui.Idle += (s, e) => DrawFrame();
+        using var spinner = new Timer(_ => _ui.Post(() => { if (_active?.Live.IsBusy is true) { View.Frame++; } }), null, 120, 120); // spinners turn while a job runs
+        using var clock = new Timer(_ => _ui.Post(() => { }), null, 1000, 1000); // the clock in the taskbar
+        var reader = Task.Run(ReadInputAsync);
+        _ui.Post(() => { });
+        try
+        {
+            _ui.Run();
+        }
+        finally
+        {
+            _stop.Cancel();
+            try
+            {
+                reader.Wait(1000);
+            }
+            catch (AggregateException)
+            {
+                // The reader ends with the cancellation.
+            }
+        }
+    }
+
+    private async Task StartAsync(LoggedDrive drive, string path)
+    {
+        var model = drive.Model;
+        if (_options.LogBranch)
+        {
+            await model.LogBranchAsync(model.Root);
+        }
+
+        var start = await model.RevealAsync(path, PathComparison);
+        drive.View.MoveTo(start);
+        Follow(drive); // $PWD follows the cursor from here on, not before (it would have gone to the root)
+        await _files.LoadAsync(start.Item.Path);
+        var patterns = _options.Tag.Select(t => new WildcardPattern(t, WildcardOptions.IgnoreCase)).ToList();
+        if (patterns.Count > 0)
+        {
+            _files.SetTagged(_files.Entries.Where(f => patterns.Any(p => p.IsMatch(f.Name))), true);
+        }
+
+        if (_options.Expand)
+        {
+            Expand(true);
+        }
+
+        if (_options.Execute)
+        {
+            // Run: each line typed at the prompt of a console of its own on
+            // this drive (the first is the drive's console, then as X), a few
+            // seconds apart so each is running before the next opens.
+            var lines = _options.Run.Count > 0 ? _options.Run : [""];
+            for (var i = 0; i < lines.Count; i++)
+            {
+                var target = i == 0 ? ConsoleFor(drive) : NewConsole(drive);
+                target.TypedAhead.AddRange(lines[i].Select(c => new KeyInput(KeyCode.Character, c)));
+                if (lines[i].Length > 0)
+                {
+                    target.TypedAhead.Add(new KeyInput(KeyCode.Enter));
+                }
+
+                var delay = TimeSpan.FromSeconds(4 * i);
+                _ui.Post(async () =>
+                {
+                    await Task.Delay(delay);
+                    Guarded("eXecute", () => ExecuteAsync(target));
+                });
+            }
+        }
+    }
+
+    // Puts a message before the status line's current one.
+    private void Say(string message) => _status = _status.Length > 0 ? message + " · " + _status : message;
+
+    // A drive's root as a location: "C:\", "HKCU:\", "Env:\".
+    private static string DriveRoot(PSDriveInfo drive) => drive.Name + ":" + drive.Provider.ItemSeparator;
+
+    private async Task ReadInputAsync()
+    {
+        while (!_stop.IsCancellationRequested)
+        {
+            InputEvent input;
+            try
+            {
+                input = await _term.ReadInputAsync(_stop.Token);
+            }
+            catch (OperationCanceledException)
+            {
+                return;
+            }
+
+            if (Environment.GetEnvironmentVariable("PWRZTREE_INPUT_LOG") is { } inputLog)
+            {
+                await File.AppendAllTextAsync(inputLog, $"{DateTime.Now:HH:mm:ss.fff} {(_reading ? "prompt " : string.Empty)}{input}{Environment.NewLine}");
+            }
+
+            if (_reading && _promptInput is { } feed && _readCancel is { IsCancellationRequested: false } reading)
+            {
+                if (input is KeyInput key)
+                {
+                    feed.Feed(key); // the prompt has the keyboard
+                    continue;
+                }
+
+                if (input is MouseInput click)
+                {
+                    if (_consoleArea.Contains(click.Row, click.Column) || click.Action is MouseAction.Move or MouseAction.Release)
+                    {
+                        continue; // PSReadLine has no mouse; the console's own area keeps the prompt
+                    }
+
+                    await reading.CancelAsync(); // a click elsewhere: the line waits in PSReadLine, the UI gets the click
+                    feed.ReleaseInterruptedRead();
+                }
+            }
+
+            if (input is KeyInput { Key: KeyCode.Character, Character: 'c', Modifiers: KeyModifiers.Control } && _current is { Prompt.IsRunning: true, Pane.IsRunning: false } stopping)
+            {
+                stopping.Prompt.Stop(); // Ctrl-C stops the command of the console last used
+                continue;
+            }
+
+            _ui.Post(() => _screen.Dispatch(input));
+        }
+    }
+
+    // Log (ZTW L): a drive's tree. The active one is in the Directory window,
+    // and $PWD follows its cursor (rule 4), unless told not to yet.
+    private LoggedDrive Log(PSDriveInfo drive, string rootPath, bool follow = true)
+    {
+        if (_drives.FirstOrDefault(d => d.Drive.Name == drive.Name) is { } known)
+        {
+            Show(known);
+            return known;
+        }
+
+        var model = new TreeModel(_source, _source.ItemFor(rootPath));
+        var treeView = new TreeView(model) { Decorations = _prompts.DecorationFor, Links = node => ItemInfo.LinkFor(node.Item.Data) };
+        var controller = new TreeController(treeView);
+        controller.Keymap.Remove(new KeyInput(KeyCode.Character, ' ')); // Space tags here, not ZTW's Down
+        var logged = new LoggedDrive(drive, model, treeView, new LiveTree(model, _ui));
+        logged.Entry = new TaskBarEntry(drive.Name + ":") { Tag = logged, Menu = () => JobMenu(logged) };
+        controller.Activated += (s, e) => Expand(true);
+        treeView.CursorMoved += (s, e) =>
+        {
+            _ = _files.LoadAsync(treeView.Cursor.Item.Path);
+            logged.Live.Seen(treeView.Cursor);
+        };
+        logged.Live.Refreshed += (s, e) =>
+        {
+            foreach (var node in e.Nodes)
+            {
+                _prompts.Invalidate(node);
+                _sections.Invalidate(node);
+                if (node == treeView.Cursor)
+                {
+                    _ = _files.LoadAsync(node.Item.Path); // a job changed the folder shown
+                }
+            }
+        };
+        controller.ContextRequested += (s, e) => new ContextMenu(controller.MenuFor(e.Node).ToList()).Show(_screen, e.Row, e.Column);
+        _drives.Add(logged);
+        Show(logged);
+        if (follow)
+        {
+            Follow(logged);
+        }
+
+        _ui.Post(async () =>
+        {
+            await model.LogAsync(model.Root);
+            logged.Entry.State = ProgressState.Hidden;
+        });
+        return logged;
+    }
+
+    // $PWD follows the drive's tree cursor (rule 4), from now and on every move.
+    private void Follow(LoggedDrive drive)
+    {
+        if (drive.Sync is null)
+        {
+            drive.Sync = new LocationSync(_session, drive.View); // moves $PWD to the cursor now
+            drive.Sync.Failed += (s, e) => _status = $"could not go to {e.Path}: {e.Error.Message}";
+            return;
+        }
+
+        try
+        {
+            _session.Path.SetLocation(drive.View.Cursor.Item.Path); // back on a drive logged before
+        }
+        catch (Exception ex) when (ex is RuntimeException or ArgumentException)
+        {
+            _status = $"could not go to {drive.View.Cursor.Item.Path}: {ex.Message}";
+        }
+    }
+
+    private void Show(LoggedDrive drive)
+    {
+        if (_active != drive && drive.Sync is not null)
+        {
+            Follow(drive);
+        }
+
+        _active = drive;
+        foreach (var shown in _treeSlot.Children.ToList())
+        {
+            _treeSlot.Remove(shown);
+        }
+
+        _treeSlot.Add(drive.View, 0);
+        _ = _files.LoadAsync(drive.View.Cursor.Item.Path);
+        if (IsList(drive))
+        {
+            Expand(true); // its items, full height; no tree
+        }
+        else
+        {
+            if (_expanded)
+            {
+                Expand(false);
+            }
+
+            _screen.Focus.Focus(drive.View);
+        }
+    }
+
+    private static bool IsList(LoggedDrive drive) => ListProviders.Contains(drive.Drive.Provider.Name);
+
+    // Enter on a folder: the expanded file window (ZTW Normal): the tree
+    // steps aside; Enter or Esc brings it back.
+    private void Expand(bool on)
+    {
+        if (!on && _active is not null && IsList(_active))
+        {
+            return; // a list drive has no tree to go back to
+        }
+
+        _expanded = on;
+        _treeSlot.IsVisible = !on; // the files take the whole Directory window
+        _fileView.ShowCursor = on;
+        _screen.Focus.Focus(on ? _fileView : View);
+    }
+
+    // A drive's taskbar menu: its tree first, then every job working on it,
+    // each with its state light and progress; a failed build is red.
+    private List<MenuItem> JobMenu(LoggedDrive drive)
+    {
+        var items = new List<MenuItem> { new($"Tree of {drive.Drive.Name}: ({drive.Drive.Root})", () => Show(drive)) { Key = 't' } };
+        if (drive.Jobs.Count > 0)
+        {
+            items.Add(MenuItem.Separator);
+        }
+
+        foreach (var job in drive.Jobs)
+        {
+            var (state, percent, finished) = StateOf(job);
+            var detail = state == ProgressState.Error ? "failed"
+                : state == ProgressState.Warning ? "warnings"
+                : finished ? "done"
+                : percent is { } p ? $"{"▁▂▃▄▅▆▇█"[Math.Clamp(p, 0, 100) * 7 / 100]} {p}%"
+                : "running";
+            var light = _desktop.TaskBar.LightOf(new TaskBarEntry(job.Name) { State = state, IsFinished = finished });
+            items.Add(new MenuItem($"[{job.Id}] {job.Name}", () => _status = $"[{job.Id}] {job.Name}: {job.JobStateInfo.State}{(job.Error.Count > 0 ? " · " + job.Error[0] : "")}") { Light = light, Detail = detail });
+        }
+
+        return items;
+    }
+
+    private static (ProgressState State, int? Percent, bool Finished) StateOf(Job job)
+    {
+        var percent = job.Progress.Count > 0 && job.Progress[^1].PercentComplete is var p and >= 0 ? p : (int?)null;
+        return job.JobStateInfo.State switch
+        {
+            JobState.Failed or JobState.Stopped => (ProgressState.Error, percent, true),
+            JobState.Completed when job.Error.Count > 0 => (ProgressState.Warning, percent, true),
+            JobState.Completed => (ProgressState.Normal, 100, true),
+            _ => (percent is null ? ProgressState.Indeterminate : ProgressState.Normal, percent, false),
+        };
+    }
+
+    // The drive entries on the taskbar, each lit by its most severe job.
+    private IEnumerable<TaskBarEntry> DriveEntries() => _drives.Select(d =>
+    {
+        var states = d.Jobs.Select(StateOf).ToList();
+        var running = states.Where(s => !s.Finished).ToList();
+        d.Entry.IsFinished = running.Count == 0 && states.Count > 0;
+        d.Entry.State = states.Any(s => s.State == ProgressState.Error) ? ProgressState.Error
+            : states.Any(s => s.State == ProgressState.Warning) ? ProgressState.Warning
+            : states.Count > 0 ? ProgressState.Normal
+            : d.Model.Root.State == NodeState.Loading ? ProgressState.Indeterminate : ProgressState.Hidden;
+        d.Entry.Percent = running.Count > 0 && running.All(s => s.Percent is not null) ? (int)running.Average(s => s.Percent!.Value) : null;
+        return d.Entry;
+    });
+
+    // L: the session's drives (Get-PSDrive), each item's view model the
+    // PSDriveInfo itself; choosing one logs it.
+    private void ChooseDrive()
+    {
+        // Get-PSDrive's objects: the PSDriveInfo, with its Free (an ETS property) where the provider has one.
+        var found = _session.InvokeCommand.InvokeScript("Get-PSDrive").Where(o => o.BaseObject is PSDriveInfo).ToList();
+        var items = found.Select(o =>
+        {
+            var d = (PSDriveInfo)o.BaseObject;
+            var free = o.Properties["Free"]?.Value is { } value and IConvertible ? $"{Convert.ToInt64(value, CultureInfo.InvariantCulture) / (1024L * 1024 * 1024):N0} GB free" : null;
+            return new MenuItem($"{d.Name + ":",-10} {d.Provider.Name,-12} {d.Root}", () => Log(d, DriveRoot(d)))
+            {
+                Detail = free,
+                Light = _drives.Any(l => l.Drive.Name == d.Name) ? _desktop.TaskBar.IdleLight : null,
+            };
+        }).ToList();
+        var at = View.ScreenBounds;
+        new ContextMenu(items).Show(_screen, at.Row, at.Column + 2);
+    }
+
+    private void OnNavigate(object? sender, NavigateEventArgs e)
+    {
+        if (e.Action == NavigationAction.Back)
+        {
+            if (_expanded && !IsList(_active!))
+            {
+                Expand(false);
+            }
+            else
+            {
+                _ui.Exit();
+            }
+
+            e.Handled = true;
+        }
+    }
+
+    // The command letters (ZTW's menu): only those that work are bound, and
+    // the menu (DrawFrame) lists exactly these.
+    private void OnCommandKey(object? sender, KeyEventArgs e)
+    {
+        if (_options.LeaveKey is { } leave && e.Key == leave)
+        {
+            _ui.Exit();
+            e.Handled = true;
+            return;
+        }
+
+        if (e.Key.Key != KeyCode.Character || (e.Key.Modifiers & (KeyModifiers.Control | KeyModifiers.Alt)) != 0)
+        {
+            return;
+        }
+
+        switch (e.Key.Character)
+        {
+            case 'q' or 'Q':
+                _ui.Exit();
+                break;
+            case 'l' or 'L':
+                ChooseDrive();
+                break;
+            case 't' or 'u' or 'T' or 'U' or ' ':
+                TagFolder(e.Key.Character);
+                break;
+            default:
+                return;
+        }
+
+        e.Handled = true;
+    }
+
+    // In the tree, T / U / Space act on the folder's files, then move to the
+    // next folder, so the key can be held down the tree (ZTW). Space flips:
+    // tags them unless all are tagged already.
+    private void TagFolder(char key)
+    {
+        var path = View.Cursor.Item.Path;
+        if (_files.State != FileListState.Loaded || _files.Container != path)
+        {
+            _status = "the folder's files are still being read";
+            return;
+        }
+
+        var tagIt = key == ' ' ? _files.TaggedCount < _files.Entries.Count : char.ToLowerInvariant(key) == 't';
+        _files.SetTagged(_files.Entries, tagIt);
+        View.MoveBy(1);
+    }
+
+    // Keys for the windows that run programs: E, x, X, F12.
+    private void OnWindowKey(object? sender, KeyEventArgs e)
+    {
+        if (e.Handled)
+        {
+            return;
+        }
+
+        if (e.Key.Key == KeyCode.F12 && (_editWindow ?? _current?.Window) is { } back)
+        {
+            _desktop.Restore(back); // F12 from anywhere: back to the window that runs something
+            e.Handled = true;
+        }
+        else if (e.Key == new KeyInput(KeyCode.Character, 'e') || e.Key == new KeyInput(KeyCode.Character, 'E'))
+        {
+            if (_expanded && _fileView.Current is { } entry)
+            {
+                Guarded("Edit", () => EditAsync(entry));
+            }
+            else
+            {
+                _status = "E: open the file window (Enter), then E edits the file under the cursor";
+            }
+
+            e.Handled = true;
+        }
+        else if (e.Key == new KeyInput(KeyCode.Character, 'x'))
+        {
+            e.Handled = true;
+            Guarded("eXecute", () => ExecuteAsync(ConsoleFor(_active!))); // the drive's console
+        }
+        else if (e.Key == new KeyInput(KeyCode.Character, 'X'))
+        {
+            e.Handled = true;
+            Guarded("eXecute", () => ExecuteAsync(NewConsole(_active!))); // another console on the same drive
+        }
+    }
+
+    // A program's window (E's editor, x's consoles): a terminal pane in a
+    // window at the bottom of the desktop, full width.
+    private (TerminalPane Pane, TerminalPaneController Controller, Window Window) NewPaneWindow(string title, int rows)
+    {
+        var pane = new TerminalPane { IsFullScreen = true, Title = title };
+        var window = new Window(pane, title) { TaskTitle = title };
+        _root.Add(window, rows);
+        _desktop.Track(window);
+        var controller = new TerminalPaneController(pane);
+        controller.PrefixChanged += (s, e) => _status = controller.IsPrefixPending ? "F12: Esc leave · m minimise · z/f full screen · k kill · F12 send F12" : "";
+        return (pane, controller, window);
+    }
+
+    private void PaneCommand(PaneSession paneSession, Window window, PaneCommand command)
+    {
+        switch (command)
+        {
+            case Widgets.PaneCommand.Leave:
+                _screen.Focus.Focus(_expanded ? _fileView : View);
+                break;
+            case Widgets.PaneCommand.Minimise:
+                _desktop.Minimise(window);
+                break;
+            case Widgets.PaneCommand.Maximise or Widgets.PaneCommand.FullScreen:
+                _desktop.ToggleFullScreen(window);
+                break;
+            case Widgets.PaneCommand.Kill:
+                paneSession.Kill();
+                break;
+        }
+    }
+
+    // Red light: a program's window ends its program; the core windows hide (macOS keeps the app in the Dock).
+    private void OnCloseRequested(object? sender, EventArgs e)
+    {
+        var window = (Window)sender!;
+        if (window == _editWindow)
+        {
+            _editing?.Kill();
+        }
+        else if (AllConsoles().FirstOrDefault(c => c.Window == window) is { } closing)
+        {
+            if (closing.Prompting)
+            {
+                _status = $"eXecute {closing.Name}: leave its prompt first (Esc on an empty line, or exit)";
+            }
+            else
+            {
+                CloseConsole(closing);
+            }
+        }
+        else
+        {
+            _desktop.Minimise(window);
+        }
+    }
+
+    // One console window shows at a time, however it comes back (x, the
+    // taskbar): the others go to the taskbar, still running.
+    private void OnRestored(object? sender, EventArgs e)
+    {
+        if (AllConsoles().FirstOrDefault(c => c.Window == sender) is { } shown)
+        {
+            if (!_reading)
+            {
+                _current = shown; // the console in view: Ctrl-C stops its command
+            }
+
+            foreach (var other in AllConsoles().Where(c => c != shown && c.Window is { IsMinimised: false }))
+            {
+                _desktop.Minimise(other.Window!);
+            }
+        }
+    }
+
+    // A console closed (its red light): its window and its runspace go, like a terminal tab.
+    private void CloseConsole(DriveConsole closing)
+    {
+        closing.Drive.Consoles.Remove(closing);
+        closing.Pane?.Dispose();
+        if (closing.Window is { } window)
+        {
+            _desktop.Forget(window);
+            window.Parent?.Remove(window);
+        }
+
+        closing.Space.Dispose();
+        if (_current == closing)
+        {
+            _current = null;
+        }
+    }
+
+    // The consoles (CLAUDE.md, "One console per drive"): each logged drive has
+    // its own, like a terminal tab each. A console is a runspace on its own
+    // thread with the user's profile and $Tagged; the UI thread only awaits it.
+    private DriveConsole NewConsole(LoggedDrive drive)
+    {
+        var number = drive.Consoles.Count == 0 ? 1 : drive.Consoles.Max(c => c.Number) + 1;
+        DriveConsole? created = null;
+        var space = ConsoleSpace.Start(_session, _tags, _options.LoadProfile, text => _ui.Post(() =>
+        {
+            if (created!.Pane is { } pane)
+            {
+                pane.Write(text);
+            }
+            else
+            {
+                created.ProfileText.Append(text);
+            }
+        }), _size.Width);
+        created = new DriveConsole(drive, number, space) { Loading = true };
+        created.Ready = LoadedAsync(created);
+        drive.Consoles.Add(created);
+        return created;
+    }
+
+    // PwrZTree keeps the keyboard and the mouse while a prompt is open:
+    // PSReadLine (imported in the console if the profile did not) gets its
+    // keys from PromptInput, installed once.
+    private async Task LoadedAsync(DriveConsole created)
+    {
+        try
+        {
+            await created.Space.InvokeAsync(s => s.InvokeCommand.InvokeScript("Import-Module PSReadLine -ErrorAction Ignore"));
+            // Once, here on the UI thread: two consoles loading together each
+            // installed one, the second wrapping the first, and PSReadLine then
+            // read from a queue nothing fed.
+            _promptInput ??= PromptInput.Install();
+        }
+#pragma warning disable CA1031 // Any failure is shown; the console then reads without PromptInput.
+        catch (Exception ex)
+#pragma warning restore CA1031
+        {
+            _status = $"eXecute {created.Name} could not load PSReadLine: {ex.GetBaseException().Message}";
+        }
+        finally
+        {
+            created.Loading = false;
+            if (_status == LoadingProfile)
+            {
+                _status = "";
+            }
+        }
+    }
+
+    // x: the drive's console (the last one used there), or a new one.
+    private DriveConsole ConsoleFor(LoggedDrive drive) =>
+        (_current?.Drive == drive ? _current : null) ?? drive.Consoles.LastOrDefault() ?? NewConsole(drive);
+
+    // E: a console of the drive with nothing running, or a new one, so an
+    // edit never waits behind a build.
+    private DriveConsole IdleConsoleFor(LoggedDrive drive) =>
+        drive.Consoles.FirstOrDefault(c => !c.Prompting && !c.Space.IsBusy) ?? NewConsole(drive);
+
+    // A console's window, made the first time its prompt opens. One console
+    // window shows at a time: the others step aside to the taskbar.
+    private void ShowConsole(DriveConsole shown)
+    {
+        if (shown.Pane is null)
+        {
+            var title = "eXecute " + shown.Name;
+            var (pane, paneController, window) = NewPaneWindow(title, Math.Max(8, (_size.Height - 4) / 2));
+            shown.Window = window;
+            var paneSession = shown.Pane = new PaneSession(_term, _ui, paneController);
+            pane.Click += (s, e) =>
+            {
+                if (!shown.Prompting && !paneSession.IsRunning && _editing is null)
+                {
+                    _ui.Post(() => Guarded("eXecute", () => ExecuteAsync(shown))); // back to its prompt
+                }
+            };
+            // Typing into a console while nothing runs there is typing at its prompt.
+            paneController.ProgramInput += (s, e) =>
+            {
+                if (e.Input is KeyInput key && !shown.Prompting && !paneSession.IsRunning && _editing is null)
+                {
+                    shown.TypedAhead.Add(key);
+                    if (shown.TypedAhead.Count == 1)
+                    {
+                        _ui.Post(() => Guarded("eXecute", () => ExecuteAsync(shown)));
+                    }
+                }
+            };
+            paneController.Command += (s, e) =>
+            {
+                PaneCommand(paneSession, window, e.Command);
+                Region();
+            };
+            DrawFrame();
+            paneSession.Clear(); // the console starts empty (the UI drew there before)
+            if (shown.ProfileText.Length > 0)
+            {
+                paneSession.Write(shown.ProfileText.ToString()); // what the profile said while loading
+                shown.ProfileText.Clear();
+            }
+        }
+
+        _desktop.Restore(shown.Window!); // the others step aside (OnRestored)
+    }
+
+    // E: edit with `ef`, in a console of the drive, as typed at its prompt.
+    // The program it starts (vim) runs in a terminal pane window: a
+    // NativeCommandRoute sends it onto the pane's pseudo console. The UI
+    // thread awaits the end; the console's thread waits for the program.
+    private async Task EditAsync(FileEntry entry)
+    {
+        if (_editing is not null)
+        {
+            _status = "an editor is already running: F12 goes back to it";
+            return;
+        }
+
+        var console = IdleConsoleFor(_active!);
+        var (pane, paneController, window) = NewPaneWindow("ef " + entry.Name, 0);
+        _editWindow = window;
+        var paneSession = new PaneSession(_term, _ui, paneController);
+        _editing = paneSession;
+        paneController.Command += (s, e) => PaneCommand(paneSession, window, e.Command);
+        _screen.Focus.Focus(pane);
+        DrawFrame();
+        paneSession.Clear(); // a fresh pane: nothing of the windows that were there
+        var directory = Path.GetDirectoryName(entry.Path);
+        var drive = DriveSpec.Of(_session, entry.Path);
+        try
+        {
+            if (console.Loading)
+            {
+                _status = LoadingProfile;
+            }
+
+            _status = await console.Space.InvokeAsync(s =>
+            {
+                ConsoleSpace.Mirror(s, drive);
+                var exitCode = 0;
+                using var route = NativeCommandRoute.Into(s, (program, arguments) => exitCode = paneSession.Run(program, arguments, directory));
+                s.InvokeCommand.InvokeScript(s, ScriptBlock.Create("param($file) ef $file"), entry.Path);
+                return route.Launches == 0 ? $"ef opened {entry.Name} without a console program"
+                    : exitCode == 0 ? $"edited {entry.Name}"
+                    : $"the editor ended with exit code {exitCode} ({entry.Name})";
+            });
+        }
+        catch (Exception ex) when (ex is RuntimeException or InvalidOperationException)
+        {
+            _status = "ef failed: " + ex.GetBaseException().Message;
+        }
+        finally
+        {
+            paneSession.Dispose();
+            _editing = null;
+            _desktop.Forget(window);
+            window.Parent?.Remove(window);
+            _editWindow = null;
+            _screen.Focus.Focus(_expanded ? _fileView : View);
+            _renderer.Invalidate();
+            if (_files.Container is { } container)
+            {
+                _ = _files.LoadAsync(container); // the file may have changed
+            }
+        }
+    }
+
+    // x: eXecute, a console window at the bottom of the desktop, full width.
+    // The prompt is drawn there by PSReadLine right after the last output and
+    // scrolls with it; a command's output and the programs PowerShell would
+    // give the console continue from where the prompt left the cursor. Esc on
+    // an empty line, or exit, returns to the tree; the window keeps its
+    // transcript until its red light closes it.
+    //
+    // A coroutine on the UI thread: reading a line and running it are awaited
+    // on the console's thread, so a command that runs for ever never holds the
+    // UI. Only one prompt reads at a time (one keyboard); other consoles keep
+    // running their commands meanwhile.
+    private async Task ExecuteAsync(DriveConsole dc)
+    {
+        if (_editing is not null)
+        {
+            _status = "an editor is running: finish it first (F12 goes back to it)";
+            return;
+        }
+
+        if (dc.Prompting)
+        {
+            _current = dc;    // Ctrl-C now stops its command
+            ShowConsole(dc); // its command still runs: show it
+            Region();
+            _status = $"eXecute {dc.Name} is running a command: X opens another console on {dc.Drive.Drive.Name}:";
+            return;
+        }
+
+        if (_expanded)
+        {
+            Expand(false);
+        }
+
+        var here = View.Cursor.Item.Path; // ZTW: the command line starts in the cursor's folder
+        try
+        {
+            _session.Path.SetLocation(here);
+        }
+        catch (Exception ex) when (ex is RuntimeException or ArgumentException)
+        {
+            _status = $"could not go to {here}: {ex.Message}";
+        }
+
+        dc.Prompting = true;
+        if (dc.Loading)
+        {
+            _status = LoadingProfile;
+        }
+
+        EnterPrompt(dc);
+        var paneSession = dc.Pane!;
+        var window = dc.Window!;
+        NativeCommandRoute? route = null;
+        try
+        {
+            await dc.Ready; // the first x can come before the profile has loaded
+            // On the console's thread: its location is the tree's, and the
+            // programs PowerShell would give the console (cmd.exe, vim.exe,
+            // also from scripts) run in the pane; captured ones run as usual.
+            // Inside a command, the console's thread waits for the UI, never
+            // the other way round.
+            var drive = DriveSpec.Of(_session, here); // read from the user's session, here on the UI thread
+            dc.Prompt = await dc.Space.InvokeAsync(s =>
+            {
+                ConsoleSpace.Mirror(s, drive); // a drive made after the console started is there too
+                s.Path.SetLocation(here);
+                route = NativeCommandRoute.Into(s, (program, arguments) => RunProgram(dc, s, program, arguments), NativeCommandRoute.RouteMode.Uncaptured, () => _ui.InvokeAsync(() =>
+                {
+                    // cls: the console is the pane, so clearing the screen clears the pane.
+                    paneSession.Clear();
+                    if (_current == dc)
+                    {
+                        _consoleArea = paneSession.Pane.ScreenInterior;
+                    }
+                }).GetAwaiter().GetResult());
+                return new PromptLine(s) { OutputLock = _promptInput?.OutputLock };
+            });
+
+            while (await ReadAndRunAsync(dc))
+            {
+                DrawFrame();
+            }
+        }
+        finally
+        {
+            if (route is not null)
+            {
+                _ = dc.Space.InvokeAsync(_ => route.Dispose()); // the console's own hook, removed on its thread
+            }
+
+            dc.Prompting = false;
+            if (_current == dc && !_reading)
+            {
+                LeavePrompt();
+            }
+
+            _renderer.Invalidate();
+        }
+    }
+
+    // A program a command starts, in the console's pane; on the console's thread.
+    private int RunProgram(DriveConsole dc, SessionState console, string program, IReadOnlyList<string> arguments)
+    {
+        var paneSession = dc.Pane!;
+        _ui.InvokeAsync(() => _screen.Focus.Focus(paneSession.Pane)).GetAwaiter().GetResult();
+        try
+        {
+            return paneSession.Run(program, arguments, console.Path.CurrentFileSystemLocation.ProviderPath);
+        }
+        finally
+        {
+            _ui.InvokeAsync(() =>
+            {
+                if (dc.Window!.IsMinimised && _current == dc)
+                {
+                    _desktop.Restore(dc.Window); // it finished while minimised: show how it ended
+                    paneSession.Relayout();
+                    Region();
+                }
+            }).GetAwaiter().GetResult();
+        }
+    }
+
+    // One turn of a console: read a line and run it. False when the prompt
+    // ends (Esc, exit, an interruption, another console's prompt opening).
+    private async Task<bool> ReadAndRunAsync(DriveConsole dc)
+    {
+        var paneSession = dc.Pane!;
+        var window = dc.Window!;
+
+        // The prompt goes where the output ended, as in a console (rows an
+        // interrupted prompt left there are erased first).
+        EnterPrompt(dc);
+        _consoleArea = paneSession.Pane.ScreenInterior;
+        using (var tx = _term.BeginWrite())
+        {
+            var (row, column) = paneSession.TerminalCursor;
+            for (var r = row; r < _consoleArea.Bottom; r++)
+            {
+                tx.MoveTo(r, _consoleArea.Column);
+                tx.EraseToEndOfLine();
+            }
+
+            tx.MoveTo(row, column);
+        }
+
+        var prompt = dc.Prompt!;
+        string? line;
+        int cursorRow, cursorColumn;
+        if (_promptInput is not { } input)
+        {
+            // Without PromptInput, PSReadLine reads the console itself (the mouse waits).
+            using (_term.LendInput())
+            {
+                (line, cursorRow, cursorColumn) = await dc.Space.InvokeAsync(s => (prompt.Read(), Console.CursorTop - Console.WindowTop, Console.CursorLeft));
+            }
+        }
+        else
+        {
+            // One prompt reads at a time (one keyboard, one PSReadLine):
+            // another console's read is interrupted, as by a click elsewhere
+            // (its line waits there), and unwinds first.
+            if (!_lastRead.IsCompleted && _readCancel is { IsCancellationRequested: false } other)
+            {
+                await other.CancelAsync();
+                input.ReleaseInterruptedRead();
+            }
+
+            await _lastRead.ContinueWith(static _ => { }, TaskScheduler.Default);
+            _readCancel?.Dispose();
+            var cancel = _readCancel = new CancellationTokenSource();
+            input.Clear();
+            // An interrupted line needs nothing from here: PSReadLine keeps it
+            // and shows it again when the prompt resumes (typing it back in
+            // doubled it).
+            foreach (var key in dc.TypedAhead)
+            {
+                input.Feed(key);
+            }
+
+            dc.TypedAhead.Clear();
+            var readTask = dc.Space.InvokeAsync(s =>
+            {
+                _reading = true;
+                try
+                {
+                    var read = prompt.Read(cancel.Token);
+                    lock (input.OutputLock)
+                    {
+                        return (read, Console.CursorTop - Console.WindowTop, Console.CursorLeft);
+                    }
+                }
+                finally
+                {
+                    _reading = false;
+                }
+            });
+            _lastRead = readTask;
+            (line, cursorRow, cursorColumn) = await readTask;
+            if (prompt.Interrupted)
+            {
+                return false; // a click elsewhere: the UI takes it; the prompt waits, drawn, until x or a click on the console
+            }
+        }
+
+        // PSReadLine drew the prompt and the line and moved on: the pane's
+        // output continues where it left the cursor, and the history keeps
+        // what it drew for replays.
+        paneSession.Note(prompt.LastPrompt.Replace("\r\n", "\n", StringComparison.Ordinal).Replace("\n", "\r\n", StringComparison.Ordinal) + (line ?? string.Empty) + "\r\n");
+        paneSession.Place(cursorRow, cursorColumn);
+        if (line is null || line.Trim() == "exit")
+        {
+            return false;
+        }
+
+        window.State = ProgressState.Indeterminate;
+        window.IsFinished = false;
+        // While it runs, the keyboard browses (x on another drive opens that
+        // drive's console); Ctrl-C still stops it, and a program it starts
+        // takes the keyboard.
+        _screen.Focus.Focus(_expanded ? _fileView : View);
+        var columns = paneSession.Columns;
+        var (ok, pwd) = await dc.Space.InvokeAsync(s => (prompt.Run(line, paneSession.Write, columns), s.Path.CurrentLocation.Path));
+        prompt.CopyLastHistoryTo(_session); // the user's Get-History has it too (rule 5), whichever console ran it
+        window.State = ok ? ProgressState.Hidden : ProgressState.Error;
+        window.IsFinished = !ok;
+        if (_current != dc || _reading)
+        {
+            return false; // another console's prompt opened meanwhile: this one waits, like an interrupted prompt
+        }
+
+        // The console's $PWD → the tree and the user's session (rule 4: both ways).
+        try
+        {
+            _session.Path.SetLocation(pwd);
+        }
+        catch (Exception ex) when (ex is RuntimeException or ArgumentException)
+        {
+            _status = $"could not follow eXecute {dc.Name} to {pwd}: {ex.Message}";
+        }
+
+        if (_active == dc.Drive)
+        {
+            View.MoveTo(await dc.Drive.Model.RevealAsync(pwd, PathComparison));
+        }
+
+        return true;
+    }
+
+    // A prompt opens in a console: it is shown and current, the cursor shows
+    // (the mouse stays on: PSReadLine never sees it), and the console reaches
+    // the last row, as PSReadLine's scrolling assumes. Session scopes close
+    // in reverse order, so the mouse is reopened after the cursor is given
+    // back, and both before the scroll region opens (a frame may open it).
+    private void EnterPrompt(DriveConsole dc)
+    {
+        ShowConsole(dc);
+        _current = dc;
+        _region?.Dispose(); // opened after the hidden cursor (a frame while a command ran): closed first
+        _region = null;
+        if (_cursorHidden)
+        {
+            if (_hiddenNewest)
+            {
+                _hidden.Dispose(); // the mouse stays as it is
+            }
+            else
+            {
+                _mouse.Dispose();
+                _hidden.Dispose();
+                _mouse = _term.EnableMouse(MouseTracking.Drag);
+            }
+
+            _cursorHidden = false;
+        }
+
+        _menu.IsVisible = false;
+        DrawFrame();
+        Region();
+    }
+
+    // When no prompt is open, the UI has the screen again.
+    private void LeavePrompt()
+    {
+        _region?.Dispose();
+        _region = null;
+        _menu.IsVisible = true;
+        if (!_cursorHidden)
+        {
+            _hidden = _term.HideCursor(); // the mouse is not touched: a drag may have just begun
+            _hiddenNewest = true;
+            _cursorHidden = true;
+        }
+
+        // The keyboard goes back to the Directory window; the click that
+        // interrupted the prompt (dispatched next) focuses what it hits.
+        _screen.Focus.Focus(View);
+    }
+
+    // The console's scroll region follows the console whose prompt is open.
+    private void Region()
+    {
+        _region?.Dispose();
+        _region = null;
+        if (_current is { Prompting: true, Pane: { } pane, Window.IsMinimised: false })
+        {
+            var inside = pane.Pane.ScreenInterior;
+            _region = inside.Height >= 2 ? _term.SetScrollRegion(inside.Row, inside.Bottom - 1) : null;
+        }
+    }
+
+    // A command that fails says so (status line, and the whole exception in
+    // $env:PWRZTREE_DEBUG if set) and the UI carries on.
+#pragma warning disable CA1031 // Whatever a command throws is shown; the UI goes on.
+    private async void Guarded(string what, Func<Task> action)
+    {
+        try
+        {
+            await action();
+        }
+        catch (Exception ex)
+        {
+            _status = $"{what} failed: {ex.GetBaseException().Message}";
+            if (Environment.GetEnvironmentVariable("PWRZTREE_DEBUG") is { } log)
+            {
+                await File.AppendAllTextAsync(log, $"{what}: {ex}{Environment.NewLine}");
+            }
+
+            _region?.Dispose();
+            _region = null;
+        }
+    }
+#pragma warning restore CA1031
+
+    private void DrawFrame()
+    {
+        var active = _active!;
+        var current = _expanded ? _fileView.Current : null;
+        var treeView = View;
+        _panel.Lines = _sections.For(treeView.Cursor, active.Model, _files, current);
+        _treeWindow.Title = current?.Path ?? treeView.Cursor.Item.Path;
+        // The tree's ordinal, then the files': ZTW's "2 34/91", the tagged
+        // count first when there is one, after the sort (n: by name, ascending).
+        var taggedHere = _files.TaggedCount;
+        var sort = _files.Descending ? _files.Sort.ToString()[..1] : _files.Sort.ToString()[..1].ToLowerInvariant();
+        var filesStatus = _files.Entries.Count > 0 ? $"{sort} {(taggedHere > 0 ? taggedHere + " " : "")}{_fileView.Cursor + 1}/{_files.Entries.Count}" : sort;
+        _treeWindow.Status = _expanded ? filesStatus : $"{treeView.CursorIndex + 1}/{active.Model.Rows.Count} · {filesStatus}";
+        _desktop.TaskBar.Right = DateTime.Now.ToString("ddd h:mm tt", CultureInfo.InvariantCulture);
+        foreach (var (paneSession, window) in AllConsoles().Select(c => (c.Pane, c.Window)).Append((_editing, _editWindow)))
+        {
+            if (paneSession is not null && window is not null)
+            {
+                window.Title = paneSession.Pane.Title;
+                if (paneSession.IsRunning)
+                {
+                    window.State = paneSession.Pane.Progress is ProgressState.Hidden ? ProgressState.Indeterminate : paneSession.Pane.Progress;
+                    window.Percent = paneSession.Pane.Progress is ProgressState.Normal ? paneSession.Pane.ProgressPercent : null;
+                    window.IsFinished = false;
+                }
+            }
+        }
+
+        // The menu lists the commands that work, and nothing else.
+        var message = (active.Live.IsBusy ? "working · " : "") + _status;
+        _menu.Lines = _expanded
+            ?
+            [
+                new("FILE", ["&Edit", "{Alt+F} Format", "&Invert", "&Tag", "&Untag", "e&Xecute", "&Quit"]),
+                new("COMMANDS", ["{Ctrl+click} Open", "{F12} Window"]),
+                message.Length > 0 ? new("", [message]) : new("", ["{◄─┘} Tree", "{Esc} Tree"]),
+            ]
+            :
+            [
+                new("TREE", ["&Log", "&Tag", "&Untag", "e&Xecute", "&Quit"]),
+                new("COMMANDS", ["{+} Log", "{*} Branch", "{-} Release", "{Shift+F10} Menu", "{Ctrl+click} Open"]),
+                message.Length > 0 ? new("", [message]) : new("", ["{◄─┘} File", "{Tab} Sibling", "{Esc} Quit"]),
+            ];
+        _surface.Clear();
+        _screen.Render(_surface);
+        if (_reading && _promptInput is { } input)
+        {
+            // PSReadLine is reading on the console's thread and owns the
+            // cursor: the frame waits for whatever it is drawing, then gives
+            // the cursor back where it left it.
+            lock (input.OutputLock)
+            {
+                var (row, column) = (Console.CursorTop - Console.WindowTop, Console.CursorLeft);
+                _renderer.Render(_surface);
+                using var tx = _term.BeginWrite();
+                tx.MoveTo(row, column);
+            }
+        }
+        else
+        {
+            _renderer.Render(_surface);
+        }
+
+        // A dragged border, a minimised or full-screen window: the panes follow their windows.
+        // Every pane follows (no short cut: each call moves its pane).
+        var moved = _editing?.FollowBounds() is true;
+        foreach (var console in AllConsoles())
+        {
+            moved |= console.Pane?.FollowBounds() is true;
+        }
+
+        if (moved)
+        {
+            Region();
+        }
+
+        // One prompt per idle frame (50-120 ms each), then come back.
+        if (_prompts.RenderNext())
+        {
+            _ui.Post(() => { });
+        }
+    }
+
+    // A logged drive (ZTW Log): the PSDriveInfo it is about, and its own
+    // tree, live updates and jobs. Its taskbar entry lists the jobs working on it.
+    private sealed class LoggedDrive(PSDriveInfo drive, TreeModel model, TreeView view, LiveTree live)
+    {
+        public PSDriveInfo Drive { get; } = drive;
+
+        public TreeModel Model { get; } = model;
+
+        public TreeView View { get; } = view;
+
+        public LiveTree Live { get; } = live;
+
+        public LocationSync? Sync { get; set; } // $PWD on its cursor, once it has a start position
+
+        public TaskBarEntry Entry { get; set; } = null!; // set right after construction (its menu needs the drive)
+
+        public List<Job> Jobs { get; } = [];
+
+        public List<DriveConsole> Consoles { get; } = []; // its eXecute consoles (x, X)
+    }
+
+    // An eXecute console: a runspace of its own (CLAUDE.md, "One console per
+    // drive"), and its window once x has opened it.
+    private sealed class DriveConsole(LoggedDrive drive, int number, ConsoleSpace space)
+    {
+        public LoggedDrive Drive { get; } = drive;
+
+        public int Number { get; } = number;
+
+        public ConsoleSpace Space { get; } = space;
+
+        public Task Ready { get; set; } = Task.CompletedTask; // PSReadLine's input installed (after the profile)
+
+        public bool Loading { get; set; }
+
+        public System.Text.StringBuilder ProfileText { get; } = new(); // the profile's output, until the window exists
+
+        public PaneSession? Pane { get; set; }
+
+        public Window? Window { get; set; }
+
+        public bool Prompting { get; set; } // its prompt loop runs: reading a line, or running one
+
+        public PromptLine? Prompt { get; set; } // the line it runs, for Ctrl-C
+
+        public List<KeyInput> TypedAhead { get; } = []; // keys typed into it while idle
+
+        public string Name => Drive.Drive.Name + ":" + (Number > 1 ? " " + Number : "");
+    }
+
+    // Every frame also goes to a file ($env:PWRZTREE_OUTPUT_LOG), control characters shown as ^[ and so on.
+    private sealed class TeeTerminalOutput(ITerminalOutput inner, string path) : ITerminalOutput
+    {
+        public void Write(ReadOnlySpan<byte> frame)
+        {
+            inner.Write(frame);
+            File.AppendAllText(path, $"--- {DateTime.Now:HH:mm:ss.fff} T{Environment.CurrentManagedThreadId}\n{Visible(System.Text.Encoding.UTF8.GetString(frame))}\n");
+        }
+
+        private static string Visible(string text) =>
+            string.Concat(text.Select(c => c < ' ' && c != '\n' ? "^" + (char)(c + '@') : c.ToString()));
+    }
+}

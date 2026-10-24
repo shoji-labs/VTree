@@ -75,6 +75,32 @@ public class TreeModelTests
     }
 
     [Fact]
+    public async Task Revealing_a_path_logs_only_the_way_to_it()
+    {
+        var source = Sample();
+        var model = new TreeModel(source, FakeTreeSource.Item("Z:"));
+
+        var node = await model.RevealAsync("Z:/BUILD/bin/", StringComparison.OrdinalIgnoreCase);
+
+        Assert.Equal("Z:/build/bin", node.Item.Path);
+        Assert.Equal(["Z:", "Z:/build"], source.Calls); // not archive, not bin's children
+        Assert.Contains(node, model.Rows);
+    }
+
+    [Fact]
+    public async Task Revealing_a_missing_or_unreadable_path_stops_at_the_nearest_ancestor()
+    {
+        var source = Sample();
+        source.Failures["Z:/archive"] = new UnauthorizedAccessException("denied");
+        var model = new TreeModel(source, FakeTreeSource.Item("Z:"));
+
+        Assert.Equal("Z:/build", (await model.RevealAsync("Z:/build/nope", StringComparison.Ordinal)).Item.Path);
+        Assert.Equal("Z:/archive", (await model.RevealAsync("Z:/archive/2024", StringComparison.Ordinal)).Item.Path);
+        Assert.Same(model.Root, await model.RevealAsync("Z:/Build", StringComparison.Ordinal)); // case counts here
+        Assert.Same(model.Root, await model.RevealAsync("Z:", StringComparison.Ordinal));
+    }
+
+    [Fact]
     public async Task Relogging_keeps_the_subtrees_of_children_that_still_exist()
     {
         var source = Sample();

@@ -1,5 +1,6 @@
 using System.Management.Automation;
 using System.Management.Automation.Runspaces;
+using Microsoft.PowerShell.Commands;
 
 namespace PwrZTree.Tests;
 
@@ -88,6 +89,36 @@ public sealed class ConsoleSpaceTests : IDisposable
 
         Assert.Single(tags);
         Assert.Equal(file, ((FileInfo)tags[0].BaseObject).FullName);
+    }
+
+    [Fact]
+    public async Task A_line_run_in_the_console_is_in_the_users_history_too()
+    {
+        using var space = Start();
+        var prompt = await space.InvokeAsync(s => new PromptLine(s));
+        var before = _engine.Invoke<int>("@(Get-History).Count");
+
+        // Copied inside a pipeline of the user's runspace, as the UI does
+        // (it runs inside the host's prompt pipeline): Add-History needs one.
+        void Copy()
+        {
+            using var ps = PowerShell.Create();
+            ps.Runspace = _engine.Runspace;
+            ps.AddScript("param($prompt, $session) $prompt.CopyLastHistoryTo($session)").AddArgument(prompt).AddArgument(_engine.Session).Invoke();
+            Assert.False(ps.HadErrors, string.Join("; ", ps.Streams.Error));
+        }
+
+        await space.InvokeAsync(_ => prompt.Run("Write-Error 'boom'", _ => { }, 80));
+        Copy();
+        Copy(); // once only
+        await space.InvokeAsync(_ => prompt.Run("   ", _ => { }, 80)); // a blank line is no history
+        Copy();
+
+        Assert.Equal(before + 1, _engine.Invoke<int>("@(Get-History).Count"));
+        var entry = _engine.Invoke<HistoryInfo>("Get-History -Count 1");
+        Assert.Equal("Write-Error 'boom'", entry.CommandLine);
+        Assert.Equal(PipelineState.Failed, entry.ExecutionStatus);
+        Assert.True(entry.EndExecutionTime >= entry.StartExecutionTime);
     }
 
     [Fact]
