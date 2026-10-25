@@ -44,7 +44,25 @@ public sealed class Desktop : Element
     }
 
     /// <summary>Rows under the windows (and above a bottom taskbar): ZTW's command menu.</summary>
-    public Element? Footer { get; set; }
+    public Element? Footer
+    {
+        get => _footer;
+        set
+        {
+            if (_footer is not null && _footer != value && _footer.Parent == this)
+            {
+                Remove(_footer); // another footer takes its place (a prompt in place of the menu)
+            }
+
+            _footer = value;
+            if (value is { Parent: null } && Screen is not null)
+            {
+                Add(value); // in the tree now, so it can take the focus before the next frame
+            }
+        }
+    }
+
+    private Element? _footer;
 
     /// <summary>How many rows <see cref="Footer"/> takes (plus one for the line above it).</summary>
     public int FooterRows { get; set; }

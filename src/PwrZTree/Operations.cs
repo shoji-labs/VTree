@@ -3,10 +3,11 @@ using System.Management.Automation;
 namespace PwrZTree;
 
 /// <summary>
-/// The file operations behind ZTW's command letters, each the real provider
+/// The item operations behind ZTW's command letters, each the real provider
 /// cmdlet run as a thread job ("Command letters are real PowerShell
 /// cmdlets", "Background work" in CLAUDE.md): <c>Copy-Item</c>,
-/// <c>Move-Item</c>, <c>Remove-Item</c>.
+/// <c>Move-Item</c>, <c>Rename-Item</c>, <c>Remove-Item</c>. Items, not
+/// files: on any provider, containers included.
 /// </summary>
 /// <remarks>
 /// <para>
@@ -31,6 +32,11 @@ public sealed class Operations
     private const string MoveScript = """
         param([string[]] $Path, [string] $Destination)
         Move-Item -LiteralPath $Path -Destination $Destination -PassThru
+        """;
+
+    private const string RenameScript = """
+        param([string[]] $Path, [string] $NewName)
+        Rename-Item -LiteralPath $Path[0] -NewName $NewName -PassThru
         """;
 
     private const string RemoveScript = """
@@ -58,6 +64,14 @@ public sealed class Operations
     public Task<Job> MoveAsync(IReadOnlyList<string> paths, string destination, CancellationToken cancellationToken = default) =>
         StartAsync("Move-Item", MoveScript, paths, destination, touchesSources: true, cancellationToken);
 
+    /// <summary>Renames an item in its container: <c>Rename-Item -PassThru</c>.</summary>
+    public Task<Job> RenameAsync(string path, string newName, CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(path);
+        ArgumentException.ThrowIfNullOrWhiteSpace(newName);
+        return StartAsync("Rename-Item", RenameScript, [path], null, touchesSources: true, cancellationToken, newName);
+    }
+
     /// <summary>Deletes items (recursively): <c>Remove-Item -Recurse</c>, which has no <c>-PassThru</c>, so their containers are refreshed when it ends.</summary>
     public Task<Job> RemoveAsync(IReadOnlyList<string> paths, CancellationToken cancellationToken = default) =>
         StartAsync("Remove-Item", RemoveScript, paths, null, touchesSources: true, cancellationToken);
@@ -68,7 +82,8 @@ public sealed class Operations
         IReadOnlyList<string> paths,
         string? destination,
         bool touchesSources,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken,
+        string? newName = null)
     {
         ArgumentNullException.ThrowIfNull(paths);
         if (paths.Count == 0)
@@ -87,8 +102,10 @@ public sealed class Operations
         {
             busy.Add(target);
         }
-        object?[] arguments = destination is null ? [paths.ToArray()] : [paths.ToArray(), destination];
-        var label = destination is null ? $"{name} {string.Join(", ", paths)}" : $"{name} → {destination}";
+        object?[] arguments = (destination ?? newName) is { } second ? [paths.ToArray(), second] : [paths.ToArray()];
+        var label = destination is not null ? $"{name} → {destination}"
+            : newName is not null ? $"{name} {string.Join(", ", paths)} → {newName}"
+            : $"{name} {string.Join(", ", paths)}";
 
         // No ConfigureAwait(false): registering needs the user's thread again.
         var job = await _jobs.StartAsync(label, script, arguments, drives, cancellationToken);

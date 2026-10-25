@@ -38,4 +38,7 @@ public sealed class SessionModeOptions
 
     /// <summary>With <see cref="View"/>: searches it for this text from the start (the viewer's F).</summary>
     public string? Search { get; init; }
+
+    /// <summary>Copy the tagged items here at the start, as Ctrl+C then Enter would (for screenshots of an operation's progress).</summary>
+    public string? CopyTaggedTo { get; init; }
 }

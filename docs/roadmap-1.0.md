@@ -46,14 +46,18 @@ only**; Gallery publishing is delayed. Spec references are to
 
 ## File operations (in 1.0 scope, low priority)
 
-The thread jobs exist (`Operations`: copy, move, delete, with the live
-tree); the commands and their prompts do not.
+Each runs the real cmdlet as a thread job (`Operations`), followed by the
+live tree, with its progress on the status line, the taskbar and the
+terminal's indicator.
 
-- [ ] **Copy** (`C`), **Move** (`M` in the file window), **Delete**
-      (`D`), **Rename** (`R`), **Make dir** (`M` in the tree), with ZTW's
-      prompts (spec 02 P-COPY, P-DEL, IL-03, IL-04) on PowerShell's
-      history and completion.
-- [ ] The Ctrl- layer on `$Tagged`: Ctrl-C, Ctrl-M, Ctrl-D, Ctrl-R.
+- [x] **Copy** (`C`), **Move** (`M` in the file window), **Rename** (`R`,
+      also a folder in the tree): ZTW's prompt with PowerShell's history
+      and completion, the cmdlet's own progress shown live.
+- [x] Ctrl-C: copy the tagged items.
+- [ ] **Delete** (`D`), **Make dir** (`M` in the tree), with ZTW's
+      prompts (spec 02 P-DEL, IL-03).
+- [ ] The rest of the Ctrl- layer on `$Tagged`: Ctrl-D, Ctrl-R (rename
+      masks), and a key for the tagged move (Ctrl-M is Enter on the wire).
 - [ ] New date (`N`), attributes, where the provider has them.
 
 ## Should have

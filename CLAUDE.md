@@ -1509,6 +1509,58 @@ Not built yet:
 - a non-Windows demo host: the demo reads raw VT through `ReadKey` with VT input mode;
 - forwarding the program's progress to the jobs strip and OSC 9;4.
 
+## Item operations: Copy, Move, Rename (built 2026-10-25)
+
+User: "add item operations copy, move and rename, please note that I use
+the word item not file, and most ps cmdlets support report of progress,
+so design taking this into consideration".
+
+- **Items, not files**: whatever the provider lists, containers included.
+  In the file window `C` copies, `M` moves and `R` renames the current
+  item; **Ctrl+C copies the tagged items** (`$Tagged`, any folders and
+  drives). In the tree `R` renames the folder (not the drive's root); `C`
+  and `M` stay ZTW's Compare and Make dir (not built) and say so.
+  Ctrl+M cannot be the tagged move: it is Enter on the wire (as Ctrl-I is
+  Tab). Ctrl+C stops a console's command only while one runs; otherwise
+  it is this command.
+- **ZTW's prompt in the command menu's place** (`PromptBar`, Widgets):
+  `COPY item: notes.txt` / `to:` / its keys; modal (no key reaches the
+  windows). Up/Down are PowerShell's history (`PromptHistory`, rule 5), and
+  **Tab is PowerShell's completion** of the line as an argument of the
+  cmdlet (`TypedPath.Complete`: `TabExpansion2` on `Copy-Item
+  -Destination <line>`), stepped with Tab and Shift+Tab. Rename starts
+  with the current name.
+- **What is typed is a PowerShell path relative to `$PWD`** (the UI's
+  location), on any drive. `TypedPath.Resolve` makes it absolute on the UI
+  thread (thread jobs start elsewhere): drive-qualified when a drive holds
+  it, else provider-qualified. PowerShell keeps `..` inside a drive's root.
+- **The cmdlets run as thread jobs** (`Operations`: `Copy-Item -Recurse
+  -PassThru`, `Move-Item -PassThru`, `Rename-Item -PassThru`), in the
+  user's `Get-Job`, followed by the live tree (and by another logged
+  drive's tree when the destination is on it).
+- **Progress is the cmdlet's own** (`ItemOperation`): the latest progress
+  record that is not a completion. Measured, pwsh 7.6.8: `Copy-Item
+  -Recurse` of a folder puts "Copied 343 of 400 files" in the *activity*
+  and "1.340 GB of 1.563 GB (685.3 MB/s)" in the *status*, with a percent;
+  all three fields are shown. **`Copy-Item` with many literal paths (the
+  tagged items) reports nothing**, so then the items passed through
+  (`-PassThru`) out of the items given are the progress ("1,660 of 3,000
+  items", never 100% before the end). A single file copies too fast to
+  report (3 GB in under a second: block cloning).
+- **Shown everywhere at once**: the status line (cyan while running, then
+  the result: green done, yellow done with errors, red failed or stopped,
+  `CommandLine.Message`, literal so `&` and braces in names stay text); the
+  tree's busy and changed marks; the drive's taskbar entry and its job
+  menu; and **the terminal's indicator** (OSC 9;4, `OperationIndicator`:
+  the average percent of the running operations, busy when one has none; a
+  failure red and errors orange, kept until the next operation).
+- Demo: `-Bulk 3000 -Tag 'bulk*' -CopyTagged '..\..\dst'` copies 3,000
+  one-megabyte items at the start (`docs/design/item-operations-progress.png`).
+- Not built yet: Delete (`D`), Make dir (`M` in the tree), the tagged
+  move and rename (Ctrl+R with masks), ZTW's "as:" second prompt and F2
+  browse, copying a folder from the tree, the tree badge's percent for
+  operations that only count items.
+
 ## Edit (`E`): `ef` in the session, the editor in a pane (built 2026-10-16)
 
 User: "implement the E command, use `ef` as the cmdlet command for edit that

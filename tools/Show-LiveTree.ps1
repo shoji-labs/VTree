@@ -60,7 +60,11 @@ param(
     # View this file of the selected folder at the start (for screenshots); src\alpha has build.log, a long one.
     [string]$View,
     # With -View: search it for this text.
-    [string]$Search
+    [string]$Search,
+    # Copy the tagged items (-Tag) here at the start, as Ctrl+C then Enter (for screenshots of progress).
+    [string]$CopyTagged,
+    # Put this many 1 MB files (bulkNNNN.bin) in the selected folder, so a copy takes a while.
+    [int]$Bulk = 0
 )
 
 Write-Verbose "Creating the sandbox at '$Sandbox'."
@@ -94,7 +98,6 @@ if (Get-Command New-SqliteDatabase -ErrorAction SilentlyContinue) {
     $rows = ($people | Select-Object -First 50 | ForEach-Object { "($($_.Id), '$($_.Name)', '$($_.City)')" }) -join ', '
     New-SqliteDatabase -Path (Join-Path $alpha 'people.db') -InitialSql "CREATE TABLE people (id INTEGER PRIMARY KEY, name TEXT, city TEXT); INSERT INTO people VALUES $rows;" | Out-Null
 }
-
 # Two repositories, so the prompt has something to show: alpha with changes, beta clean.
 if (Get-Command git -CommandType Application -ErrorAction SilentlyContinue) {
     foreach ($repo in @{ Path = 'src\alpha'; Branch = 'main'; Dirty = $true }, @{ Path = 'src\beta'; Branch = 'feature/live'; Dirty = $false }) {
@@ -111,6 +114,14 @@ if (Get-Command git -CommandType Application -ErrorAction SilentlyContinue) {
 }
 else {
     Write-Warning 'git is not on PATH: the sandbox has no repositories, so prompts will not differ between folders.'
+}
+
+# After the repositories: git would add them all.
+if ($Bulk -gt 0) {
+    $bulkDir = Join-Path $Sandbox $Select
+    $bytes = [byte[]]::new(1MB)
+    [Random]::Shared.NextBytes($bytes)
+    1..$Bulk | ForEach-Object { [IO.File]::WriteAllBytes((Join-Path $bulkDir ('bulk{0:d4}.bin' -f $_)), $bytes) }
 }
 
 # The module from a copy of the build output, so the build stays unlocked.
@@ -134,6 +145,7 @@ try {
         Run         = $Run
         View        = $View
         Search      = $Search
+        CopyTaggedTo = $CopyTagged
     }
     [PwrZTree.SessionMode]::Run($ExecutionContext.SessionState, $options)
 }

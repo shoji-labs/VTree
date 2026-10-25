@@ -70,6 +70,26 @@ public class WindowTests
     }
 
     [Fact]
+    public void A_new_footer_replaces_the_old_one_and_takes_the_focus_at_once()
+    {
+        const int screenRows = 12, screenColumns = 30, footerRows = 3;
+        var screen = NewScreen(screenRows, screenColumns);
+        var menu = new Element();
+        var desktop = screen.Add(new Desktop(new SplitContainer(SplitOrientation.Rows)) { Bounds = new Rect(0, 0, screenRows, screenColumns), Footer = menu, FooterRows = footerRows });
+        screen.Render(new Surface(screenRows, screenColumns));
+        var prompt = new Element { IsFocusable = true };
+
+        desktop.Footer = prompt;   // a prompt in the menu's place
+        screen.Focus.Focus(prompt); // before any frame is drawn
+
+        Assert.Same(prompt, screen.Focus.Focused);
+        Assert.Null(menu.Parent);
+        desktop.Footer = menu;
+        Assert.Null(prompt.Parent);
+        Assert.Same(desktop, menu.Parent);
+    }
+
+    [Fact]
     public void The_lights_are_coloured_only_on_the_active_window()
     {
         var screen = NewScreen();

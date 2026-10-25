@@ -69,6 +69,15 @@ public sealed class LineEditor(string label, string text = "")
         }
     }
 
+    /// <summary>Replaces <paramref name="length"/> characters from <paramref name="start"/> with <paramref name="text"/> (a completion); the cursor goes after it.</summary>
+    public void Replace(int start, int length, string text)
+    {
+        ArgumentNullException.ThrowIfNull(text);
+        start = Math.Clamp(start, 0, Text.Length);
+        length = Math.Clamp(length, 0, Text.Length - start);
+        Set(Text.Remove(start, length).Insert(start, text), start + text.Length);
+    }
+
     /// <summary>Draws the prompt on <paramref name="row"/> of <paramref name="canvas"/>, the cursor as an inverted cell.</summary>
     public void Render(Canvas canvas, int row, Style label, Style text, Style cursor)
     {

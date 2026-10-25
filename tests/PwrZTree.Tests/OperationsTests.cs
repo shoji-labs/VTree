@@ -162,6 +162,20 @@ public sealed class OperationsTests : IDisposable
     });
 
     [Fact]
+    public Task Rename_is_Rename_Item_and_the_tree_follows_it() => _engine.OnUiThreadAsync(async () =>
+    {
+        const string folder = "src/b", newName = "renamed", renamed = "src/renamed", fileInside = "three.txt";
+        var (model, operations, _) = await LoggedTreeAsync();
+
+        var job = await operations.RenameAsync(At(folder), newName);
+
+        await UntilAsync(() => Ended(job), "the job to end");
+        Assert.True(job.JobStateInfo.State == JobState.Completed && job.Error.Count == 0, $"{job.JobStateInfo.State}: {string.Join("; ", job.Error)} {job.JobStateInfo.Reason?.Message}");
+        await UntilAsync(() => model.Find(At(renamed)) is not null && model.Find(At(folder)) is null, "the renamed folder in the tree");
+        Assert.True(File.Exists(Path.Combine(At(renamed), fileInside)));
+    });
+
+    [Fact]
     public Task A_job_on_a_users_own_drive_gets_that_drive() => _engine.OnUiThreadAsync(async () =>
     {
         _engine.Run($"New-PSDrive -Name ZT -PSProvider FileSystem -Root '{_dir}' | Out-Null");

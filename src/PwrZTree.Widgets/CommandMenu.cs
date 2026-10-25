@@ -10,7 +10,20 @@ namespace PwrZTree.Widgets;
 /// character (<c>&amp;Copy</c>, <c>s&amp;Witch</c>) or in braces for a longer
 /// key (<c>{F1} Help</c>, <c>{◄─┘} File</c>).
 /// </param>
-public sealed record CommandLine(string Title, IReadOnlyList<string> Commands);
+public sealed record CommandLine(string Title, IReadOnlyList<string> Commands)
+{
+    /// <summary>
+    /// Commands shown as written, with no keys marked: a message, whose
+    /// text (an item's name, an error) may hold <c>&amp;</c> or braces.
+    /// </summary>
+    public bool IsLiteral { get; init; }
+
+    /// <summary>The style of a literal line (null: the menu's words).</summary>
+    public Style? Style { get; init; }
+
+    /// <summary>A line that says <paramref name="text"/> as it is, in <paramref name="style"/>.</summary>
+    public static CommandLine Message(string text, Style? style = null) => new(string.Empty, [text]) { IsLiteral = true, Style = style };
+}
 
 /// <summary>
 /// ZTW's command menu at the bottom of the screen: a title column, then the
@@ -52,6 +65,12 @@ public sealed class CommandMenu : Element
                     column += 2;
                 }
 
+                if (line.IsLiteral)
+                {
+                    column = canvas.Write(row, column, TextCells.Truncate(Printable(line.Commands[i]), Math.Max(0, canvas.Width - column)), line.Style ?? Text);
+                    continue;
+                }
+
                 foreach (var (text, isKey) in Parse(line.Commands[i]))
                 {
                     column = canvas.Write(row, column, text, isKey ? Key : Text);
@@ -59,6 +78,9 @@ public sealed class CommandMenu : Element
             }
         }
     }
+
+    // A message is one line: control characters (an error's line breaks) become spaces.
+    private static string Printable(string text) => string.Concat(text.Select(c => char.IsControl(c) ? ' ' : c));
 
     /// <summary>A command's text split into runs, each marked key or not.</summary>
     public static IReadOnlyList<(string Text, bool IsKey)> Parse(string command)

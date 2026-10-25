@@ -94,6 +94,14 @@ public sealed class SessionMode : IDisposable
     private ViewerView? _otherViewer;
     private Window? _viewWindow;
 
+    // C, M, R: item operations as thread jobs; their progress on the status
+    // line, the tree, the drives' menus and the terminal's indicator.
+    private readonly List<ItemOperation> _operations = [];
+    private readonly ThreadJobs _threadJobs;
+    private readonly OperationIndicator _indicator;
+    private ItemOperation? _statusOperation; // the operation _status describes, which colours it
+    private PromptBar? _prompt; // an item prompt in the command menu's place
+
     private SessionMode(SessionState session, SessionModeOptions options)
     {
         _session = session;
@@ -160,6 +168,8 @@ public sealed class SessionMode : IDisposable
         _screen.KeyPressed += OnWindowKey;
         _surface = new Surface(_size.Height, _size.Width);
         _renderer = new SurfaceRenderer(_term);
+        _threadJobs = new ThreadJobs(_space);
+        _indicator = new OperationIndicator(_term);
 
         _alternate = _term.UseAlternateScreen();
         _hidden = _term.HideCursor();
@@ -325,6 +335,12 @@ public sealed class SessionMode : IDisposable
         if (patterns.Count > 0)
         {
             _files.SetTagged(_files.Entries.Where(f => patterns.Any(p => p.IsMatch(f.Name))), true);
+        }
+
+        if (_options.CopyTaggedTo is { Length: > 0 } copyTo && _tags.Count > 0)
+        {
+            var tagged = _tags.Select(o => o.Properties["PSPath"]?.Value as string).OfType<string>().ToList();
+            Guarded("COPY", () => CopyAsync(tagged, TaggedSubject(tagged.Count), copyTo, move: false));
         }
 
         if (_options.Expand)
@@ -648,6 +664,11 @@ public sealed class SessionMode : IDisposable
     // the menu (DrawFrame) lists exactly these.
     private void OnCommandKey(object? sender, KeyEventArgs e)
     {
+        if (e.Handled)
+        {
+            return; // a prompt or a menu took it
+        }
+
         if (_options.LeaveKey is { } leave && e.Key == leave)
         {
             _ui.Exit();
@@ -745,6 +766,10 @@ public sealed class SessionMode : IDisposable
                 ? (entry.Name, entry.Data)
                 : (View.Cursor.Item.Name, View.Cursor.Item.Data);
             Guarded("Open", () => OpenAsync(name, data));
+            e.Handled = true;
+        }
+        else if (ItemCommand(e.Key))
+        {
             e.Handled = true;
         }
         else if (e.Key == new KeyInput(KeyCode.Character, 'x'))
@@ -1103,6 +1128,159 @@ public sealed class SessionMode : IDisposable
     // The program it starts (vim) runs in a terminal pane window: a
     // NativeCommandRoute sends it onto the pane's pseudo console. The UI
     // thread awaits the end; the console's thread waits for the program.
+    // C, M and R on the current item, Ctrl+C on the tagged ones: ZTW's
+    // prompt in the command menu's place, then the cmdlet as a thread job.
+    // Items, not files: whatever the provider lists. In the tree, C and M
+    // are ZTW's Compare and Make (not built yet); R renames the folder.
+    private bool ItemCommand(KeyInput key)
+    {
+        if (key.Key != KeyCode.Character || (key.Modifiers & KeyModifiers.Alt) != 0)
+        {
+            return false;
+        }
+
+        var letter = char.ToLowerInvariant(key.Character);
+        if ((key.Modifiers & KeyModifiers.Control) != 0)
+        {
+            if (letter != 'c')
+            {
+                return false;
+            }
+
+            var tagged = _tags.Select(o => o.Properties["PSPath"]?.Value as string).OfType<string>().ToList();
+            if (tagged.Count == 0)
+            {
+                _status = "Ctrl+C copies the tagged items: none are tagged";
+                return true;
+            }
+
+            var subject = TaggedSubject(tagged.Count);
+            Ask("COPY", subject, "to:", string.Empty, "Copy-Item -Destination", to => CopyAsync(tagged, subject, to, move: false));
+            return true;
+        }
+
+        var item = _expanded ? _fileView.Current : null;
+        switch (letter)
+        {
+            case 'c' when item is not null:
+                Ask("COPY item", item.Name, "to:", string.Empty, "Copy-Item -Destination", to => CopyAsync([item.Path], item.Name, to, move: false));
+                return true;
+            case 'm' when item is not null:
+                Ask("MOVE item", item.Name, "to:", string.Empty, "Move-Item -Destination", to => CopyAsync([item.Path], item.Name, to, move: true));
+                return true;
+            case 'c' or 'm':
+                _status = $"{char.ToUpperInvariant(letter)} {(letter == 'c' ? "copies" : "moves")} an item: Enter opens the folder's items, then {char.ToUpperInvariant(letter)}";
+                return true;
+            case 'r':
+                if (item is null && View.Cursor == _active!.Model.Root)
+                {
+                    _status = "R renames an item: the drive's root has no name to change";
+                    return true;
+                }
+
+                var (path, name) = item is not null ? (item.Path, item.Name) : (View.Cursor.Item.Path, View.Cursor.Item.Name);
+                Ask("RENAME item", name, "as:", name, "Rename-Item -NewName", to => RenameAsync(path, name, to));
+                return true;
+            default:
+                return false;
+        }
+    }
+
+    private static string TaggedSubject(int count) =>
+        count == 1 ? "1 tagged item" : $"{count.ToString("N0", CultureInfo.CurrentCulture)} tagged items";
+
+    // ZTW's prompt in the command menu's place: what is acted on, then the
+    // line, with PowerShell's history and completion (as an argument of
+    // `command`), until Enter or Esc.
+    private void Ask(string title, string subject, string label, string initial, string command, Func<string, Task> run)
+    {
+        if (_prompt is not null)
+        {
+            return;
+        }
+
+        var editor = new LineEditor(label.PadRight(CommandMenu.TitleWidth - 1), initial) { History = PromptHistory.Recent(_session) };
+        var prompt = new PromptBar(title + ":", subject, editor) { Complete = (line, cursor) => TypedPath.Complete(_session, command, line, cursor) };
+        var back = _screen.Focus.Focused;
+        _prompt = prompt;
+        _desktop.Footer = prompt;
+        _screen.Focus.Focus(prompt);
+        void Close()
+        {
+            _prompt = null;
+            _desktop.Footer = _menu;
+            if (back is not null)
+            {
+                _screen.Focus.Focus(back);
+            }
+        }
+
+        prompt.Accepted += (s, e) =>
+        {
+            Close();
+            var line = e.Text.Trim();
+            if (line.Length == 0 || line == initial)
+            {
+                _status = $"{title.ToLowerInvariant()}: nothing to do";
+                return;
+            }
+
+            _status = PromptHistory.Add(_session, line) is { } why ? $"not in history: {why}" : string.Empty;
+            Guarded(title, () => run(line));
+        };
+        prompt.Cancelled += (s, e) => Close();
+    }
+
+    // Copy-Item or Move-Item to what was typed (relative to $PWD, any drive).
+    private async Task CopyAsync(List<string> paths, string subject, string typed, bool move)
+    {
+        var destination = TypedPath.Resolve(_session, typed);
+        var drive = _active!;
+        var operations = new Operations(_session, _threadJobs, drive.Live);
+        var job = move ? await operations.MoveAsync(paths, destination) : await operations.CopyAsync(paths, destination);
+        Track(new ItemOperation(job, move ? "Move" : "Copy", subject, typed, paths.Count), drive, destination);
+    }
+
+    private async Task RenameAsync(string path, string name, string newName)
+    {
+        var drive = _active!;
+        var job = await new Operations(_session, _threadJobs, drive.Live).RenameAsync(path, newName);
+        Track(new ItemOperation(job, "Rename", name, newName), drive, destination: null);
+    }
+
+    // An operation is shown from now on: in its drive's taskbar menu (and the
+    // menu of a logged drive it lands on, whose tree follows it too), on the
+    // status line while it is the latest, and on the terminal's indicator.
+    // Frames come every spinner tick, so its progress shows as it comes.
+    private void Track(ItemOperation operation, LoggedDrive drive, string? destination)
+    {
+        _operations.Add(operation);
+        drive.Jobs.Add(operation.Job);
+        var comparison = OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal;
+        foreach (var other in _drives.Where(d => d != drive && destination?.StartsWith(DriveRoot(d.Drive), comparison) is true))
+        {
+            other.Jobs.Add(operation.Job);
+            other.Live.Follow(operation.Job);
+        }
+
+        _statusOperation = operation;
+        _status = operation.Describe();
+        operation.Job.StateChanged += (s, e) =>
+        {
+            if (!operation.IsRunning)
+            {
+                _ui.Post(() =>
+                {
+                    if (_statusOperation == operation || _statusOperation?.IsRunning is not true)
+                    {
+                        _statusOperation = operation; // its result, unless a newer one is still at work
+                        _status = operation.Describe();
+                    }
+                });
+            }
+        };
+    }
+
     // O: Start-Process on the item, which opens it with its program (the
     // system's association, a folder in the file browser). Only file system
     // items have one; the cmdlet runs in the global space, off the UI thread.
@@ -1599,6 +1777,15 @@ public sealed class SessionMode : IDisposable
         Region();
     }
 
+    // An operation's line in the colours of its state, as OSC 9;4 and the taskbar show it.
+    private static Style StatusStyle(ItemOperation operation) => operation.State switch
+    {
+        ProgressState.Error => Style.Colors(Color.BrightRed, Color.Black),
+        ProgressState.Warning => Style.Colors(Color.BrightYellow, Color.Black),
+        _ when operation.IsRunning => Style.Colors(Color.BrightCyan, Color.Black),
+        _ => Style.Colors(Color.BrightGreen, Color.Black),
+    };
+
     private void DrawFrame()
     {
         if (_size.Width < MinimumWidth || _size.Height < MinimumHeight)
@@ -1638,19 +1825,30 @@ public sealed class SessionMode : IDisposable
         }
 
         // The menu lists the commands that work, and nothing else.
-        var message = (active.Live.IsBusy ? "working · " : "") + _status;
+        // The latest item operation speaks on the status line: the cmdlet's
+        // own progress while it runs, then its result, in its state's colour.
+        if (_statusOperation is { IsRunning: true } working)
+        {
+            _status = working.Describe();
+        }
+
+        var ended = _operations.Where(o => !o.IsRunning).ToList();
+        _indicator.Update(_operations); // the terminal's ring and taskbar button
+        _operations.RemoveAll(ended.Contains); // seen ended by the indicator: done with
+        Style? statusStyle = _statusOperation is { } described && _status == described.Describe() ? StatusStyle(described) : null;
+        var message = (active.Live.IsBusy && statusStyle is null ? "working · " : "") + _status;
         _menu.Lines = _expanded
             ?
             [
-                new("FILE", ["&Edit", "&View", "&Open", "{Alt+F} Format", "&Invert", "&Tag", "&Untag", "e&Xecute", "&Quit"]),
-                new("COMMANDS", ["{F12} Window"]),
-                message.Length > 0 ? new("", [message]) : new("", ["{◄─┘} Tree", "{Esc} Tree"]),
+                new("FILE", ["&Copy", "&Edit", "&Move", "&Open", "&Rename", "&View", "e&Xecute", "&Quit"]),
+                new("COMMANDS", ["&Tag", "&Untag", "&Invert", "{Ctrl+C} Copy tagged", "{Alt+F} Format", "{F12} Window"]),
+                message.Length > 0 ? CommandLine.Message(message, statusStyle) : new("", ["{◄─┘} Tree", "{Esc} Tree"]),
             ]
             :
             [
-                new("TREE", ["&Log", "&Open", "&Tag", "&Untag", "e&Xecute", "&Quit"]),
-                new("COMMANDS", ["{+} Log", "{*} Branch", "{-} Release", "{Shift+F10} Menu"]),
-                message.Length > 0 ? new("", [message]) : new("", ["{◄─┘} File", "{Tab} Sibling", "{Esc} Quit"]),
+                new("TREE", ["&Log", "&Open", "&Rename", "&Tag", "&Untag", "e&Xecute", "&Quit"]),
+                new("COMMANDS", ["{+} Log", "{*} Branch", "{-} Release", "{Ctrl+C} Copy tagged", "{Shift+F10} Menu"]),
+                message.Length > 0 ? CommandLine.Message(message, statusStyle) : new("", ["{◄─┘} File", "{Tab} Sibling", "{Esc} Quit"]),
             ];
         _viewer?.Model.FollowGrowth(); // records still being read show as they come
         _surface.Clear();
