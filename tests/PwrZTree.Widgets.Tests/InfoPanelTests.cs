@@ -79,6 +79,31 @@ public class InfoPanelTests
     }
 
     [Fact]
+    public void Inside_a_window_it_has_no_frame_of_its_own()
+    {
+        const int panelRows = 4;
+        const int panelColumns = 10;
+        const string fileSpec = "FILE *", files = "Files", fileCount = "11", bytes = "Bytes", byteCount = "9";
+        var panel = new InfoPanel
+        {
+            Framed = false,
+            Bounds = new Rect(0, 0, panelRows, panelColumns),
+            Lines = [InfoLine.Text(fileSpec), InfoLine.Separator, new(files, fileCount), new(bytes, byteCount)],
+        };
+
+        var s = Render(panel, panelRows);
+
+        string Line(int row) => s.RowText(row)[..panelColumns];
+        string Pair(string label, string value) => label + value.PadLeft(panelColumns - label.Length);
+        var firstRow = 0;
+        var lastRow = panelRows - 1;
+        Assert.Equal(fileSpec.PadRight(panelColumns), Line(firstRow));   // from the first row and column: the window's edges are its edges
+        Assert.Equal(new string('─', panelColumns), Line(firstRow + 1));
+        Assert.Equal(Pair(files, fileCount), Line(lastRow - 1));
+        Assert.Equal(Pair(bytes, byteCount), Line(lastRow));                // to the last row
+    }
+
+    [Fact]
     public void A_date_takes_the_longest_form_that_fits_on_one_line()
     {
         var panel = new InfoPanel

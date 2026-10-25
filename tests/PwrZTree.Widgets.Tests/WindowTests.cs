@@ -31,6 +31,45 @@ public class WindowTests
     }
 
     [Fact]
+    public void Borders_are_one_line_and_meet_in_junctions()
+    {
+        // The session's layout: Directory (tree over files) and Info side by
+        // side, a footer under them. Every border is one line, and lines that
+        // meet join (ZTW's ├ ┤ ┴), whichever element drew them.
+        const int screenRows = 12, screenColumns = 30;
+        const int fillRest = 0;            // a split child sized 0 takes what is left
+        const int fileRows = 3, infoColumns = 10, footerRows = 2;
+        const int taskBarRows = 1, titleBarRows = 1;
+        const string vertical = "│", horizontal = "─";
+        var screen = NewScreen(screenRows, screenColumns);
+        var directory = new SplitContainer(SplitOrientation.Rows);
+        directory.Add(new Element(), fillRest);
+        directory.Add(new Element(), fileRows);
+        var panel = new InfoPanel { Framed = false, Lines = [InfoLine.Text("FILE *"), InfoLine.Separator] };
+        var upper = new SplitContainer(SplitOrientation.Columns);
+        upper.Add(new Window(directory, "Directory"), fillRest);
+        upper.Add(new Window(panel, "Info"), infoColumns);
+        var root = new SplitContainer(SplitOrientation.Rows);
+        root.Add(upper, fillRest);
+        screen.Add(new Desktop(root) { Bounds = new Rect(0, 0, screenRows, screenColumns), Footer = new Element(), FooterRows = footerRows });
+        var surface = new Surface(screenRows, screenColumns);
+
+        screen.Render(surface);
+
+        var contentTop = taskBarRows + titleBarRows;
+        var footerLine = screenRows - footerRows - 1;
+        var border = screenColumns - infoColumns - 1;    // the column between Directory and Info
+        var infoRuleRow = contentTop + 1;                // the panel's rule, after "FILE *"
+        var dividerRow = footerLine - fileRows - 1;      // between the tree and the files
+        string Cells(int row, int from, int to) => surface.RowText(row)[from..to];
+        Assert.Equal(vertical, Cells(contentTop, border, border + 1));
+        Assert.Equal("├" + string.Concat(Enumerable.Repeat(horizontal, infoColumns)), Cells(infoRuleRow, border, screenColumns)); // Info's rule joins the border on its left
+        Assert.Equal(horizontal + "┤", Cells(dividerRow, border - 1, border + 1));                // the tree/files divider joins it too
+        Assert.Equal(horizontal + "┴" + horizontal, Cells(footerLine, border - 1, border + 2));   // the border ends on the footer's line
+        Assert.Equal(string.Concat(Enumerable.Repeat(horizontal, border)), Cells(footerLine, 0, border));
+    }
+
+    [Fact]
     public void The_lights_are_coloured_only_on_the_active_window()
     {
         var screen = NewScreen();

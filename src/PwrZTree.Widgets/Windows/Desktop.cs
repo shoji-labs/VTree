@@ -46,8 +46,11 @@ public sealed class Desktop : Element
     /// <summary>Rows under the windows (and above a bottom taskbar): ZTW's command menu.</summary>
     public Element? Footer { get; set; }
 
-    /// <summary>How many rows <see cref="Footer"/> takes.</summary>
+    /// <summary>How many rows <see cref="Footer"/> takes (plus one for the line above it).</summary>
     public int FooterRows { get; set; }
+
+    /// <summary>The line between the windows and the footer (the borders' colour).</summary>
+    public Style FooterRuleStyle { get; set; } = Style.Colors(Color.BrightBlack, Color.Black);
 
     /// <summary>
     /// More taskbar entries after the windows' (jobs, logged drives), asked
@@ -170,7 +173,9 @@ public sealed class Desktop : Element
     {
         var bottomBar = BarPosition != TaskBarPosition.Top;
         var top = bottomBar ? 0 : 1;
-        var footer = Footer is { IsVisible: true } ? FooterRows : 0;
+        // The footer sits under a line, the windows' bottom border (ZTW's
+        // └──┴──┘): the borders between the windows end on it.
+        var footer = Footer is { IsVisible: true } && FooterRows > 0 ? FooterRows + 1 : 0;
         var height = Math.Max(0, canvas.Height - 1 - footer);
         TaskBar.Bounds = new Rect(bottomBar ? canvas.Height - 1 : 0, 0, 1, canvas.Width);
         Root.Bounds = new Rect(top, 0, height, canvas.Width);
@@ -181,7 +186,11 @@ public sealed class Desktop : Element
                 Add(Footer);
             }
 
-            Footer.Bounds = new Rect(top + height, 0, footer, canvas.Width);
+            Footer.Bounds = new Rect(top + height + 1, 0, Math.Max(0, footer - 1), canvas.Width);
+            if (footer > 0)
+            {
+                canvas.HorizontalRule(top + height, 0, canvas.Width, FooterRuleStyle);
+            }
         }
 
         foreach (var window in _fullScreen.Keys)

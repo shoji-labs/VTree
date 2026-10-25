@@ -116,6 +116,15 @@ public sealed class InfoPanel : Element
     /// <summary>Rows (panel coordinates) where a rule from the window on the left meets the panel's side: drawn <c>┤</c>.</summary>
     public IReadOnlyList<int> LeftJoins { get; set; } = [];
 
+    /// <summary>
+    /// Whether the panel draws its own frame. Inside a window it does not:
+    /// the window's title bar and the border beside it are the panel's edges,
+    /// so between two windows there is one line, never two (ZTW).
+    /// </summary>
+    public bool Framed { get; set; } = true;
+
+    // The first column inside the frame: 1 framed, 0 without one.
+    private int _left;
 
     /// <inheritdoc/>
     public override void Render(Canvas canvas)
@@ -128,6 +137,14 @@ public sealed class InfoPanel : Element
         }
 
         canvas.Clear(Colors.Value);
+        if (!Framed)
+        {
+            _left = 0;
+            DrawLines(canvas, 0, height - 1, width);
+            return;
+        }
+
+        _left = 1;
         canvas.Write(0, 0, (Joined ? "┬" : "┌") + new string('─', width - 2) + "┐", Colors.Frame);
         canvas.Write(height - 1, 0, (Joined ? "┴" : "└") + new string('─', width - 2) + "┘", Colors.Frame);
         for (var r = 1; r < height - 1; r++)
@@ -149,10 +166,13 @@ public sealed class InfoPanel : Element
             canvas.Write(0, 1, TextCells.Truncate(Title, width - 2), Colors.Frame);
         }
 
-        var inner = width - 2;
-        var last = height - 2;
+        DrawLines(canvas, 1, height - 2, width - 2);
+    }
 
-        var row = 1;
+    // The lines from row `first` to row `last`, `inner` cells wide.
+    private void DrawLines(Canvas canvas, int first, int last, int inner)
+    {
+        var row = first;
         foreach (var line in Lines)
         {
             if (row > last || inner <= 0)
@@ -171,19 +191,27 @@ public sealed class InfoPanel : Element
         switch (line.Kind)
         {
             case InfoLineKind.Separator:
-                canvas.Write(row, 0, "├" + new string('─', inner) + "┤", Colors.Frame);
+                if (Framed)
+                {
+                    canvas.Write(row, 0, "├" + new string('─', inner) + "┤", Colors.Frame);
+                }
+                else
+                {
+                    canvas.HorizontalRule(row, 0, inner, Colors.Frame); // joins the border beside the window
+                }
+
                 return row + 1;
             case InfoLineKind.Heading:
-                canvas.Write(row, 1 + ((inner - TextCells.Width(label)) / 2), label, Colors.Label);
+                canvas.Write(row, _left + ((inner - TextCells.Width(label)) / 2), label, Colors.Label);
                 return row + 1;
             case InfoLineKind.Text:
                 var shown = line.IsPath ? PathText.Compact(Printable(line.Label), inner) : label;
                 var textStyle = Over(Colors.Value, line.ValueStyle);
-                canvas.Write(row, 1, shown, line.Link is null ? textStyle : textStyle with { Underline = true }, line.Link);
+                canvas.Write(row, _left, shown, line.Link is null ? textStyle : textStyle with { Underline = true }, line.Link);
                 return row + 1;
         }
 
-        canvas.Write(row, 1, label, Colors.Label);
+        canvas.Write(row, _left, label, Colors.Label);
         var text = Printable(line.Value);
         if (text.Length == 0)
         {
@@ -200,7 +228,7 @@ public sealed class InfoPanel : Element
         var forms = line.Shorter.Count == 0 ? [text] : new[] { text }.Concat(line.Shorter.Select(Printable)).ToList();
         if (forms.FirstOrDefault(f => labelWidth + 1 + TextCells.Width(f) <= inner) is { } beside)
         {
-            canvas.Write(row, 1 + inner - TextCells.Width(beside), beside, style, line.Link);
+            canvas.Write(row, _left + inner - TextCells.Width(beside), beside, style, line.Link);
             return row + 1;
         }
 
@@ -213,7 +241,7 @@ public sealed class InfoPanel : Element
 
         if (line.IsPath)
         {
-            canvas.Write(row, 1, PathText.Compact(text, inner), style, line.Link);
+            canvas.Write(row, _left, PathText.Compact(text, inner), style, line.Link);
             return row + 1;
         }
 
@@ -221,7 +249,7 @@ public sealed class InfoPanel : Element
         {
             // One line, always: the longest form that fits, else the shortest, cut.
             var below = forms.FirstOrDefault(f => TextCells.Width(f) <= inner) ?? TextCells.Truncate(forms[^1], inner);
-            canvas.Write(row, 1 + inner - TextCells.Width(below), below, style, line.Link);
+            canvas.Write(row, _left + inner - TextCells.Width(below), below, style, line.Link);
             return row + 1;
         }
 
@@ -229,7 +257,7 @@ public sealed class InfoPanel : Element
         for (var i = 0; i < pieces.Count; i++)
         {
             // Right-aligned like any value; a full piece fills the line anyway.
-            canvas.Write(row, 1 + inner - TextCells.Width(pieces[i]), pieces[i], style, line.Link);
+            canvas.Write(row, _left + inner - TextCells.Width(pieces[i]), pieces[i], style, line.Link);
             row++;
         }
 

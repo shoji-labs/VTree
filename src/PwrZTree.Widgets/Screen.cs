@@ -46,6 +46,7 @@ public sealed class Screen : Element
         ArgumentNullException.ThrowIfNull(surface);
         UiThread.VerifyAccess();
         Draw(this, surface.Canvas);
+        surface.JoinRules(); // borders drawn by different elements meet in junctions
     }
 
     private static void Draw(Element element, Canvas parent)

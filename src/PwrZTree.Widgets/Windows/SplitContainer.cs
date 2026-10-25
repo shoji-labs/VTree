@@ -100,11 +100,11 @@ public sealed class SplitContainer : Element
             var position = _borders[i].Position;
             if (Orientation == SplitOrientation.Columns)
             {
-                canvas.Fill(new Rect(0, position, canvas.Height, 1), '│', style);
+                canvas.VerticalRule(0, position, canvas.Height, style);
             }
             else
             {
-                canvas.Fill(new Rect(position, 0, 1, canvas.Width), '─', style);
+                canvas.HorizontalRule(position, 0, canvas.Width, style);
             }
         }
     }

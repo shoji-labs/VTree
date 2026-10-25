@@ -51,7 +51,9 @@ public sealed class SessionMode : IDisposable
     private readonly InfoSections _sections;
     private readonly FileListModel _files;
     private readonly FileListView _fileView;
-    private readonly InfoPanel _panel = new() { IsFocusable = true }; // a click on Info activates it (focus scopes, as in WinUI)
+    // A click on Info activates it (focus scopes, as in WinUI). No frame of
+    // its own: the window's title bar and the border beside it are its edges.
+    private readonly InfoPanel _panel = new() { IsFocusable = true, Framed = false };
     private readonly SplitContainer _treeSlot = new(SplitOrientation.Rows); // holds the active drive's tree view
     private readonly Window _treeWindow;
     private readonly SplitContainer _root = new(SplitOrientation.Rows);
@@ -736,6 +738,15 @@ public sealed class SessionMode : IDisposable
 
             e.Handled = true;
         }
+        else if (e.Key == new KeyInput(KeyCode.Character, 'o') || e.Key == new KeyInput(KeyCode.Character, 'O'))
+        {
+            // The file under the cursor in the file window, else the tree's folder.
+            var (name, data) = _expanded && _fileView.Current is { } entry
+                ? (entry.Name, entry.Data)
+                : (View.Cursor.Item.Name, View.Cursor.Item.Data);
+            Guarded("Open", () => OpenAsync(name, data));
+            e.Handled = true;
+        }
         else if (e.Key == new KeyInput(KeyCode.Character, 'x'))
         {
             e.Handled = true;
@@ -1092,6 +1103,30 @@ public sealed class SessionMode : IDisposable
     // The program it starts (vim) runs in a terminal pane window: a
     // NativeCommandRoute sends it onto the pane's pseudo console. The UI
     // thread awaits the end; the console's thread waits for the program.
+    // O: Start-Process on the item, which opens it with its program (the
+    // system's association, a folder in the file browser). Only file system
+    // items have one; the cmdlet runs in the global space, off the UI thread.
+    private async Task OpenAsync(string name, object? data)
+    {
+        if ((data as PSObject)?.BaseObject is not FileSystemInfo item)
+        {
+            _status = $"O opens files and folders: {name} has no program to open it";
+            return;
+        }
+
+        _status = $"opening {name}";
+        await _space.InvokeAsync(
+            "param($path, $folder) Start-Process -FilePath $path -WorkingDirectory $folder -ErrorAction Stop",
+            new Dictionary<string, object?>
+            {
+                ["path"] = item.FullName, // as the system names it: programs know no PowerShell drives
+                ["folder"] = item is FileInfo file ? file.DirectoryName : item.FullName,
+            },
+            drive: null,
+            CancellationToken.None);
+        _status = $"opened {name}";
+    }
+
     private async Task EditAsync(FileEntry entry)
     {
         if (_editing is not null)
@@ -1607,14 +1642,14 @@ public sealed class SessionMode : IDisposable
         _menu.Lines = _expanded
             ?
             [
-                new("FILE", ["&Edit", "&View", "{Alt+F} Format", "&Invert", "&Tag", "&Untag", "e&Xecute", "&Quit"]),
-                new("COMMANDS", ["{Ctrl+click} Open", "{F12} Window"]),
+                new("FILE", ["&Edit", "&View", "&Open", "{Alt+F} Format", "&Invert", "&Tag", "&Untag", "e&Xecute", "&Quit"]),
+                new("COMMANDS", ["{F12} Window"]),
                 message.Length > 0 ? new("", [message]) : new("", ["{◄─┘} Tree", "{Esc} Tree"]),
             ]
             :
             [
-                new("TREE", ["&Log", "&Tag", "&Untag", "e&Xecute", "&Quit"]),
-                new("COMMANDS", ["{+} Log", "{*} Branch", "{-} Release", "{Shift+F10} Menu", "{Ctrl+click} Open"]),
+                new("TREE", ["&Log", "&Open", "&Tag", "&Untag", "e&Xecute", "&Quit"]),
+                new("COMMANDS", ["{+} Log", "{*} Branch", "{-} Release", "{Shift+F10} Menu"]),
                 message.Length > 0 ? new("", [message]) : new("", ["{◄─┘} File", "{Tab} Sibling", "{Esc} Quit"]),
             ];
         _viewer?.Model.FollowGrowth(); // records still being read show as they come

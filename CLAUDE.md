@@ -763,8 +763,13 @@ Module: `InfoSections` composes the panel for the cursor.
 
 **Links: only an OSC 8 escape sequence; the terminal opens it** (user:
 "all you need is a hyperlink escape sequence, the terminal will handle the
-URL"). PwrZTree has no open command, no Ctrl+Enter, no `Invoke-Item` for
-links. **Every file system object is a link** (user): every folder name in
+URL"). PwrZTree opens no link itself: no Ctrl+Enter, no `Invoke-Item` for
+links. **The `O` command is a different thing** (user, 2026-10-25: "the open
+command and the left-click operation are different things"):
+`Start-Process` on the current item (the file in the file window, else the
+tree's folder), in the global space, so the system's association opens it;
+items outside the file system say they have none. Ctrl+click is not
+listed in the command menu. **Every file system object is a link** (user): every folder name in
 the tree (`TreeView.Links`), the current item's path, and any panel value
 that is a `FileSystemInfo` (Parent, Root, Directory) or a full path on a
 FileSystem item (a link's `Target`); web addresses too. Linked values are
@@ -1915,8 +1920,29 @@ Not built yet:
 - **jobs as their own taskbar entries** (each with a window that drills
   into its streams);
 - keyboard resizing of borders, and keyboard switching between windows;
-- the InfoPanel's own frame inside the Info window (a double border);
 - the clock's format, a setting.
+
+### One line between windows, joined where lines meet (built 2026-10-25)
+
+User: "the borders between windows should only be one line, not 2 lines,
+either vertically or horizontally", "make sure corners are drawn
+correctly", and the missing line above the command bar (ZTW's
+`└──┴──┘`).
+- **A control inside a window draws no frame of its own**: the window's
+  title bar and the split border beside it are its edges
+  (`InfoPanel.Framed = false`; its rules span the window).
+- **Rules know their arms** (`Canvas.HorizontalRule`/`VerticalRule`,
+  `LineArms` on the cell). After the elements are drawn,
+  `Surface.JoinRules` (called by `Screen.Render`) gives a rule cell an arm
+  towards each neighbouring rule that reaches it and draws the junction:
+  Info's rules and the tree/files divider meet the vertical border in `├`
+  and `┤`, the border ends on the footer's line in `┴`, crossings are `┼`.
+  Lines from different elements join without knowing of each other; any
+  other write into a cell makes it plain text again.
+- **The footer sits under a line** (`Desktop`, one row: the windows'
+  bottom border).
+- Gotcha: the grey (`BrightBlack`) rules are thin and faint in a
+  full-size screenshot; zoom in before deciding a line is missing.
 ## Output region: VT scrolling margins (researched 2026-10-14)
 
 Command output in session mode goes into a **scrollable region** of the

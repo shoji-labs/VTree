@@ -53,6 +53,9 @@ internal struct Cell : IEquatable<Cell>
     /// </summary>
     public bool Reserved;
 
+    /// <summary>A rule's arms (<see cref="LineArms.None"/>: not a rule); any other write clears them.</summary>
+    public LineArms Arms;
+
     /// <summary>The right half of a wide character drawn in the cell to its left.</summary>
     public readonly bool IsContinuation => Text.Length == 0;
 
@@ -179,6 +182,48 @@ public sealed class Surface
     /// <summary>The hyperlink of a cell, if any (for tests and diagnostics).</summary>
     public Hyperlink? LinkAt(int row, int column) => Get(row, column).Link;
 
+    /// <summary>
+    /// Joins the rules that meet: a rule cell gains an arm towards each
+    /// neighbouring rule whose arm reaches it, and is drawn with the glyph for
+    /// its arms. So a line ending at a border makes it <c>├</c> or <c>┤</c>,
+    /// and a border ending at a line makes that <c>┬</c> or <c>┴</c>. Call once
+    /// the frame is drawn.
+    /// </summary>
+    public void JoinRules()
+    {
+        var joined = new LineArms[_cells.Length];
+        for (var r = 0; r < Height; r++)
+        {
+            for (var c = 0; c < Width; c++)
+            {
+                var arms = Get(r, c).Arms;
+                if (arms == LineArms.None)
+                {
+                    continue;
+                }
+
+                foreach (var (arm, nr, nc) in new[] { (LineArms.Up, r - 1, c), (LineArms.Right, r, c + 1), (LineArms.Down, r + 1, c), (LineArms.Left, r, c - 1) })
+                {
+                    if (nr >= 0 && nr < Height && nc >= 0 && nc < Width && (Get(nr, nc).Arms & LineGlyphs.Opposite(arm)) != 0)
+                    {
+                        arms |= arm;
+                    }
+                }
+
+                joined[(r * Width) + c] = arms;
+            }
+        }
+
+        for (var i = 0; i < _cells.Length; i++)
+        {
+            if (joined[i] != LineArms.None)
+            {
+                _cells[i].Arms = joined[i];
+                _cells[i].Text = LineGlyphs.For(joined[i]);
+            }
+        }
+    }
+
     internal ref Cell At(int row, int column) => ref _cells[(row * Width) + column];
 
     internal Cell Get(int row, int column) => _cells[(row * Width) + column];
@@ -242,6 +287,33 @@ public readonly struct Canvas
 
     /// <summary>Fills the whole canvas.</summary>
     public void Clear(Style style = default) => Fill(new Rect(0, 0, Height, Width), ' ', style);
+
+    /// <summary>
+    /// A horizontal line from (row, column), <paramref name="width"/> cells
+    /// long. Its ends reach past it, so a border it touches becomes a junction
+    /// (<see cref="Surface.JoinRules"/>).
+    /// </summary>
+    public void HorizontalRule(int row, int column, int width, Style style = default) =>
+        Rule(new Rect(row, column, 1, width), LineArms.Left | LineArms.Right, style);
+
+    /// <summary>A vertical line from (row, column), <paramref name="height"/> cells long (see <see cref="HorizontalRule"/>).</summary>
+    public void VerticalRule(int row, int column, int height, Style style = default) =>
+        Rule(new Rect(row, column, height, 1), LineArms.Up | LineArms.Down, style);
+
+    private void Rule(Rect area, LineArms arms, Style style)
+    {
+        var target = new Rect(_bounds.Row + area.Row, _bounds.Column + area.Column, area.Height, area.Width).Intersect(_clip);
+        var attributes = style.ApplyTo(TextAttributes.Defaults);
+        for (var r = target.Row; r < target.Bottom; r++)
+        {
+            for (var col = target.Column; col < target.Right; col++)
+            {
+                ref var cell = ref _surface.At(r, col);
+                var crossing = cell.Arms | arms; // two rules drawn over each other cross
+                cell = new Cell { Text = LineGlyphs.For(crossing), Attributes = attributes, Arms = crossing };
+            }
+        }
+    }
 
     /// <summary>
     /// Draws foreign text (a prompt's output) from a position to the right
