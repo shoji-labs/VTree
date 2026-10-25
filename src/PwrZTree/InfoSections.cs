@@ -135,7 +135,7 @@ public sealed class InfoSections
             if (psDrive is not null)
             {
                 var label = string.IsNullOrEmpty(psDrive.Description) ? provider.Name : psDrive.Description;
-                drive.Add(InfoLine.Text($"{(isFileSystem ? "DISK" : "DRIVE")} {psDrive.Name}:{label}"));
+                drive.Add(InfoLine.Text($"{(isFileSystem ? "DISK" : "DRIVE")} {SessionMode.DriveLabel(psDrive)}{label}"));
                 if (PSObject.AsPSObject(psDrive).Properties["Free"]?.Value is { } free)
                 {
                     drive.Add(InfoLine.Text("   Available"));

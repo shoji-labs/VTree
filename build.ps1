@@ -30,8 +30,19 @@ param(
         return
     }
 
+    # dotnet: on PATH, else a user-mode install (dotnet-install.sh puts it in
+    # ~/.dotnet; DOTNET_ROOT points there), which a pwsh started without a
+    # login shell does not have on its PATH.
+    $exe = if ($IsWindows) { 'dotnet.exe' } else { 'dotnet' }
+    $dotnet = (Get-Command dotnet -CommandType Application -ErrorAction Ignore | Select-Object -First 1).Source
+    if (-not $dotnet) {
+        $dotnet = @($env:DOTNET_ROOT, (Join-Path $HOME '.dotnet')) | Where-Object { $_ } |
+            ForEach-Object { Join-Path $_ $exe } | Where-Object { Test-Path -LiteralPath $_ } | Select-Object -First 1
+        if ($dotnet) { $env:DOTNET_ROOT = Split-Path $dotnet } # so the SDK finds its own runtime
+    }
+
     # The module targets net$DotnetVersion.0: an SDK of that major version or later is needed.
-    $sdks = @(if (Get-Command dotnet -CommandType Application -ErrorAction Ignore) { dotnet --list-sdks 2>$null })
+    $sdks = @(if ($dotnet) { & $dotnet --list-sdks 2>$null })
     $fits = @($sdks | Where-Object { $_ -match '^(\d+)\.' -and [int]$Matches[1] -ge [int]$DotnetVersion })
     if ($fits.Count -eq 0) {
         if (Get-Command apk -ErrorAction SilentlyContinue) {
@@ -41,10 +52,13 @@ param(
             Write-Host "No .NET $DotnetVersion SDK found; installing dotnet-sdk-${DotnetVersion}.0 via apt-get..."
             & apt-get install -y "dotnet-sdk-${DotnetVersion}.0"
         } else {
-            $found = if ($sdks) { 'found: ' + (($sdks | ForEach-Object { ($_ -split ' ')[0] }) -join ', ') } else { 'no dotnet on PATH' }
+            $found = if ($sdks) { 'found: ' + (($sdks | ForEach-Object { ($_ -split ' ')[0] }) -join ', ') } else { 'no dotnet on PATH, in $DOTNET_ROOT or in ~/.dotnet' }
             $how = if ($IsMacOS) { 'brew install --cask dotnet-sdk' } else { 'https://dotnet.microsoft.com/download' }
             throw "PwrZTree is built on its first import and needs the .NET $DotnetVersion SDK ($found). Install it ($how) and import again."
         }
+
+        $dotnet = (Get-Command dotnet -CommandType Application -ErrorAction Ignore | Select-Object -First 1).Source
+        if (-not $dotnet) { throw "dotnet is still not on PATH after installing the .NET $DotnetVersion SDK." }
     }
 
     Write-Host 'Building PwrZTree...'
@@ -58,7 +72,7 @@ param(
         # Import-Module -Verbose does not reach a ScriptsToProcess script), and a
         # failure carries dotnet's errors, so the import says why.
         $log = [System.Collections.Generic.List[string]]::new()
-        dotnet build (Join-Path $root 'src' 'PwrZTree' 'PwrZTree.csproj') -c $Configuration -o $out --artifacts-path (Join-Path $temp 'PwrZTree.artifacts') 2>&1 |
+        & $dotnet build (Join-Path $root 'src' 'PwrZTree' 'PwrZTree.csproj') -c $Configuration -o $out --artifacts-path (Join-Path $temp 'PwrZTree.artifacts') 2>&1 |
             ForEach-Object { $log.Add("$_"); $_ } | Write-Verbose
         if ($LASTEXITCODE -ne 0) {
             $errors = @($log | Where-Object { $_ -match ': error ' } | Select-Object -Unique)

@@ -29,6 +29,20 @@ public sealed class SessionHotKeyTests
         Assert.Null(SessionHotKey.Chord);
     }
 
+    [Theory]
+    [InlineData("/", "/", "/", "/")] // Linux and macOS: the file system's drive is named for its root
+    [InlineData("C", @"C:\", @"C:\", "C:")]
+    [InlineData("Temp", "/tmp/", @"Temp:\", "Temp:")]
+    public void A_drive_is_entered_at_its_root(string name, string root, string expectedRoot, string expectedLabel)
+    {
+        using var engine = new Engine();
+        var fileSystem = engine.Invoke<System.Management.Automation.ProviderInfo>("Get-PSProvider FileSystem");
+        var drive = new System.Management.Automation.PSDriveInfo(name, fileSystem, root, string.Empty, null);
+
+        Assert.Equal(expectedRoot.Replace('\\', fileSystem.ItemSeparator), SessionMode.DriveRoot(drive)); // was "/:/" on a Mac
+        Assert.Equal(expectedLabel, SessionMode.DriveLabel(drive));
+    }
+
     [Fact]
     public void Ztw_is_Enter_ZTree()
     {

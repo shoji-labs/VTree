@@ -374,8 +374,19 @@ public sealed class SessionMode : IDisposable
     // Puts a message before the status line's current one.
     private void Say(string message) => _status = _status.Length > 0 ? message + " · " + _status : message;
 
-    // A drive's root as a location: "C:\", "HKCU:\", "Env:\".
-    private static string DriveRoot(PSDriveInfo drive) => drive.Name + ":" + drive.Provider.ItemSeparator;
+    /// <summary>
+    /// A drive's root as a location: <c>C:\</c>, <c>HKCU:\</c>, <c>Env:\</c>;
+    /// on Linux and macOS the file system's drive is named <c>/</c> and is
+    /// its root, <c>/</c> (<c>/:/</c> does not exist).
+    /// </summary>
+    internal static string DriveRoot(PSDriveInfo drive) =>
+        IsRootNamed(drive) ? drive.Root : drive.Name + ":" + drive.Provider.ItemSeparator;
+
+    /// <summary>A drive as the UI names it: <c>C:</c>, <c>HKCU:</c>, or <c>/</c> on Linux and macOS.</summary>
+    internal static string DriveLabel(PSDriveInfo drive) => IsRootNamed(drive) ? drive.Name : drive.Name + ":";
+
+    // The drive whose name is its root: "/" on Unix.
+    private static bool IsRootNamed(PSDriveInfo drive) => drive.Name == drive.Root;
 
     private async Task ReadInputAsync()
     {
@@ -441,7 +452,7 @@ public sealed class SessionMode : IDisposable
         var controller = new TreeController(treeView);
         controller.Keymap.Remove(new KeyInput(KeyCode.Character, ' ')); // Space tags here, not ZTW's Down
         var logged = new LoggedDrive(drive, model, treeView, new LiveTree(model, _ui));
-        logged.Entry = new TaskBarEntry(drive.Name + ":") { Tag = logged, Menu = () => JobMenu(logged) };
+        logged.Entry = new TaskBarEntry(DriveLabel(drive)) { Tag = logged, Menu = () => JobMenu(logged) };
         controller.Activated += (s, e) => Expand(true);
         treeView.CursorMoved += (s, e) =>
         {
@@ -547,7 +558,7 @@ public sealed class SessionMode : IDisposable
     // each with its state light and progress; a failed build is red.
     private List<MenuItem> JobMenu(LoggedDrive drive)
     {
-        var items = new List<MenuItem> { new($"Tree of {drive.Drive.Name}: ({drive.Drive.Root})", () => Show(drive)) { Key = 't' } };
+        var items = new List<MenuItem> { new($"Tree of {DriveLabel(drive.Drive)} ({drive.Drive.Root})", () => Show(drive)) { Key = 't' } };
         if (drive.Jobs.Count > 0)
         {
             items.Add(MenuItem.Separator);
@@ -604,7 +615,7 @@ public sealed class SessionMode : IDisposable
         {
             var d = (PSDriveInfo)o.BaseObject;
             var free = o.Properties["Free"]?.Value is { } value and IConvertible ? $"{Convert.ToInt64(value, CultureInfo.InvariantCulture) / (1024L * 1024 * 1024):N0} GB free" : null;
-            return new MenuItem($"{d.Name + ":",-10} {d.Provider.Name,-12} {d.Root}", () => Log(d, DriveRoot(d)))
+            return new MenuItem($"{DriveLabel(d),-10} {d.Provider.Name,-12} {d.Root}", () => Log(d, DriveRoot(d)))
             {
                 Detail = free,
                 Light = _drives.Any(l => l.Drive.Name == d.Name) ? _desktop.TaskBar.IdleLight : null,
@@ -1162,7 +1173,7 @@ public sealed class SessionMode : IDisposable
             _current = dc;    // Ctrl-C now stops its command
             ShowConsole(dc); // its command still runs: show it
             Region();
-            _status = $"eXecute {dc.Name} is running a command: X opens another console on {dc.Drive.Drive.Name}:";
+            _status = $"eXecute {dc.Name} is running a command: X opens another console on {DriveLabel(dc.Drive.Drive)}";
             return;
         }
 
@@ -1697,7 +1708,7 @@ public sealed class SessionMode : IDisposable
 
         public List<KeyInput> TypedAhead { get; } = []; // keys typed into it while idle
 
-        public string Name => Drive.Drive.Name + ":" + (Number > 1 ? " " + Number : "");
+        public string Name => DriveLabel(Drive.Drive) + (Number > 1 ? " " + Number : "");
     }
 
     // Every frame also goes to a file ($env:PWRZTREE_OUTPUT_LOG), control characters shown as ^[ and so on.
