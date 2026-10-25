@@ -794,6 +794,17 @@ Terminal's own bug, not something a link PwrZTree writes can cause.
   compile-only in the module, real in the tests.
 - **Versioning.** release-please bumps `ModuleVersion` in `PwrZTree.psd1`
   (generic updater, `# x-release-please-version`).
+- **A clone is the module; it builds on its first import** (2026-10-24,
+  the user's pattern, as in PwrSearch and PwrSqlite): the one manifest is
+  `PwrZTree.psd1` at the repository root (`RootModule` `PwrZTree.psm1`,
+  `ScriptsToProcess` `build.ps1`, `NestedModules` `lib/PwrZTree.dll`).
+  `build.ps1` builds into `lib/` (ignored) when it is missing or the clone
+  is on another commit than the last build (`lib/.commit`), intermediates
+  outside the clone; when another pwsh holds the previous build it warns
+  and that build is used. One portable assembly: the same build runs on
+  Windows, Linux and macOS. The build output carries no manifest (the demo
+  imports `PwrZTree.dll`). The user keeps PwrZTree as a submodule of their
+  profile repo (MyPowerShell, `Modules/PwrZTree`).
 - **`ProviderTreeSource`** reads containers through provider cmdlets
   (`Get-ChildItem`, never System.IO), in a `ProviderSpace` (below). Its
   items carry
