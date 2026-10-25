@@ -96,6 +96,12 @@ Further reading:
 XTree and XTreeGold are trademarks of their owners. ZTreeWin is a
 product of Zedtek Inc. PwrZTree is not affiliated with either.
 
+## License
+
+[Zero-Clause BSD](LICENSE) (0BSD): use, copy, modify and distribute for
+any purpose, with or without fee; no conditions. The repository itself is
+private.
+
 ## Documentation
 
 - [docs/spec](docs/spec): the functional specification.

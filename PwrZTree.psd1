@@ -8,9 +8,9 @@
 
     ModuleVersion        = '0.13.0' # x-release-please-version
     GUID                 = '7d6b5f0e-4c1a-4b8e-9b0a-2f3e8c5d1a64'
-    Author               = 'HomeOps'
+    Author               = 'Oscar Calvo'
     CompanyName          = 'HomeOps'
-    Copyright            = 'Copyright (c) HomeOps'
+    Copyright            = 'Copyright (C) 2026 Oscar Calvo'
     Description          = 'An XTreeGold / ZTreeWin-style file manager for every PowerShell drive, as a session mode of the pwsh console.'
 
     # pwsh 7.6+ only; Windows PowerShell 5.1 is not supported.
@@ -26,6 +26,7 @@
         PSData = @{
             Tags       = @('FileManager', 'XTreeGold', 'ZTreeWin', 'TUI', 'Provider')
             ProjectUri = 'https://github.com/HomeOps/PwrZTree'
+            LicenseUri = 'https://github.com/HomeOps/PwrZTree/blob/main/LICENSE'
         }
     }
 }
