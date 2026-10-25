@@ -223,7 +223,7 @@ internal sealed unsafe class UnixPseudoConsole : PseudoConsole
             var result = posix_spawnp(out var pid, Utf8(fileName, strings), actions, attributes, (byte**)argv, (byte**)envp);
             if (result != 0)
             {
-                throw new Win32Exception(result, $"Could not start '{info.FileName}'.");
+                throw new Win32Exception(result, $"Could not start '{info.FileName}'{(info.WorkingDirectory is { } at ? $" in '{at}'" : "")}: {new Win32Exception(result).Message}");
             }
 
             return pid;

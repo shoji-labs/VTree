@@ -1109,7 +1109,9 @@ public sealed class SessionMode : IDisposable
         _screen.Focus.Focus(pane);
         DrawFrame();
         paneSession.Clear(); // a fresh pane: nothing of the windows that were there
-        var directory = Path.GetDirectoryName(entry.Path);
+        // The editor starts in the file's folder as the system names it
+        // (C:\…\src, not a PowerShell drive's Demo:\src, which no program can use).
+        var folder = ((entry.Data as PSObject)?.BaseObject as FileInfo)?.DirectoryName;
         var drive = DriveSpec.Of(_session, entry.Path);
         try
         {
@@ -1122,6 +1124,7 @@ public sealed class SessionMode : IDisposable
             {
                 ConsoleSpace.Mirror(s, drive);
                 var exitCode = 0;
+                var directory = folder ?? s.Path.CurrentFileSystemLocation.ProviderPath; // not a file: where the console is, as eXecute
                 using var route = NativeCommandRoute.Into(s, (program, arguments) => exitCode = paneSession.Run(program, arguments, directory));
                 s.InvokeCommand.InvokeScript(s, ScriptBlock.Create("param($file) ef $file"), entry.Path);
                 return route.Launches == 0 ? $"ef opened {entry.Name} without a console program"

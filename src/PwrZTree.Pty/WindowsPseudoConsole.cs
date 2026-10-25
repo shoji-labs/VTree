@@ -80,7 +80,8 @@ internal sealed unsafe class WindowsPseudoConsole : PseudoConsole
             {
                 if (!CreateProcessW(null, command, 0, 0, false, flags, env, directory, &startup, &process))
                 {
-                    throw new Win32Exception(Marshal.GetLastPInvokeError(), $"Could not start '{info.FileName}'.");
+                    var error = Marshal.GetLastPInvokeError();
+                    throw new Win32Exception(error, $"Could not start '{info.FileName}'{(info.WorkingDirectory is { } at ? $" in '{at}'" : "")}: {new Win32Exception(error).Message}");
                 }
             }
 
