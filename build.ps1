@@ -30,16 +30,20 @@ param(
         return
     }
 
-    $sdks = dotnet --list-sdks 2>&1
-    if (-not $sdks -or ($sdks -is [System.Management.Automation.ErrorRecord])) {
+    # The module targets net$DotnetVersion.0: an SDK of that major version or later is needed.
+    $sdks = @(if (Get-Command dotnet -CommandType Application -ErrorAction Ignore) { dotnet --list-sdks 2>$null })
+    $fits = @($sdks | Where-Object { $_ -match '^(\d+)\.' -and [int]$Matches[1] -ge [int]$DotnetVersion })
+    if ($fits.Count -eq 0) {
         if (Get-Command apk -ErrorAction SilentlyContinue) {
-            Write-Host "No .NET SDK found; installing dotnet${DotnetVersion}-sdk via apk..."
+            Write-Host "No .NET $DotnetVersion SDK found; installing dotnet${DotnetVersion}-sdk via apk..."
             & apk add --no-progress "dotnet${DotnetVersion}-sdk"
         } elseif (Get-Command apt-get -ErrorAction SilentlyContinue) {
-            Write-Host "No .NET SDK found; installing dotnet-sdk-${DotnetVersion}.0 via apt-get..."
+            Write-Host "No .NET $DotnetVersion SDK found; installing dotnet-sdk-${DotnetVersion}.0 via apt-get..."
             & apt-get install -y "dotnet-sdk-${DotnetVersion}.0"
         } else {
-            throw "PwrZTree is built on its first import and needs the .NET $DotnetVersion SDK: https://dotnet.microsoft.com/download"
+            $found = if ($sdks) { 'found: ' + (($sdks | ForEach-Object { ($_ -split ' ')[0] }) -join ', ') } else { 'no dotnet on PATH' }
+            $how = if ($IsMacOS) { 'brew install --cask dotnet-sdk' } else { 'https://dotnet.microsoft.com/download' }
+            throw "PwrZTree is built on its first import and needs the .NET $DotnetVersion SDK ($found). Install it ($how) and import again."
         }
     }
 
@@ -50,8 +54,17 @@ param(
     $temp = [System.IO.Path]::GetTempPath()
     $out = Join-Path $temp ('PwrZTree.build-' + [guid]::NewGuid().ToString('N'))
     try {
-        dotnet build (Join-Path $root 'src' 'PwrZTree' 'PwrZTree.csproj') -c $Configuration -o $out --artifacts-path (Join-Path $temp 'PwrZTree.artifacts') | Write-Verbose
-        if ($LASTEXITCODE -ne 0) { throw "dotnet build failed with exit code $LASTEXITCODE" }
+        # Every line goes to Write-Verbose (`& build.ps1 -Verbose -Force` shows them:
+        # Import-Module -Verbose does not reach a ScriptsToProcess script), and a
+        # failure carries dotnet's errors, so the import says why.
+        $log = [System.Collections.Generic.List[string]]::new()
+        dotnet build (Join-Path $root 'src' 'PwrZTree' 'PwrZTree.csproj') -c $Configuration -o $out --artifacts-path (Join-Path $temp 'PwrZTree.artifacts') 2>&1 |
+            ForEach-Object { $log.Add("$_"); $_ } | Write-Verbose
+        if ($LASTEXITCODE -ne 0) {
+            $errors = @($log | Where-Object { $_ -match ': error ' } | Select-Object -Unique)
+            $shown = if ($errors.Count -gt 0) { $errors | Select-Object -First 10 } else { $log | Select-Object -Last 20 }
+            throw "dotnet build failed with exit code $LASTEXITCODE (& '$PSCommandPath' -Verbose -Force shows the whole build):`n$($shown -join "`n")"
+        }
 
         New-Item -ItemType Directory -Force $lib | Out-Null
         try {
