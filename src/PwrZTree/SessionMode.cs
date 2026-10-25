@@ -1496,16 +1496,7 @@ public sealed class SessionMode : IDisposable
     // console's scroll region with them.
     private void FollowWindowSize()
     {
-        TerminalSize now;
-        try
-        {
-            now = new TerminalSize(Console.WindowWidth, Console.WindowHeight);
-        }
-        catch (IOException)
-        {
-            return; // no console to ask right now: keep the last size
-        }
-
+        var now = new TerminalSize(Console.WindowWidth, Console.WindowHeight); // session mode always runs in a console
         if (now == _size || now.Width <= 0 || now.Height <= 0)
         {
             // A resize comes in steps, and the terminal may still rearrange

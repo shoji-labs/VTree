@@ -56,7 +56,7 @@ public sealed class ProviderTreeSource : ITreeSource
         var info = _session.Path.GetResolvedPSPathFromPSPath(path).Single();
         var resolved = info.Path;
         // Flat providers (Env:, Variable:, Function:, Alias:) have no navigation: the drive is the only container.
-        var isRoot = !IsNavigable(info.Provider) || _session.Path.ParseParent(resolved, string.Empty).Length == 0;
+        var isRoot = !IsNavigable(info.Provider) || IsDriveRoot(info.Drive, resolved);
         var item = isRoot && !IsNavigable(info.Provider)
             ? null
             : _session.InvokeProvider.Item.Get([resolved], force: false, literalPath: true).SingleOrDefault();
@@ -82,6 +82,20 @@ public sealed class ProviderTreeSource : ITreeSource
         }
 
         return containers;
+    }
+
+    // A drive's root: its own root path (C:\, HKCU:\, and / on Linux and
+    // macOS), tested first: on Unix, asking for the parent of / throws ("the
+    // value of argument path is not valid") instead of answering "" as for
+    // C:\. Any other path has a parent, unless it is provider-qualified with
+    // no drive.
+    private bool IsDriveRoot(PSDriveInfo? drive, string resolved)
+    {
+        char[] separators = ['\\', '/'];
+        var comparison = OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal;
+        return drive is not null
+            ? string.Equals(resolved.TrimEnd(separators), SessionMode.DriveRoot(drive).TrimEnd(separators), comparison)
+            : _session.Path.ParseParent(resolved, string.Empty).Length == 0;
     }
 
     /// <summary>Whether the provider has a hierarchy (FileSystem, Registry, Certificate) rather than one flat drive.</summary>

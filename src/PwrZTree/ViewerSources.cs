@@ -32,7 +32,15 @@ public static class ViewerSources
         function Plain([string] $s) { ($s -split "`n" | ForEach-Object { [PwrZTree.Terminal.ForeignText]::WithoutEscapes($_.TrimEnd("`r")) }) -join "`n" }
         $text = [System.Text.StringBuilder]::new()
         $cut = $false
-        try {
+        # Content when the path is an item and its provider reads content (a
+        # registry value is neither: it is shown by its properties).
+        $why = if (-not (Test-Path -LiteralPath $Path)) { 'it is not an item of its own' }
+            elseif (-not [System.Management.Automation.Provider.IContentCmdletProvider].IsAssignableFrom(
+                    $ExecutionContext.SessionState.Path.GetResolvedPSPathFromPSPath($Path)[0].Provider.ImplementingType)) { 'its provider has no content' }
+        if ($why) {
+            [void]$text.Append((Plain ($Item | Format-List -Property * | Out-String -Width $Width).Trim())).Append("`n")
+        }
+        else {
             $reader = $ExecutionContext.InvokeProvider.Content.GetReader(@($Path), $false, $true)[0]
             try {
                 while (-not $cut -and ($block = $reader.Read(1000)).Count -gt 0) {
@@ -44,11 +52,6 @@ public static class ViewerSources
                 }
             }
             finally { $reader.Close() }
-        }
-        catch {
-            $why = $_.Exception.Message
-            [void]$text.Clear()
-            [void]$text.Append((Plain ($Item | Format-List -Property * | Out-String -Width $Width).Trim())).Append("`n")
         }
         $text.ToString()
         $cut

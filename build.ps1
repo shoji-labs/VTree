@@ -61,6 +61,16 @@ param(
         if (-not $dotnet) { throw "dotnet is still not on PATH after installing the .NET $DotnetVersion SDK." }
     }
 
+    # A pwsh that loaded the previous build holds its files (.NET cannot unload
+    # an assembly): it is tested for, and that build is kept until it closes.
+    $holders = @(Get-Process pwsh -ErrorAction Ignore | Where-Object {
+            $_.Modules.FileName | Where-Object { $_ -and $_.StartsWith($lib, [System.StringComparison]::OrdinalIgnoreCase) }
+        })
+    if ($holders.Count -gt 0 -and (Test-Path -LiteralPath $target)) {
+        Write-Warning "PwrZTree was updated, but pwsh $($holders.Id -join ', ') has the previous build loaded; it is used until those sessions close. Import again after closing them to build."
+        return
+    }
+
     Write-Host 'Building PwrZTree...'
 
     # Built aside, then copied in: intermediates stay out of the clone (it
@@ -81,17 +91,7 @@ param(
         }
 
         New-Item -ItemType Directory -Force $lib | Out-Null
-        try {
-            Copy-Item (Join-Path $out '*') $lib -Recurse -Force
-        } catch [System.IO.IOException] {
-            # Another pwsh has the previous build loaded: .NET cannot unload it.
-            if (Test-Path $target) {
-                Write-Warning "PwrZTree was updated, but another pwsh has the previous build loaded; this one uses it too. Close those sessions and import again to build ($($_.Exception.Message))."
-                return
-            }
-
-            throw
-        }
+        Copy-Item (Join-Path $out '*') $lib -Recurse -Force
 
         if ($commit) { Set-Content -LiteralPath $stamp -Value $commit }
         Write-Verbose "Built PwrZTree into $lib."

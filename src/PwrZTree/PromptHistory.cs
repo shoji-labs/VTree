@@ -14,22 +14,15 @@ public static class PromptHistory
     public static IReadOnlyList<string> Recent(SessionState session)
     {
         ArgumentNullException.ThrowIfNull(session);
-        try
-        {
-            return session.InvokeCommand.InvokeScript("""
-                $readLine = 'Microsoft.PowerShell.PSConsoleReadLine' -as [type]
-                if ($readLine) { $readLine::GetHistoryItems().CommandLine }
-                """)
-                .Select(o => o?.BaseObject as string)
-                .OfType<string>()
-                .Reverse()
-                .Distinct(StringComparer.Ordinal)
-                .ToList();
-        }
-        catch (RuntimeException)
-        {
-            return [];
-        }
+        return session.InvokeCommand.InvokeScript("""
+            $readLine = 'Microsoft.PowerShell.PSConsoleReadLine' -as [type]
+            if ($readLine) { $readLine::GetHistoryItems().CommandLine }
+            """)
+            .Select(o => o?.BaseObject as string)
+            .OfType<string>()
+            .Reverse()
+            .Distinct(StringComparer.Ordinal)
+            .ToList();
     }
 
     /// <summary>
