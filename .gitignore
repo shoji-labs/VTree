@@ -10,3 +10,6 @@ obj/
 *.user
 .vs/
 TestResults/
+
+# The module's assemblies, built by build.ps1 on the first import.
+/lib/

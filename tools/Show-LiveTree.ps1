@@ -117,7 +117,7 @@ else {
 $shadow = Join-Path ([IO.Path]::GetTempPath()) ("PwrZTree.LiveDemo-" + [guid]::NewGuid().ToString('N'))
 New-Item -ItemType Directory $shadow | Out-Null
 Copy-Item (Join-Path $Bin '*') $shadow -Recurse
-Import-Module (Join-Path $shadow 'PwrZTree.psd1')
+Import-Module (Join-Path $shadow 'PwrZTree.dll') # the build output carries no manifest: that is the repository's root one
 
 New-PSDrive -Name Demo -PSProvider FileSystem -Root $Sandbox -Scope Global | Out-Null
 $here = Get-Location

@@ -33,8 +33,4 @@
     <InternalsVisibleTo Include="PwrZTree.Tests" />
   </ItemGroup>
 
-  <ItemGroup>
-    <None Include="PwrZTree.psd1" CopyToOutputDirectory="PreserveNewest" />
-  </ItemGroup>
-
 </Project>

@@ -16,7 +16,7 @@
         },
         {
           "type": "generic",
-          "path": "src/PwrZTree/PwrZTree.psd1"
+          "path": "PwrZTree.psd1"
         }
       ]
     }
