@@ -98,9 +98,9 @@ product of Zedtek Inc. PwrZTree is not affiliated with either.
 
 ## License
 
-[Zero-Clause BSD](LICENSE) (0BSD): use, copy, modify and distribute for
-any purpose, with or without fee; no conditions. The repository itself is
-private.
+[MIT](LICENSE), © 2026 Oscar Calvo: use, copy, modify and distribute
+freely, as long as the copyright notice goes with it. The repository
+itself is private.
 
 ## Documentation
 
