@@ -52,6 +52,12 @@ public enum TreeCommand
 
     /// <summary>Open the context menu on the cursor (Shift+F10, the right button).</summary>
     ContextMenu,
+
+    /// <summary>Hide or show the cursor's logged children, without releasing them (ZTW F6).</summary>
+    ToggleChildren,
+
+    /// <summary>Hide or show the cursor's logged grandchildren, without releasing them (ZTW F5).</summary>
+    ToggleGrandchildren,
 }
 
 /// <summary>A tree node event.</summary>
@@ -128,6 +134,8 @@ public sealed class TreeController
         [new KeyInput(KeyCode.Character, '-')] = TreeCommand.Release,
         [new KeyInput(KeyCode.Character, '_')] = TreeCommand.Release,
         [new KeyInput(KeyCode.F10, '\0', KeyModifiers.Shift)] = TreeCommand.ContextMenu,
+        [new KeyInput(KeyCode.F5)] = TreeCommand.ToggleGrandchildren,
+        [new KeyInput(KeyCode.F6)] = TreeCommand.ToggleChildren,
     };
 
     /// <summary>The tree's own commands for a node, each with its key, for a context menu.</summary>
@@ -219,6 +227,28 @@ public sealed class TreeController
                 else if (node.Children.Count > 0)
                 {
                     view.Model.SetCollapsed(node, !node.IsCollapsed);
+                }
+
+                return true;
+            case TreeCommand.ToggleChildren:
+                if (node.State == NodeState.Logged && node.Children.Count > 0)
+                {
+                    view.Model.SetCollapsed(node, !node.IsCollapsed);
+                }
+
+                return true;
+            case TreeCommand.ToggleGrandchildren:
+                // All of them one way: hidden while any is shown, else shown.
+                var parents = node.Children.Where(c => c.State == NodeState.Logged && c.Children.Count > 0).ToList();
+                var hide = parents.Any(c => !c.IsCollapsed);
+                foreach (var child in parents)
+                {
+                    view.Model.SetCollapsed(child, hide);
+                }
+
+                if (node.IsCollapsed && !hide)
+                {
+                    view.Model.SetCollapsed(node, false); // shown grandchildren need their parents shown
                 }
 
                 return true;

@@ -530,6 +530,30 @@ public class TreeControllerTests
     private static KeyInput Char(char c) => new(KeyCode.Character, c);
 
     [Fact]
+    public async Task F6_hides_and_shows_the_children_and_F5_the_grandchildren_without_releasing()
+    {
+        var (screen, view, _, _) = await Setup();
+        var root = view.Model.Root;
+        var archive = view.Model.Find("Z:/archive")!;
+        var everything = view.Model.Rows.Count;
+
+        screen.Dispatch(Key(KeyCode.F5));          // on the root: archive's 2024 and 2025 go
+        Assert.True(archive.IsCollapsed);
+        Assert.Equal(NodeState.Logged, archive.State);
+        Assert.Equal(TreeMarker.Collapsed, archive.Marker);
+        var grandchildren = 2;
+        Assert.Equal(everything - grandchildren, view.Model.Rows.Count);
+
+        screen.Dispatch(Key(KeyCode.F6));          // the root's children go
+        Assert.True(root.IsCollapsed);
+        Assert.Single(view.Model.Rows);
+
+        screen.Dispatch(Key(KeyCode.F6));
+        screen.Dispatch(Key(KeyCode.F5));          // and back
+        Assert.Equal(everything, view.Model.Rows.Count);
+    }
+
+    [Fact]
     public async Task Arrows_move_the_cursor_and_leave_the_tree_at_its_edge()
     {
         var (screen, view, _, files) = await Setup();

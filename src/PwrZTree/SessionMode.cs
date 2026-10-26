@@ -1521,6 +1521,13 @@ public sealed class SessionMode : IDisposable
             return true;
         }
 
+        if (key.Key == KeyCode.F3 && !control)
+        {
+            var oneLevel = (key.Modifiers & KeyModifiers.Shift) != 0;
+            Guarded("Refresh", () => RefreshAsync(inFiles: _screen.Focus.Focused == _fileView, oneLevel, relog: alt));
+            return true;
+        }
+
         if (key.Key != KeyCode.Character)
         {
             return false;
@@ -1619,6 +1626,55 @@ public sealed class SessionMode : IDisposable
             : $"{label}: {_files.Entries.Count:N0} items in {containers.Count:N0} folders{(tagsOnly ? ", tagged only" : "")}";
     }
 
+    // F3 (spec LOG-05): read again what is shown, without waiting for the
+    // live tree. In the tree, the cursor's folder's items and the branch's
+    // structure (Shift-F3: one level): new folders appear unlogged, logged
+    // ones keep their subtrees and tags. In the file window, the items
+    // listed. Alt-F3 is ZTW's re-log: the current folder's tags go too.
+    private async Task RefreshAsync(bool inFiles, bool oneLevel, bool relog)
+    {
+        if (relog && _files.State == FileListState.Loaded)
+        {
+            _files.SetTagged(_files.Entries, false); // ZTW: a re-logged folder's tags are lost
+        }
+
+        if (inFiles)
+        {
+            await _files.ReloadAsync();
+            _status = $"{(relog ? "re-logged" : "refreshed")}: {_files.Entries.Count:N0} items";
+            return;
+        }
+
+        var node = View.Cursor;
+        var model = _active!.Model;
+        var nodes = new List<TreeNode>();
+        void Collect(TreeNode n)
+        {
+            if (n.State == NodeState.Logged)
+            {
+                nodes.Add(n);
+                if (!oneLevel)
+                {
+                    foreach (var child in n.Children.ToList())
+                    {
+                        Collect(child);
+                    }
+                }
+            }
+        }
+
+        Collect(node);
+        _status = $"refreshing {node.Item.Name}: {nodes.Count:N0} folder{(nodes.Count == 1 ? "" : "s")}…";
+        var files = _files.Scope == FileScope.Folder ? _files.LoadAsync(node.Item.Path) : _files.ReloadAsync();
+        foreach (var each in nodes)
+        {
+            await model.RefreshAsync(each); // one after the other: the global space reads one at a time anyway
+        }
+
+        await files;
+        _status = $"{(relog ? "re-logged" : "refreshed")} {node.Item.Name}: {nodes.Count:N0} folder{(nodes.Count == 1 ? "" : "s")}";
+    }
+
     // The logged containers from `node` down (ZTW lists only what is logged; * logs a branch).
     private static List<string> LoggedBelow(TreeNode node)
     {
@@ -1683,6 +1739,7 @@ public sealed class SessionMode : IDisposable
                 ("Ctrl+C", "Copy the tagged items"), ("F / Ctrl+F", "Filespec / everything or the last one"),
                 ("Alt+S", "Sort"), ("Alt+F", "Display format"), ("B / S / G", "Branch, Showall, Global (Ctrl: tagged only)"),
                 ("x / X", "eXecute: the drive's console / another"), ("F12", "Back to the window running a program"),
+                ("F3 / Alt+F3", "Read the list again / and untag it"),
                 ("Enter / Esc", "Back to the tree"), ("Q", "Quit"),
             ]
             :
@@ -1694,6 +1751,8 @@ public sealed class SessionMode : IDisposable
                 ("Ctrl+F7 / F8 / F9", "Tag, untag, flip the branch"), ("Ctrl+C", "Copy the tagged items"),
                 ("F / Ctrl+F", "Filespec / everything or the last one"), ("Alt+S", "Sort"),
                 ("B / S / G", "Branch, Showall, Global (Ctrl: tagged only)"), ("x / X", "eXecute: the drive's console / another"),
+                ("F3 / Shift+F3", "Read the branch / one level again"), ("Alt+F3", "Re-log: the folder's tags go"),
+                ("F5 / F6", "Hide, show the grandchildren / children"),
                 ("Shift+F10", "The node's menu"), ("Q / Esc", "Quit"),
             ];
         var items = keys.Select(k => new MenuItem(k.What) { Detail = k.Key }).ToList();

@@ -516,9 +516,22 @@ Right, Next, Previous, Accept, **Back**), routed as `Navigate`:
   neighbours on both sides), and inside the tree the last column is
   reserved for the badge (`TreeView.BadgeColumns`): names, details and the
   bar stop before it, names cut with `…` by `TextCells.Truncate`.
+- **F5 / F6 (built 2026-10-26, `TreeCommand.ToggleGrandchildren` /
+  `ToggleChildren`):** hide or show the cursor's logged grandchildren /
+  children without releasing them (`·` marks a hidden level). F5 turns
+  them all one way: hidden while any is shown. In the Browse window too.
+- **F3 (built 2026-10-26, `SessionMode.RefreshAsync`; spec LOG-05):**
+  - **In the tree,** the cursor's folder's items and the branch's logged
+    structure are read again (`TreeModel.RefreshAsync` per logged node):
+    new folders appear unlogged; subtrees and tags stay. Shift-F3 reads
+    one level only.
+  - **In the file window,** what is listed is read again
+    (`FileListModel.ReloadAsync`: the same folder or scope).
+  - **Alt-F3** re-logs: the listed items' tags go first.
+  - Ctrl-F3 (continuous refresh) is not built: the live tree covers
+    PwrZTree's own jobs, and changes from outside wait for F3.
 - Not built yet:
   - fixed highlight mode (line 4);
-  - F5/F6 keys;
   - Ctrl-arrows, Shift-arrows, Ctrl-Backspace;
   - the scrollbar column;
   - inactive-highlight colours;

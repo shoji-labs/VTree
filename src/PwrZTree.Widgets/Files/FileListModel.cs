@@ -202,6 +202,14 @@ public sealed class FileListModel : IDisposable
     public event EventHandler? Changed;
 
     /// <summary>
+    /// Reads again what is listed (ZTW's F3 in the file window): the same
+    /// containers, scope and Tags-Only; tags are kept (they are the tag set's).
+    /// </summary>
+    public Task ReloadAsync() => _containers is { } containers ? LoadAsync(containers, Scope, TagsOnly) : Task.CompletedTask;
+
+    private IReadOnlyList<string>? _containers;
+
+    /// <summary>
     /// Lists <paramref name="container"/>. Resumes on the caller's context,
     /// so the UI thread mutates the model. A read cancelled by a later one
     /// changes nothing.
@@ -223,6 +231,7 @@ public sealed class FileListModel : IDisposable
         ArgumentNullException.ThrowIfNull(containers);
         _load?.Cancel();
         var load = _load = new CancellationTokenSource();
+        _containers = containers;
         Container = containers.Count > 0 ? containers[0] : null;
         Scope = scope;
         TagsOnly = tagsOnly;

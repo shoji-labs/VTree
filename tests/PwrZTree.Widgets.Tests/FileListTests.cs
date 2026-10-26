@@ -36,6 +36,24 @@ public class FileListTests
     private static string Row(Surface s, int row) => s.RowText(row).TrimEnd();
 
     [Fact]
+    public async Task Reloading_reads_the_same_containers_again()
+    {
+        var reads = new List<string>();
+        var listed = new List<FileEntry> { File("a.txt") };
+        var model = new FileListModel(new Source(container => { reads.Add(container); return listed.ToList(); }));
+        string[] containers = [@"Z:\one", @"Z:\two"];
+        await model.LoadAsync(containers, FileScope.Branch);
+        listed.Add(File("b.txt"));
+
+        await model.ReloadAsync();
+
+        Assert.Equal([.. containers, .. containers], reads);
+        Assert.Equal(FileScope.Branch, model.Scope);
+        var each = 2;
+        Assert.Equal(each * containers.Length, model.Entries.Count);
+    }
+
+    [Fact]
     public void Names_split_at_the_extension_and_dotfiles_have_none()
     {
         Assert.Equal(("notes", ".log"), (File("notes.log").Stem, File("notes.log").Extension));
