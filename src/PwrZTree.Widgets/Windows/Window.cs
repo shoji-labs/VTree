@@ -59,6 +59,9 @@ public sealed class Window : Element
     /// <summary>A short state on the right of the title bar (a counter, "running").</summary>
     public string Status { get; set; } = string.Empty;
 
+    /// <summary>The colours of <see cref="Status"/> (a program's progress: cyan, red, orange, green); null: the title bar's.</summary>
+    public Style? StatusStyle { get; set; }
+
     /// <summary>What the window shows, below its title bar.</summary>
     public Element Content
     {
@@ -140,7 +143,7 @@ public sealed class Window : Element
 
         if (status.Length > 0)
         {
-            canvas.Write(0, canvas.Width - TextCells.Width(status), status, bar);
+            canvas.Write(0, canvas.Width - TextCells.Width(status), status, StatusStyle ?? bar);
         }
     }
 

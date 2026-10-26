@@ -1978,13 +1978,11 @@ public sealed class SessionMode : IDisposable
                     return; // another console took the prompt, Esc on an empty line, or exit
                 }
 
-                window.State = ProgressState.Indeterminate;
-                window.IsFinished = false;
+                dc.CommandState = ProgressState.Indeterminate; // shown unless what runs reports its own (ShowPaneState)
                 takeover.Attach(hosted);
                 var (ok, pwd) = await dc.Space.InvokeAsync(s => (prompt.Run(line), s.Path.CurrentLocation.Path));
                 prompt.CopyLastHistoryTo(_session); // the user's Get-History has it too (rule 5)
-                window.State = ok ? ProgressState.Hidden : ProgressState.Error;
-                window.IsFinished = !ok;
+                dc.CommandState = ok ? ProgressState.Hidden : ProgressState.Error;
 
                 // The console's $PWD → the tree and the user's session (rule 4: both ways).
                 try
@@ -2338,6 +2336,49 @@ public sealed class SessionMode : IDisposable
         Region();
     }
 
+    // A pane's window says what runs in it (user: a program's "/rename Foo"
+    // must show in the window's title, "and also any progress indication and
+    // status text from any process like red/green/warning"): the title the
+    // program set (OSC 0/2), and the progress it reports (OSC 9;4: busy, a
+    // percent, red, orange) on the title bar's right, in its colour, and on
+    // its taskbar entry. When the program reports nothing: whether a
+    // program PwrZTree started still runs, or how the console's last command
+    // ended.
+    private static void ShowPaneState(PaneSession? pane, Window? window, DriveConsole? console)
+    {
+        if (pane is null || window is null)
+        {
+            return;
+        }
+
+        window.Title = pane.Pane.Title;
+        var reported = pane.Pane.Progress;
+        if (reported != ProgressState.Hidden)
+        {
+            window.State = reported;
+            window.Percent = reported is ProgressState.Normal or ProgressState.Error or ProgressState.Warning ? pane.Pane.ProgressPercent : null;
+            window.IsFinished = false;
+        }
+        else if (pane.IsRunning)
+        {
+            (window.State, window.Percent, window.IsFinished) = (ProgressState.Indeterminate, null, false);
+        }
+        else if (console is not null)
+        {
+            (window.State, window.Percent, window.IsFinished) = (console.CommandState, null, console.CommandState == ProgressState.Error);
+        }
+
+        (window.Status, window.StatusStyle) = window.State switch
+        {
+            ProgressState.Normal when window.Percent is 100 => ("done", Style.Colors(Color.BrightGreen, Color.Black)),
+            ProgressState.Normal when window.Percent is { } percent => ($"{percent}%", Style.Colors(Color.BrightCyan, Color.Black)),
+            ProgressState.Indeterminate => ("working", Style.Colors(Color.BrightCyan, Color.Black)),
+            ProgressState.Error => (window.Percent is { } p ? $"failed · {p}%" : "failed", Style.Colors(Color.BrightRed, Color.Black)),
+            ProgressState.Warning => (window.Percent is { } p ? $"warning · {p}%" : "warning", Style.Colors(Color.BrightYellow, Color.Black)),
+            _ => (string.Empty, (Style?)null),
+        };
+    }
+
     private static bool InWindow(Element element)
     {
         for (var at = element.Parent; at is not null; at = at.Parent)
@@ -2388,19 +2429,12 @@ public sealed class SessionMode : IDisposable
             + (_files.Entries.Count > 0 ? $"{sort} {(taggedHere > 0 ? taggedHere + " " : "")}{_fileView.Cursor + 1}/{_files.Entries.Count}" : sort);
         _treeWindow.Status = _expanded ? filesStatus : $"{treeView.CursorIndex + 1}/{active.Model.Rows.Count} · {filesStatus}";
         _desktop.TaskBar.Right = DateTime.Now.ToString("ddd h:mm tt", CultureInfo.InvariantCulture);
-        foreach (var (paneSession, window) in AllConsoles().Select(c => (c.Pane, c.Window)).Append((_editing, _editWindow)))
+        foreach (var console in AllConsoles())
         {
-            if (paneSession is not null && window is not null)
-            {
-                window.Title = paneSession.Pane.Title;
-                if (paneSession.IsRunning)
-                {
-                    window.State = paneSession.Pane.Progress is ProgressState.Hidden ? ProgressState.Indeterminate : paneSession.Pane.Progress;
-                    window.Percent = paneSession.Pane.Progress is ProgressState.Normal ? paneSession.Pane.ProgressPercent : null;
-                    window.IsFinished = false;
-                }
-            }
+            ShowPaneState(console.Pane, console.Window, console);
         }
+
+        ShowPaneState(_editing, _editWindow, null);
 
         // The menu lists the commands that work, and nothing else.
         // The latest item operation speaks on the status line: the cmdlet's
@@ -2530,6 +2564,8 @@ public sealed class SessionMode : IDisposable
         public PromptLine? Prompt { get; set; } // the line it runs, for Ctrl-C
 
         public HostedConsole? Hosted { get; set; } // its own pseudo console, when the process takes its console over
+
+        public ProgressState CommandState { get; set; } // its command: running (busy), failed (red), or nothing
 
         public List<KeyInput> TypedAhead { get; } = []; // keys typed into it while idle
 

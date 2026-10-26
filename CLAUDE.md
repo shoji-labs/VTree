@@ -1717,6 +1717,16 @@ be its own process in pwsh", like the Pwsh MCP server).
   alternate scroll, which Windows Terminal does too); nothing at a prompt
   on the main screen (scrolling back through a console's output is not
   built).
+- **A program's title and progress show on its window** (user: claude's
+  `/rename Foo` "must show in the window title, and also any progress
+  indication and status text from any process like red/green/warning"):
+  ConPTY passes both through (measured: a title set with the console API
+  and OSC 9;4 reached the pane). `ShowPaneState`: the title (OSC 0/2) is
+  the window's; the reported progress, else a running program, else the
+  console's last command (`DriveConsole.CommandState`), is its taskbar
+  light and bar, and the title bar's right side says it in its colour
+  (`Window.StatusStyle`): `62%` cyan, `working`, `done` green at 100,
+  `failed` red, `warning` yellow. `docs/design/console-title-progress.png`.
 - **The command menu collapses when the Directory window does not have
   the focus** (user: "it does nothing but steal precious real state"):
   computed each frame; shown for the tree, the files, or a focus outside
