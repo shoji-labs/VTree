@@ -35,6 +35,7 @@ public sealed class ConsoleSpace : IDisposable
     private readonly PSPowerShell _pump;
     private readonly IAsyncResult _pumping;
     private int _threadId;
+    private int _disposed;
     private volatile bool _busy;
 
     private ConsoleSpace(PSHost? host, string location, InitialSessionState? state)
@@ -188,6 +189,11 @@ public sealed class ConsoleSpace : IDisposable
     /// <inheritdoc/>
     public void Dispose()
     {
+        if (Interlocked.Exchange(ref _disposed, 1) == 1)
+        {
+            return;
+        }
+
         _work.CompleteAdding();
         if (!_pumping.AsyncWaitHandle.WaitOne(TimeSpan.FromSeconds(2)))
         {

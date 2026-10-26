@@ -665,10 +665,22 @@ Starship, posh-git, hand-written). Measured with the real profile
   visits (zoxide and similar) would log every row PwrZTree decorates.
 - `Push-Location -LiteralPath`, and `Pop-Location` in `finally`, so a
   throwing prompt cannot leave the session elsewhere.
-- **It runs on the UI thread** (the `prompt` function belongs to the
-  user's runspace), at 50–120 ms each: one folder per idle frame, only
-  visible rows, cached per folder, invalidated by "Live views" changes.
-  Never in the background: the function is bound to the user's session.
+- **It runs off the UI thread** (fixed 2026-10-26; user: "the integration
+  with ohmyposh is happening in the main/ui thread and is blocking it, this
+  needs to move off thread"). The first design ran the user's own `prompt`
+  on the UI thread, since the function is bound to the user's session, and
+  each folder froze the UI for 50–120 ms. Now `FolderPrompts` renders in a
+  `ConsoleSpace` of its own: a runspace on its own thread that loads the
+  user's profiles, as an eXecute console does, so its `prompt` is theirs
+  (measured: profile and first prompt 575 ms, then about 116 ms a folder).
+  Before each render the folder's drive is mirrored into it
+  (`ConsoleSpace.Mirror`). Without that, a `New-PSDrive` drive such as the
+  demo's `Demo:` failed with no decoration. The UI thread only queues
+  folders and keeps the cache; one render runs at a time, and `Rendered`
+  draws again. Only visible rows are rendered, cached per folder and
+  invalidated by "Live views" changes. A `prompt` defined at the prompt
+  rather than in a profile is not seen; with `-NoProfile` the space has
+  pwsh's own prompt, which decorates nothing.
 - **Capture everything it emits.** A prompt returns a string, but
   hand-written ones often `Write-Host` (the information stream): call it
   with `6>&1` so nothing reaches the screen, and collect both.
@@ -1242,7 +1254,8 @@ Terminal, and tests enforce both directions.
 - `FolderPrompts` (module): `Render(path)` (pushd/prompt/popd, hooks
   suspended, `$LASTEXITCODE` restored, `Write-Host` captured with line
   breaks); `DecorationFor(node)` only reads the cache and queues the node and
-  its parent; `RenderNext()` renders one per idle frame; `Invalidate(node)`
+  its parent; `RenderNext()` starts the next render in the prompts' space,
+  off the UI thread (see above); `Invalidate(node)`
   drops it and its ancestors (the demo calls it on `LiveTree.Refreshed`).
 - **What differs, decided in the slice:** a folder shows the segments of
   its prompt that are **not in its parent's prompt**, minus the path (the

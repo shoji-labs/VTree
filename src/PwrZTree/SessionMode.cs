@@ -212,9 +212,12 @@ public sealed class SessionMode : IDisposable
         _desktop.CloseRequested += OnCloseRequested;
         _desktop.Restored += OnRestored;
 
-        // Folder decorations from the user's prompt, for every logged tree.
-        _prompts = new FolderPrompts(session);
+        // Folder decorations from the user's prompt, for every logged tree,
+        // rendered off the UI thread in a space that loaded the user's
+        // profiles (their prompt: oh-my-posh's...); a frame follows each.
+        _prompts = new FolderPrompts(session, () => ConsoleSpace.Start(session, tags: null, _options.LoadProfile));
         _prompts.Failed += (s, e) => _status = $"prompt failed in {e.Path}: {e.Error.Message}";
+        _prompts.Rendered += (s, e) => _ui.Post(() => { });
 
         _screen.Navigate += OnNavigate;
         _screen.KeyPressed += OnCommandKey;
@@ -292,6 +295,7 @@ public sealed class SessionMode : IDisposable
         }
 
         _promptInput?.Dispose();
+        _prompts.Dispose();
         DisposeViewed();
         foreach (var drive in _drives)
         {
@@ -2727,11 +2731,8 @@ public sealed class SessionMode : IDisposable
             Region();
         }
 
-        // One prompt per idle frame (50-120 ms each), then come back.
-        if (_prompts.RenderNext())
-        {
-            _ui.Post(() => { });
-        }
+        // The next folder's prompt, off this thread (Rendered draws again).
+        _prompts.RenderNext();
     }
 
     // A logged drive (ZTW Log): the PSDriveInfo it is about, and its own

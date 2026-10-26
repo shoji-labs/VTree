@@ -13,21 +13,30 @@ namespace PwrZTree;
 /// </summary>
 /// <remarks>
 /// <para>
-/// A prompt is rendered with <c>Push-Location</c>, <c>prompt</c>,
-/// <c>Pop-Location</c> in the user's runspace, so it must run on its pipeline
-/// thread (the UI thread). <c>LocationChangedAction</c> is suspended
-/// meanwhile, so location hooks (zoxide and similar) do not record every row,
-/// and <c>$LASTEXITCODE</c> is put back. Everything the prompt emits is
-/// captured (<c>6&gt;&amp;1</c> for <c>Write-Host</c> prompts); nothing
-/// reaches the screen.
+/// Prompts are rendered **off the UI thread** (user, 2026-10-26: "the
+/// integration with ohmyposh is happening in the main/ui thread and is
+/// blocking it"), in a <see cref="ConsoleSpace"/> of their own: a runspace
+/// on its own thread that loaded the user's profiles, so its
+/// <c>prompt</c> is theirs (oh-my-posh's, Starship's...). A prompt
+/// function defined at the prompt and not in a profile is not there. A
+/// prompt is rendered with <c>Push-Location</c>, <c>prompt</c>,
+/// <c>Pop-Location</c> in that space; <c>LocationChangedAction</c> is
+/// suspended meanwhile, so location hooks (zoxide and similar) do not
+/// record every row, and <c>$LASTEXITCODE</c> is put back. Everything the
+/// prompt emits is captured (<c>6&gt;&amp;1</c> for <c>Write-Host</c>
+/// prompts); nothing reaches the screen. The user's session is never touched.
 /// </para>
 /// <para>
-/// Rendering takes 50 to 120 ms, so it is never done while drawing:
-/// <see cref="DecorationFor"/> answers from the cache and queues what is
-/// missing, and the host calls <see cref="RenderNext"/> once per idle frame.
+/// Rendering takes 50 to 120 ms (oh-my-posh starts a process), one folder at
+/// a time: <see cref="DecorationFor"/> answers from the cache and queues
+/// what is missing, the host calls <see cref="RenderNext"/> after each frame,
+/// which starts the next render when none is running, and
+/// <see cref="Rendered"/> says when one arrived (on the caller's context:
+/// the UI thread), so the host draws again. The queue and the cache belong
+/// to the UI thread.
 /// </para>
 /// </remarks>
-public sealed class FolderPrompts
+public sealed class FolderPrompts : IDisposable
 {
     // In a scope of its own: InvokeScript with a session state dot-sources,
     // which left $Path, $text, $out... in the user's scope.
@@ -60,21 +69,39 @@ public sealed class FolderPrompts
         } @args
         """;
 
-    private readonly SessionState _session;
-    private readonly ScriptBlock _render = ScriptBlock.Create(RenderScript);
+    private readonly SessionState _user;
+    private readonly Func<ConsoleSpace> _start;
     private readonly Dictionary<string, ForeignText> _prompts = new(LiveTree.PathComparer);
     private readonly List<string> _queue = [];
     private readonly HashSet<string> _queued = new(LiveTree.PathComparer);
+    private ConsoleSpace? _space;
+    private bool _rendering;
 
-    /// <summary>Decorations from the prompt of <paramref name="session"/> (the user's).</summary>
-    public FolderPrompts(SessionState session) =>
-        _session = session ?? throw new ArgumentNullException(nameof(session));
+    /// <summary>
+    /// Decorations from the prompt of the space <paramref name="start"/>
+    /// makes, when the first folder is rendered (in the session:
+    /// <see cref="ConsoleSpace.Start"/> with the user's profiles, called on
+    /// the user's pipeline thread), for folders of <paramref name="user"/>'s
+    /// drives: each is mirrored into the space before its first render (a
+    /// drive made with <c>New-PSDrive</c> is not there otherwise).
+    /// </summary>
+    public FolderPrompts(SessionState user, Func<ConsoleSpace> start)
+    {
+        _user = user ?? throw new ArgumentNullException(nameof(user));
+        _start = start ?? throw new ArgumentNullException(nameof(start));
+    }
 
     /// <summary>Folders waiting to be rendered.</summary>
     public int Pending => _queue.Count;
 
+    /// <summary>A folder's prompt is being rendered now.</summary>
+    public bool IsRendering => _rendering;
+
     /// <summary>A prompt failed in a folder (shown as no decoration).</summary>
     public event EventHandler<LocationSyncFailedEventArgs>? Failed;
+
+    /// <summary>A folder's prompt arrived (on the context <see cref="RenderNext"/> was called on): draw again.</summary>
+    public event EventHandler? Rendered;
 
     /// <summary>
     /// The decoration of <paramref name="node"/>: what its prompt shows that
@@ -100,10 +127,13 @@ public sealed class FolderPrompts
         return difference.IsBlank ? null : difference;
     }
 
-    /// <summary>Renders the oldest queued folder; false when there was none.</summary>
+    /// <summary>
+    /// Starts rendering the oldest queued folder in the prompts' space, unless
+    /// one is rendering; false when nothing started. Never waits.
+    /// </summary>
     public bool RenderNext()
     {
-        if (_queue.Count == 0)
+        if (_rendering || _queue.Count == 0)
         {
             return false;
         }
@@ -111,8 +141,40 @@ public sealed class FolderPrompts
         var path = _queue[0];
         _queue.RemoveAt(0);
         _queued.Remove(path);
-        _prompts[path] = Render(path);
+        _rendering = true;
+        _ = StoreAsync(path);
         return true;
+    }
+
+    /// <summary>Renders every queued folder, one after the other (for tests and screenshots).</summary>
+    public async Task RenderPendingAsync()
+    {
+        while (_queue.Count > 0 || _rendering)
+        {
+            if (!RenderNext())
+            {
+                await Task.Yield();
+            }
+
+            while (_rendering)
+            {
+                await Task.Delay(TimeSpan.FromMilliseconds(5));
+            }
+        }
+    }
+
+    // Resumes on the caller's context (the UI thread), which owns the cache.
+    private async Task StoreAsync(string path)
+    {
+        var (text, error) = await RenderAsync(path);
+        _rendering = false;
+        if (error is not null)
+        {
+            Failed?.Invoke(this, new LocationSyncFailedEventArgs(path, error));
+        }
+
+        _prompts[path] = text;
+        Rendered?.Invoke(this, EventArgs.Empty);
     }
 
     /// <summary>Forgets <paramref name="node"/>'s prompt and its ancestors' (a change inside a repository changes the root's state).</summary>
@@ -130,22 +192,32 @@ public sealed class FolderPrompts
 
     /// <summary>
     /// The prompt rendered in <paramref name="path"/>, reduced to its first
-    /// line of text and colours. Must run on the user's pipeline thread.
+    /// line of text and colours, or empty and why it failed. Runs in the
+    /// prompts' space (started on the first call, on the caller's thread:
+    /// the user's pipeline thread); the caller's thread only awaits.
     /// </summary>
-    public ForeignText Render(string path)
+    public Task<(ForeignText Text, RuntimeException? Error)> RenderAsync(string path)
     {
         ArgumentNullException.ThrowIfNull(path);
-        try
+        _space ??= _start();
+        var drive = DriveSpec.Of(_user, path); // on the user's thread, before the space runs
+        return _space.InvokeAsync(session =>
         {
-            var output = _session.InvokeCommand.InvokeScript(_session, _render, path);
-            return ForeignText.FromVt(string.Concat(output.Select(o => o?.BaseObject as string ?? o?.ToString())));
-        }
-        catch (RuntimeException ex)
-        {
-            Failed?.Invoke(this, new LocationSyncFailedEventArgs(path, ex));
-            return ForeignText.Empty;
-        }
+            try
+            {
+                ConsoleSpace.Mirror(session, drive);
+                var output = session.InvokeCommand.InvokeScript(session, ScriptBlock.Create(RenderScript), path);
+                return (ForeignText.FromVt(string.Concat(output.Select(o => o?.BaseObject as string ?? o?.ToString()))), (RuntimeException?)null);
+            }
+            catch (RuntimeException ex)
+            {
+                return (ForeignText.Empty, ex);
+            }
+        });
     }
+
+    /// <summary>Closes the prompts' space.</summary>
+    public void Dispose() => _space?.Dispose();
 
     /// <summary>
     /// The segments of <paramref name="folder"/>'s prompt that are not in
