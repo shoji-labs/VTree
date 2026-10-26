@@ -210,7 +210,9 @@ public sealed class FileListView : Element
         {
             var (text, style) = Model.State switch
             {
+                FileListState.Loading when Model.Reading.Of > 1 => ($"Reading {Model.Reading.Done:N0} of {Model.Reading.Of:N0} folders…", Colors.Message),
                 FileListState.Loading => ("Reading…", Colors.Message),
+                FileListState.Loaded when Model.TotalCount > 0 => ($"No items match {Model.Spec.Text}{(Model.TagsOnly ? " and are tagged" : "")}", Colors.Message),
                 FileListState.Failed => (Model.Error?.Message ?? "Failed", Colors.Error),
                 FileListState.None => ("Not logged", Colors.Message),
                 _ => ("No files", Colors.Message),
@@ -375,7 +377,8 @@ public sealed class FileListView : Element
 /// move down, <c>I</c> flips its tag (ZTW asks "tags or filespec?" first;
 /// there is no filespec to invert yet), Ctrl-T / Ctrl-U tag or untag every
 /// listed item, Ctrl-I flips them all. Terminals send Ctrl-I as Tab unless
-/// they encode modified keys, so Ctrl-I usually arrives as Tab.
+/// they encode modified keys, so Ctrl-I usually arrives as Tab: Alt+I flips
+/// them all too, everywhere.
 /// </remarks>
 public sealed class FileListController
 {
@@ -410,6 +413,7 @@ public sealed class FileListController
         [new KeyInput(KeyCode.Character, 't', KeyModifiers.Control)] = v => v.Model.SetTagged(v.Model.Entries, tagged: true),
         [new KeyInput(KeyCode.Character, 'u', KeyModifiers.Control)] = v => v.Model.SetTagged(v.Model.Entries, tagged: false),
         [new KeyInput(KeyCode.Character, 'i', KeyModifiers.Control)] = v => v.Model.InvertTags(v.Model.Entries),
+        [new KeyInput(KeyCode.Character, 'i', KeyModifiers.Alt)] = v => v.Model.InvertTags(v.Model.Entries), // Ctrl-I is Tab on the wire
     };
 
     // T / U: the current item, then the next one, so the key can be held down the list.

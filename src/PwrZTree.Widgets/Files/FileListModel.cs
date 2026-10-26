@@ -78,6 +78,37 @@ public enum FileSort
 
     /// <summary>The provider's order.</summary>
     Unsorted,
+
+    /// <summary>Time of day, then date, then name.</summary>
+    Time,
+
+    /// <summary>The length of the name, then the name.</summary>
+    Length,
+
+    /// <summary>The name with its leading digits and punctuation skipped.</summary>
+    Alpha,
+
+    /// <summary>Runs of digits compared as numbers (<c>file2</c> before <c>file10</c>).</summary>
+    Number,
+
+    /// <summary>The number after any leading non-digits, then the name.</summary>
+    Value,
+}
+
+/// <summary>What a file window lists (ZTW's file window modes).</summary>
+public enum FileScope
+{
+    /// <summary>One container's items.</summary>
+    Folder,
+
+    /// <summary>Branch: the container and every logged one below it.</summary>
+    Branch,
+
+    /// <summary>Showall: every logged container of the drive.</summary>
+    Showall,
+
+    /// <summary>Global: every logged container of every logged drive.</summary>
+    Global,
 }
 
 /// <summary>
@@ -95,8 +126,26 @@ public sealed class FileListModel : IDisposable
     /// <summary>A model reading through <paramref name="source"/>.</summary>
     public FileListModel(IFileSource source) => _source = source ?? throw new ArgumentNullException(nameof(source));
 
-    /// <summary>The container listed, or null.</summary>
+    /// <summary>The container listed, or null (for several: the first, where the list was asked for).</summary>
     public string? Container { get; private set; }
+
+    /// <summary>What is listed: one container, or a branch, a drive, every drive.</summary>
+    public FileScope Scope { get; private set; }
+
+    /// <summary>While several containers are read: how many are done, of how many.</summary>
+    public (int Done, int Of) Reading { get; private set; }
+
+    /// <summary>Which items are listed (<see cref="FileSpec.All"/>: all).</summary>
+    public FileSpec Spec { get; private set; } = FileSpec.All;
+
+    /// <summary>Only the tagged items are listed (ZTW's Tags-Only mode).</summary>
+    public bool TagsOnly { get; private set; }
+
+    /// <summary>All the items read, before the filespec: their count (ZTW's Total).</summary>
+    public int TotalCount => _unsorted.Count;
+
+    /// <summary>All the items read: their bytes.</summary>
+    public long TotalBytes => _unsorted.Sum(e => e.Length ?? 0);
 
     /// <summary>The state of <see cref="Entries"/>.</summary>
     public FileListState State { get; private set; }
@@ -104,7 +153,7 @@ public sealed class FileListModel : IDisposable
     /// <summary>Why the last read failed.</summary>
     public Exception? Error { get; private set; }
 
-    /// <summary>The items, sorted.</summary>
+    /// <summary>The items that pass the filespec (and Tags-Only), sorted.</summary>
     public IReadOnlyList<FileEntry> Entries { get; private set; } = [];
 
     /// <summary>The sort key.</summary>
@@ -157,24 +206,49 @@ public sealed class FileListModel : IDisposable
     /// so the UI thread mutates the model. A read cancelled by a later one
     /// changes nothing.
     /// </summary>
-    public async Task LoadAsync(string container)
+    public Task LoadAsync(string container)
     {
         ArgumentNullException.ThrowIfNull(container);
+        return LoadAsync([container], FileScope.Folder);
+    }
+
+    /// <summary>
+    /// Lists the items of every container in <paramref name="containers"/>
+    /// together (Branch, Showall, Global), read one after the other; the
+    /// first one is where the list was asked for. Tags-Only ends with a new
+    /// list unless <paramref name="tagsOnly"/>.
+    /// </summary>
+    public async Task LoadAsync(IReadOnlyList<string> containers, FileScope scope, bool tagsOnly = false)
+    {
+        ArgumentNullException.ThrowIfNull(containers);
         _load?.Cancel();
         var load = _load = new CancellationTokenSource();
-        Container = container;
+        Container = containers.Count > 0 ? containers[0] : null;
+        Scope = scope;
+        TagsOnly = tagsOnly;
         State = FileListState.Loading;
+        Reading = (0, containers.Count);
         Error = null;
         Changed?.Invoke(this, EventArgs.Empty);
         try
         {
-            var entries = await _source.GetFilesAsync(container, load.Token);
-            if (load.IsCancellationRequested)
+            var all = new List<FileEntry>();
+            foreach (var container in containers)
             {
-                return;
+                all.AddRange(await _source.GetFilesAsync(container, load.Token));
+                if (load.IsCancellationRequested)
+                {
+                    return;
+                }
+
+                Reading = (Reading.Done + 1, containers.Count);
+                if (containers.Count > 1)
+                {
+                    Changed?.Invoke(this, EventArgs.Empty); // "Reading 3 of 40 folders"
+                }
             }
 
-            _unsorted = [.. entries];
+            _unsorted = all;
             State = FileListState.Loaded;
             Arrange();
         }
@@ -220,19 +294,40 @@ public sealed class FileListModel : IDisposable
         Arrange();
     }
 
+    /// <summary>Lists only the items that pass <paramref name="spec"/> (ZTW F).</summary>
+    public void SetSpec(FileSpec spec)
+    {
+        Spec = spec ?? throw new ArgumentNullException(nameof(spec));
+        Arrange();
+    }
+
+    /// <summary>Lists only the tagged items, or all again (ZTW's Tags-Only).</summary>
+    public void SetTagsOnly(bool tagsOnly)
+    {
+        TagsOnly = tagsOnly;
+        Arrange();
+    }
+
     private void Arrange()
     {
-        IEnumerable<FileEntry> sorted = _unsorted;
+        var listed = _unsorted.Where(Spec.IsMatch).Where(e => !TagsOnly || IsTagged(e)).ToList();
+        IEnumerable<FileEntry> sorted = listed;
         var names = StringComparer.CurrentCultureIgnoreCase;
         if (Sort != FileSort.Unsorted)
         {
-            sorted = Sort switch
+            var ordered = Sort switch
             {
-                FileSort.Extension => _unsorted.OrderBy(e => e.Extension, names).ThenBy(e => e.Stem, names),
-                FileSort.Date => _unsorted.OrderBy(e => e.Modified ?? DateTime.MinValue).ThenBy(e => e.Name, names),
-                FileSort.Size => _unsorted.OrderBy(e => e.Length ?? -1).ThenBy(e => e.Name, names),
-                _ => _unsorted.OrderBy(e => e.Stem, names).ThenBy(e => e.Extension, names),
+                FileSort.Extension => listed.OrderBy(e => e.Extension, names).ThenBy(e => e.Stem, names),
+                FileSort.Date => listed.OrderBy(e => e.Modified ?? DateTime.MinValue).ThenBy(e => e.Name, names),
+                FileSort.Time => listed.OrderBy(e => e.Modified?.TimeOfDay ?? TimeSpan.Zero).ThenBy(e => e.Modified ?? DateTime.MinValue).ThenBy(e => e.Name, names),
+                FileSort.Size => listed.OrderBy(e => e.Length ?? -1).ThenBy(e => e.Name, names),
+                FileSort.Length => listed.OrderBy(e => e.Name.Length).ThenBy(e => e.Name, names),
+                FileSort.Alpha => listed.OrderBy(e => FromFirstLetter(e.Name), names).ThenBy(e => e.Name, names),
+                FileSort.Number => listed.OrderBy(e => e.Name, NaturalOrder.Instance),
+                FileSort.Value => listed.OrderBy(e => NaturalOrder.LeadingNumber(e.Name)).ThenBy(e => e.Name, names),
+                _ => listed.OrderBy(e => e.Stem, names).ThenBy(e => e.Extension, names),
             };
+            sorted = ordered.ThenBy(e => e.Path, names); // the same name in several folders: by its path
             if (Descending)
             {
                 sorted = sorted.Reverse();
@@ -241,5 +336,95 @@ public sealed class FileListModel : IDisposable
 
         Entries = [.. sorted];
         Changed?.Invoke(this, EventArgs.Empty);
+    }
+
+    // ZTW's Alpha sort: leading digits and punctuation skipped.
+    private static string FromFirstLetter(string name)
+    {
+        var first = 0;
+        while (first < name.Length && !char.IsLetter(name[first]))
+        {
+            first++;
+        }
+
+        return name[first..];
+    }
+}
+
+/// <summary>Names compared with their runs of digits as numbers: <c>file2</c> before <c>file10</c> (ZTW's nuMber sort).</summary>
+public sealed class NaturalOrder : IComparer<string>
+{
+    /// <summary>The comparer.</summary>
+    public static NaturalOrder Instance { get; } = new();
+
+    /// <summary>The number after any leading non-digits (ZTW's Value sort); items without one come last.</summary>
+    public static decimal LeadingNumber(string name)
+    {
+        ArgumentNullException.ThrowIfNull(name);
+        var start = 0;
+        while (start < name.Length && !char.IsAsciiDigit(name[start]))
+        {
+            start++;
+        }
+
+        var end = start;
+        while (end < name.Length && (char.IsAsciiDigit(name[end]) || (name[end] == '.' && end + 1 < name.Length && char.IsAsciiDigit(name[end + 1]))))
+        {
+            end++;
+        }
+
+        return end > start && decimal.TryParse(name[start..end], System.Globalization.NumberStyles.AllowDecimalPoint, System.Globalization.CultureInfo.InvariantCulture, out var value) ? value : decimal.MaxValue;
+    }
+
+    /// <inheritdoc/>
+    public int Compare(string? x, string? y)
+    {
+        if (x is null || y is null)
+        {
+            return x is null ? (y is null ? 0 : -1) : 1;
+        }
+
+        int i = 0, j = 0;
+        while (i < x.Length && j < y.Length)
+        {
+            if (char.IsAsciiDigit(x[i]) && char.IsAsciiDigit(y[j]))
+            {
+                var (a, b) = (Run(x, ref i), Run(y, ref j));
+                var byValue = a.TrimStart('0').Length.CompareTo(b.TrimStart('0').Length);
+                if (byValue == 0)
+                {
+                    byValue = string.CompareOrdinal(a.TrimStart('0'), b.TrimStart('0'));
+                }
+
+                if (byValue != 0)
+                {
+                    return byValue;
+                }
+
+                continue;
+            }
+
+            var byChar = char.ToUpperInvariant(x[i]).CompareTo(char.ToUpperInvariant(y[j]));
+            if (byChar != 0)
+            {
+                return byChar;
+            }
+
+            i++;
+            j++;
+        }
+
+        return (x.Length - i).CompareTo(y.Length - j);
+    }
+
+    private static string Run(string text, ref int at)
+    {
+        var start = at;
+        while (at < text.Length && char.IsAsciiDigit(text[at]))
+        {
+            at++;
+        }
+
+        return text[start..at];
     }
 }

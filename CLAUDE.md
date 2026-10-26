@@ -1561,6 +1561,45 @@ so design taking this into consideration".
   browse, copying a folder from the tree, the tree badge's percent for
   operations that only count items.
 
+## What the file window lists: filespec, sort, scopes (built 2026-10-25)
+
+User: "implement the must have" (docs/roadmap-1.0.md).
+- **`FileSpec`** (Widgets) is spec §1.4 in full: names by name part and
+  extension (wildcards never cross the dot; trailing `?` is one or none;
+  `[a-j]`, `◄a-j►`, `[!…]`; `*?` rejected), dates (M-D-Y, `yyyy-mm-dd`,
+  `TODAY-n`) and sizes (`s` bytes, K/M/G), negatives, the range rule,
+  labels. **A pattern ending in `*` without a dot takes any extension**
+  (ZTW's optional rule, on by default), so `*` alone is everything, as a
+  PowerShell user expects; the default spec is shown as `*`.
+- `F` asks for it (PowerShell history, no completion; empty: everything),
+  Ctrl-F switches between everything and the last one. The panel's `FILE`
+  line shows it, and with a filter its statistics become Total (read) and
+  Matching (listed); the window status shows `-` (ZTW's filter indicator)
+  and `♦` for tagged only.
+- **Alt-S**: N E D T S L A M V U (`NaturalOrder` for nuMber and Value),
+  O reverses; the path breaks ties, so one name in several folders keeps
+  an order.
+- **B / S / G** list every *logged* container of the branch, the drive,
+  every logged drive (`FileListModel.LoadAsync(containers, scope)`, read
+  one after the other, "Reading 3 of 40 folders…"), in the expanded file
+  window; Esc brings the folder back. Ctrl- lists only tagged items. The
+  live tree reloads a folder list only, never a scope.
+- **Tree tagging**: Ctrl-T / Ctrl-U the drive, Ctrl-F7 / F8 / F9 the
+  branch, `I` the folder: the items the filespec lists, read off the UI
+  thread.
+- **Jobs entry** on the taskbar: the user's `Get-Job` (read once a second
+  on the UI thread: there is no event for a new job), each with its light;
+  finished jobs stay until acknowledged (choosing one, or "Acknowledge the
+  finished jobs"). Jobs seen running feed the terminal's indicator with
+  the item operations.
+- F1 lists the keys of the window in focus; Alt+I inverts the list (Ctrl-I
+  is Tab on the wire).
+- Verified through wmux: `*.log,*.md` (3 of 12), the sort menu, Showall
+  (131 items in 60 folders), Ctrl-T on the drive then Ctrl-G (tagged
+  only), F1, the Jobs entry and its acknowledgement. **Ctrl-S paused the
+  console's output** (XOFF) in a ConPTY session, and Ctrl-B is wmux's
+  prefix: neither reaches PwrZTree there.
+
 ## Edit (`E`): `ef` in the session, the editor in a pane (built 2026-10-16)
 
 User: "implement the E command, use `ef` as the cmdlet command for edit that

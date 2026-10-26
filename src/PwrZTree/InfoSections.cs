@@ -67,12 +67,25 @@ public sealed class InfoSections
         {
             if (file is not null)
             {
-                lines.Add(InfoLine.Text("FOLDER Statistics"));
+                lines.Add(InfoLine.Text($"{files.Scope.ToString().ToUpperInvariant()} Statistics")); // FOLDER, BRANCH, SHOWALL, GLOBAL
             }
 
-            lines.Add(InfoLine.Heading(file is null ? "Current Folder" : "Logged"));
-            lines.Add(new InfoLine("Files", Number(files.Entries.Count)));
-            lines.Add(new InfoLine("Bytes", Number(files.Bytes)));
+            if (files.Spec.IsAll && !files.TagsOnly)
+            {
+                lines.Add(InfoLine.Heading(file is null ? "Current Folder" : "Logged"));
+                lines.Add(new InfoLine("Files", Number(files.Entries.Count)));
+                lines.Add(new InfoLine("Bytes", Number(files.Bytes)));
+            }
+            else
+            {
+                // A filter: ZTW's Total (everything read) and Matching (listed).
+                lines.Add(InfoLine.Heading("Total"));
+                lines.Add(new InfoLine("Files", Number(files.TotalCount)));
+                lines.Add(new InfoLine("Bytes", Number(files.TotalBytes)));
+                lines.Add(InfoLine.Heading("Matching"));
+                lines.Add(new InfoLine("Files", Number(files.Entries.Count)));
+                lines.Add(new InfoLine("Bytes", Number(files.Bytes)));
+            }
             lines.Add(InfoLine.Heading("Tagged"));
             lines.Add(new InfoLine("Files", Number(files.TaggedCount)));
             lines.Add(new InfoLine("Bytes", Number(files.TaggedBytes)));

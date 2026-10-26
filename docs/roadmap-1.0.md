@@ -23,26 +23,29 @@ only**; Gallery publishing is delayed. Spec references are to
 
 ## Must have for 1.0
 
-- [ ] **Filespec** (`F`, Ctrl-F toggle): the grammar in spec 01 §1.4, shown
+- [x] **Filespec** (`F`, Ctrl-F toggle): the grammar in spec 01 §1.4, shown
       in the panel's `FILE` line and applied to the file window and the
-      statistics.
-- [ ] **Branch, Showall, Global** (`B`, `S`, `G`, and Ctrl- for tags
-      only): files from a branch, a drive, all logged drives in one list
-      (spec 02 DN-02, DN-17, DN-07).
-- [ ] **Sort** (Alt-S, then a letter: name, extension, date, size,
-      unsorted; spec 01 §1.2.4). The model sorts already; the key and its
-      menu are missing.
-- [ ] **Tag commands in the tree**: Ctrl-T/Ctrl-U (drive), Ctrl-F7/F8/F9
-      (branch), `I` invert; tag by filespec.
-- [ ] **Jobs are visible**: the jobs strip and the console's progress
-      indicator (OSC 9;4); a failed job stays red until acknowledged, its
-      errors reachable (CLAUDE.md, "Nothing happens silently").
-- [ ] **Help** (F1): the keys of the window in focus, from the keymap.
-- [ ] **Ctrl-I is Tab on the wire**: pick another default for "invert
-      the list", or require a terminal that encodes modified keys.
-- [ ] **A clean first run**: the README's getting-started steps on a
-      fresh Windows machine (no SDK, SDK too old, module on
-      `PSModulePath`).
+      statistics (Total and Matching).
+- [x] **Branch, Showall, Global** (`B`, `S`, `G`, and Ctrl- for tags
+      only): the items of a branch, a drive, all logged drives in one list.
+- [x] **Sort** (Alt-S): the ten sort keys of spec 01 §1.2.4, and the
+      direction.
+- [x] **Tag commands in the tree**: Ctrl-T/Ctrl-U (drive), Ctrl-F7/F8/F9
+      (branch), `I` invert; only the items the filespec lists.
+- [x] **Jobs are visible**: the Jobs entry on the taskbar (every job in
+      `Get-Job`, finished ones until acknowledged) and the terminal's
+      indicator (OSC 9;4) for them.
+- [x] **Help** (F1): the keys of the window in focus.
+- [x] **Ctrl-I is Tab on the wire**: Alt+I inverts the list too.
+- [x] **A clean first run** on Windows: no SDK and an old SDK say what to
+      install (`winget install Microsoft.DotNet.SDK.10`); a clone on
+      `PSModulePath` builds and imports by name.
+
+Known limits of these:
+- Jobs started at an eXecute prompt run in that console's runspace, so
+  they are not in the user's `Get-Job` and not on the Jobs entry.
+- Ctrl-S (Showall, tagged only) is flow control in some consoles (XOFF):
+  it can pause output instead. Ctrl-B is tmux's and wmux's prefix.
 
 ## File operations (in 1.0 scope, low priority)
 

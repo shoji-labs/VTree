@@ -102,6 +102,16 @@ public sealed class SessionMode : IDisposable
     private ItemOperation? _statusOperation; // the operation _status describes, which colours it
     private PromptBar? _prompt; // an item prompt in the command menu's place
 
+    // F, Alt-S, B / S / G: what the file window lists.
+    private readonly ProviderFileSource _fileSource;
+    private FileSpec? _lastSpec; // Ctrl-F switches between it and everything
+
+    // The Jobs entry on the taskbar: the user's Get-Job, read once a second.
+    private readonly HashSet<Guid> _acknowledged = [];
+    private readonly Dictionary<Guid, ItemOperation> _watched = []; // jobs seen running, for the terminal's indicator
+    private List<Job> _jobs = [];
+    private long _jobsReadAt;
+
     private SessionMode(SessionState session, SessionModeOptions options)
     {
         _session = session;
@@ -121,7 +131,8 @@ public sealed class SessionMode : IDisposable
         _sections = new InfoSections(session);
 
         // The file window: the cursor folder's items, read through the provider.
-        _files = new FileListModel(new ProviderFileSource(session, _space)) { Tags = _tags };
+        _fileSource = new ProviderFileSource(session, _space);
+        _files = new FileListModel(_fileSource) { Tags = _tags };
         _fileView = new FileListView(_files) { ShowCursor = false, Links = entry => ItemInfo.LinkFor(entry.Data) };
         var fileController = new FileListController(_fileView);
         _files.Changed += (s, e) =>
@@ -155,7 +166,7 @@ public sealed class SessionMode : IDisposable
         });
         _desktop.Track(_treeWindow);
         _desktop.Track(infoWindow);
-        _desktop.MoreEntries = DriveEntries;
+        _desktop.MoreEntries = () => DriveEntries().Concat(JobsEntry());
         _desktop.CloseRequested += OnCloseRequested;
         _desktop.Restored += OnRestored;
 
@@ -483,7 +494,7 @@ public sealed class SessionMode : IDisposable
             {
                 _prompts.Invalidate(node);
                 _sections.Invalidate(node);
-                if (node == treeView.Cursor)
+                if (node == treeView.Cursor && _files.Scope == FileScope.Folder)
                 {
                     _ = _files.LoadAsync(node.Item.Path); // a job changed the folder shown
                 }
@@ -570,6 +581,10 @@ public sealed class SessionMode : IDisposable
         _treeSlot.IsVisible = !on; // the files take the whole Directory window
         _fileView.ShowCursor = on;
         _screen.Focus.Focus(on ? _fileView : View);
+        if (!on && _files.Scope != FileScope.Folder)
+        {
+            _ = _files.LoadAsync(View.Cursor.Item.Path); // back from Branch, Showall or Global: the folder again
+        }
     }
 
     // A drive's taskbar menu: its tree first, then every job working on it,
@@ -622,6 +637,83 @@ public sealed class SessionMode : IDisposable
         d.Entry.Percent = running.Count > 0 && running.All(s => s.Percent is not null) ? (int)running.Average(s => s.Percent!.Value) : null;
         return d.Entry;
     });
+
+    // The Jobs entry: every job in the user's Get-Job (PwrZTree's and their
+    // own), lit by the most severe; finished ones stay, in their result's
+    // colour, until acknowledged (CLAUDE.md, "Jobs in the UI"). None: no entry.
+    private IEnumerable<TaskBarEntry> JobsEntry()
+    {
+        var shown = _jobs.Where(j => !_acknowledged.Contains(j.InstanceId)).ToList();
+        if (shown.Count == 0)
+        {
+            yield break;
+        }
+
+        var states = shown.Select(StateOf).ToList();
+        var running = states.Where(s => !s.Finished).ToList();
+        _jobsEntry.Title = running.Count > 0 ? $"Jobs {running.Count}/{shown.Count}" : $"Jobs {shown.Count}";
+        _jobsEntry.IsFinished = running.Count == 0;
+        _jobsEntry.State = states.Any(s => s.State == ProgressState.Error) ? ProgressState.Error
+            : states.Any(s => s.State == ProgressState.Warning) ? ProgressState.Warning
+            : running.Count > 0 && running.All(s => s.Percent is null) ? ProgressState.Indeterminate
+            : ProgressState.Normal;
+        _jobsEntry.Percent = running.Count > 0 && running.All(s => s.Percent is not null) ? (int)running.Average(s => s.Percent!.Value) : null;
+        _jobsEntry.Menu = () => JobsMenu(shown);
+        yield return _jobsEntry;
+    }
+
+    private readonly TaskBarEntry _jobsEntry = new("Jobs");
+
+    // Each job with its light and progress; choosing one says how it went
+    // and, once it has ended, acknowledges it (it leaves the list).
+    private List<MenuItem> JobsMenu(List<Job> jobs)
+    {
+        var items = jobs.Select(job =>
+        {
+            var (state, percent, finished) = StateOf(job);
+            var detail = state == ProgressState.Error ? "failed"
+                : state == ProgressState.Warning ? "errors"
+                : finished ? "done"
+                : percent is { } p ? $"{p}%"
+                : "running";
+            var light = _desktop.TaskBar.LightOf(new TaskBarEntry(job.Name) { State = state, IsFinished = finished });
+            return new MenuItem($"[{job.Id}] {job.Name}", () =>
+            {
+                _status = $"[{job.Id}] {job.Name}: {job.JobStateInfo.State}{(job.Error.Count > 0 ? " · " + job.Error[0] : "")}";
+                if (finished)
+                {
+                    _acknowledged.Add(job.InstanceId);
+                }
+            })
+            { Light = light, Detail = detail };
+        }).ToList();
+        if (jobs.Any(j => StateOf(j).Finished))
+        {
+            items.Add(MenuItem.Separator);
+            items.Add(new MenuItem("Acknowledge the finished jobs", () => _acknowledged.UnionWith(jobs.Where(j => StateOf(j).Finished).Select(j => j.InstanceId))) { Key = 'a' });
+        }
+
+        return items;
+    }
+
+    // Get-Job, at most once a second (on the UI thread: the user's runspace).
+    // A job seen running is watched, so the terminal's indicator shows it too.
+    private void ReadJobs()
+    {
+        var now = Environment.TickCount64;
+        if (now - _jobsReadAt < 1000)
+        {
+            return;
+        }
+
+        _jobsReadAt = now;
+        _jobs = _session.InvokeCommand.InvokeScript("Get-Job").Select(o => o.BaseObject).OfType<Job>().ToList();
+        var operations = _operations.Select(o => o.Job.InstanceId).ToHashSet();
+        foreach (var job in _jobs.Where(j => !StateOf(j).Finished && !operations.Contains(j.InstanceId)))
+        {
+            _watched.TryAdd(job.InstanceId, new ItemOperation(job, job.PSJobTypeName ?? "Job", job.Name, string.Empty));
+        }
+    }
 
     // L: the session's drives (Get-PSDrive), each item's view model the
     // PSDriveInfo itself; choosing one logs it.
@@ -768,7 +860,7 @@ public sealed class SessionMode : IDisposable
             Guarded("Open", () => OpenAsync(name, data));
             e.Handled = true;
         }
-        else if (ItemCommand(e.Key))
+        else if (ItemCommand(e.Key) || ListCommand(e.Key))
         {
             e.Handled = true;
         }
@@ -1186,13 +1278,215 @@ public sealed class SessionMode : IDisposable
         }
     }
 
+    // What the file window lists and how (spec §1.2.4, §1.4, DN-02/07/17):
+    // F the filespec (Ctrl-F: everything or the last one), Alt-S the sort,
+    // B / S / G a branch, the drive, every logged drive (Ctrl-: the tagged
+    // items only); in the tree Ctrl-T / Ctrl-U tag the drive, Ctrl-F7 / F8 /
+    // F9 tag, untag or invert the branch, I inverts the folder; F1 the keys.
+    private bool ListCommand(KeyInput key)
+    {
+        var control = (key.Modifiers & KeyModifiers.Control) != 0;
+        var alt = (key.Modifiers & KeyModifiers.Alt) != 0;
+        if (key.Key == KeyCode.F1)
+        {
+            ShowHelp();
+            return true;
+        }
+
+        if (control && key.Key is KeyCode.F7 or KeyCode.F8 or KeyCode.F9)
+        {
+            var action = key.Key == KeyCode.F7 ? TagAction.Tag : key.Key == KeyCode.F8 ? TagAction.Untag : TagAction.Invert;
+            Guarded("Tag", () => TagContainersAsync(LoggedBelow(View.Cursor), action, "the branch"));
+            return true;
+        }
+
+        if (key.Key != KeyCode.Character)
+        {
+            return false;
+        }
+
+        var letter = char.ToLowerInvariant(key.Character);
+        switch (letter)
+        {
+            case 'f' when control:
+                var spec = _files.Spec.IsAll ? _lastSpec : FileSpec.All;
+                if (spec is null)
+                {
+                    _status = "Ctrl+F switches to the last filespec: there is none yet (F sets one)";
+                    return true;
+                }
+
+                SetSpec(spec);
+                return true;
+            case 'f' when !alt:
+                Ask("FILESPEC", _files.Spec.IsAll ? "everything" : _files.Spec.Text, "list:", _files.Spec.IsAll ? string.Empty : _files.Spec.Text, command: null, line =>
+                {
+                    SetSpec(line.Length == 0 ? FileSpec.All : FileSpec.Parse(line)); // empty: everything again (ZTW)
+                    return Task.CompletedTask;
+                }, acceptEmpty: true);
+                return true;
+            case 's' when alt:
+                ShowSortMenu();
+                return true;
+            case 'b' or 's' or 'g' when !alt:
+                var scope = letter == 'b' ? FileScope.Branch : letter == 's' ? FileScope.Showall : FileScope.Global;
+                Guarded(scope.ToString(), () => ListScopeAsync(scope, tagsOnly: control));
+                return true;
+            case 't' or 'u' when control && !_expanded:
+                Guarded("Tag", () => TagContainersAsync(LoggedBelow(_active!.Model.Root), letter == 't' ? TagAction.Tag : TagAction.Untag, "the drive"));
+                return true;
+            case 'i' when !control && !_expanded:
+                _files.InvertTags(_files.Entries); // the folder's listed items, then the next folder (as T and U)
+                View.MoveBy(1);
+                return true;
+            default:
+                return false;
+        }
+    }
+
+    // F: the items that pass `spec` are listed; Total, Matching and Tagged in the panel.
+    private void SetSpec(FileSpec spec)
+    {
+        if (!spec.IsAll)
+        {
+            _lastSpec = spec;
+        }
+
+        _files.SetSpec(spec);
+        _sections.FileSpec = spec.IsAll ? "*" : spec.Text;
+        _status = spec.IsAll ? "listing every item" : $"listing {_files.Entries.Count:N0} of {_files.TotalCount:N0} items: {spec.Text}";
+    }
+
+    // Alt-S: ZTW's sort letters, then the direction.
+    private void ShowSortMenu()
+    {
+        (char Key, FileSort Sort, string Label)[] sorts =
+        [
+            ('n', FileSort.Name, "Name, then extension"), ('e', FileSort.Extension, "Extension, then name"),
+            ('d', FileSort.Date, "Date and time"), ('t', FileSort.Time, "Time of day"),
+            ('s', FileSort.Size, "Size"), ('l', FileSort.Length, "Length of the name"),
+            ('a', FileSort.Alpha, "Alpha: leading digits and punctuation skipped"), ('m', FileSort.Number, "nuMber: digits as numbers"),
+            ('v', FileSort.Value, "Value: the number in the name"), ('u', FileSort.Unsorted, "Unsorted: the provider's order"),
+        ];
+        var items = sorts.Select(s => new MenuItem(s.Label, () => _files.SetSort(s.Sort, _files.Descending))
+        {
+            Key = s.Key,
+            Detail = s.Sort == _files.Sort ? "current" : null, // the menu shows each item's key itself
+        }).ToList();
+        items.Add(MenuItem.Separator);
+        items.Add(new MenuItem(_files.Descending ? "Ascending order" : "Descending order", () => _files.SetSort(_files.Sort, !_files.Descending)) { Key = 'o' });
+        var at = _fileView.ScreenBounds;
+        new ContextMenu(items).Show(_screen, Math.Max(0, at.Row), at.Column + 2);
+    }
+
+    // B, S, G: the items of every logged container of the branch, the drive,
+    // or every logged drive, in the expanded file window; Esc goes back to
+    // the folder. Ctrl-: only the tagged ones (ZTW's Tags-Only).
+    private async Task ListScopeAsync(FileScope scope, bool tagsOnly)
+    {
+        var containers = scope switch
+        {
+            FileScope.Branch => LoggedBelow(View.Cursor),
+            FileScope.Showall => LoggedBelow(_active!.Model.Root),
+            _ => _drives.SelectMany(d => LoggedBelow(d.Model.Root)).ToList(),
+        };
+        Expand(true);
+        var label = scope.ToString().ToUpperInvariant();
+        _status = $"{label}: reading {containers.Count:N0} logged folder{(containers.Count == 1 ? "" : "s")}…";
+        await _files.LoadAsync(containers, scope, tagsOnly);
+        _status = tagsOnly && _files.Entries.Count == 0 ? $"{label}: no tagged items match {_files.Spec.Text}"
+            : $"{label}: {_files.Entries.Count:N0} items in {containers.Count:N0} folders{(tagsOnly ? ", tagged only" : "")}";
+    }
+
+    // The logged containers from `node` down (ZTW lists only what is logged; * logs a branch).
+    private static List<string> LoggedBelow(TreeNode node)
+    {
+        var paths = new List<string>();
+        Collect(node);
+        return paths;
+
+        void Collect(TreeNode n)
+        {
+            if (n.State == NodeState.Logged)
+            {
+                paths.Add(n.Item.Path);
+                foreach (var child in n.Children)
+                {
+                    Collect(child);
+                }
+            }
+        }
+    }
+
+    private enum TagAction
+    {
+        Tag,
+        Untag,
+        Invert,
+    }
+
+    // Ctrl-T / Ctrl-U (the drive), Ctrl-F7 / F8 / F9 (the branch): the items
+    // of those logged containers that pass the filespec, read off the UI
+    // thread, tagged in $Tagged.
+    private async Task TagContainersAsync(List<string> containers, TagAction action, string where)
+    {
+        _status = $"reading {containers.Count:N0} folders of {where} to tag…";
+        var items = new List<FileEntry>();
+        foreach (var container in containers)
+        {
+            items.AddRange((await _fileSource.GetFilesAsync(container, _stop.Token)).Where(_files.Spec.IsMatch));
+        }
+
+        var tags = _files.Tags!;
+        if (action == TagAction.Invert)
+        {
+            _files.InvertTags(items);
+        }
+        else
+        {
+            tags.SetTagged(items, action == TagAction.Tag);
+        }
+
+        var verb = action switch { TagAction.Tag => "tagged", TagAction.Untag => "untagged", _ => "inverted the tags of" };
+        _status = $"{verb} {items.Count:N0} items in {containers.Count:N0} folders of {where}";
+    }
+
+    // F1: the keys of the window in focus.
+    private void ShowHelp()
+    {
+        (string Key, string What)[] keys = _expanded
+            ?
+            [
+                ("C / M / R", "Copy, move, rename the item"), ("E / V / O", "Edit, view, open the item"),
+                ("T / U / I / Space", "Tag, untag, flip the item"), ("Ctrl+T / Ctrl+U / Alt+I", "Tag, untag, flip every item listed"),
+                ("Ctrl+C", "Copy the tagged items"), ("F / Ctrl+F", "Filespec / everything or the last one"),
+                ("Alt+S", "Sort"), ("Alt+F", "Display format"), ("B / S / G", "Branch, Showall, Global (Ctrl: tagged only)"),
+                ("x / X", "eXecute: the drive's console / another"), ("F12", "Back to the window running a program"),
+                ("Enter / Esc", "Back to the tree"), ("Q", "Quit"),
+            ]
+            :
+            [
+                ("Arrows, PgUp/PgDn, Home/End", "Move"), ("Tab / Shift+Tab", "Next, previous sibling"),
+                ("+ / * / -", "Log, log the branch, release"), ("Enter", "The folder's items"),
+                ("L", "Log a drive"), ("R / O", "Rename, open the folder"),
+                ("T / U / I / Space", "Tag, untag, flip the folder's items"), ("Ctrl+T / Ctrl+U", "Tag, untag the drive"),
+                ("Ctrl+F7 / F8 / F9", "Tag, untag, flip the branch"), ("Ctrl+C", "Copy the tagged items"),
+                ("F / Ctrl+F", "Filespec / everything or the last one"), ("Alt+S", "Sort"),
+                ("B / S / G", "Branch, Showall, Global (Ctrl: tagged only)"), ("x / X", "eXecute: the drive's console / another"),
+                ("Shift+F10", "The node's menu"), ("Q / Esc", "Quit"),
+            ];
+        var items = keys.Select(k => new MenuItem(k.What) { Detail = k.Key }).ToList();
+        var at = _treeWindow.ScreenBounds;
+        new ContextMenu(items).Show(_screen, at.Row + 1, at.Column + 2);
+    }
+
     private static string TaggedSubject(int count) =>
         count == 1 ? "1 tagged item" : $"{count.ToString("N0", CultureInfo.CurrentCulture)} tagged items";
 
     // ZTW's prompt in the command menu's place: what is acted on, then the
     // line, with PowerShell's history and completion (as an argument of
     // `command`), until Enter or Esc.
-    private void Ask(string title, string subject, string label, string initial, string command, Func<string, Task> run)
+    private void Ask(string title, string subject, string label, string initial, string? command, Func<string, Task> run, bool acceptEmpty = false)
     {
         if (_prompt is not null)
         {
@@ -1200,7 +1494,7 @@ public sealed class SessionMode : IDisposable
         }
 
         var editor = new LineEditor(label.PadRight(CommandMenu.TitleWidth - 1), initial) { History = PromptHistory.Recent(_session) };
-        var prompt = new PromptBar(title + ":", subject, editor) { Complete = (line, cursor) => TypedPath.Complete(_session, command, line, cursor) };
+        var prompt = new PromptBar(title + ":", subject, editor) { Complete = command is null ? null : (line, cursor) => TypedPath.Complete(_session, command, line, cursor) };
         var back = _screen.Focus.Focused;
         _prompt = prompt;
         _desktop.Footer = prompt;
@@ -1219,13 +1513,13 @@ public sealed class SessionMode : IDisposable
         {
             Close();
             var line = e.Text.Trim();
-            if (line.Length == 0 || line == initial)
+            if (!acceptEmpty && (line.Length == 0 || line == initial))
             {
                 _status = $"{title.ToLowerInvariant()}: nothing to do";
                 return;
             }
 
-            _status = PromptHistory.Add(_session, line) is { } why ? $"not in history: {why}" : string.Empty;
+            _status = line.Length > 0 && PromptHistory.Add(_session, line) is { } why ? $"not in history: {why}" : string.Empty;
             Guarded(title, () => run(line));
         };
         prompt.Cancelled += (s, e) => Close();
@@ -1807,7 +2101,11 @@ public sealed class SessionMode : IDisposable
         // count first when there is one, after the sort (n: by name, ascending).
         var taggedHere = _files.TaggedCount;
         var sort = _files.Descending ? _files.Sort.ToString()[..1] : _files.Sort.ToString()[..1].ToLowerInvariant();
-        var filesStatus = _files.Entries.Count > 0 ? $"{sort} {(taggedHere > 0 ? taggedHere + " " : "")}{_fileView.Cursor + 1}/{_files.Entries.Count}" : sort;
+        // Then what is listed: the scope (BRANCH, SHOWALL, GLOBAL), a filter (- as ZTW's indicator, ♦ tagged only).
+        var scope = _files.Scope == FileScope.Folder ? "" : _files.Scope.ToString().ToUpperInvariant() + " ";
+        var filter = (_files.TagsOnly ? "♦" : "") + (_files.Spec.IsAll ? "" : "-");
+        var filesStatus = (filter.Length > 0 ? filter + " " : "") + scope
+            + (_files.Entries.Count > 0 ? $"{sort} {(taggedHere > 0 ? taggedHere + " " : "")}{_fileView.Cursor + 1}/{_files.Entries.Count}" : sort);
         _treeWindow.Status = _expanded ? filesStatus : $"{treeView.CursorIndex + 1}/{active.Model.Rows.Count} · {filesStatus}";
         _desktop.TaskBar.Right = DateTime.Now.ToString("ddd h:mm tt", CultureInfo.InvariantCulture);
         foreach (var (paneSession, window) in AllConsoles().Select(c => (c.Pane, c.Window)).Append((_editing, _editWindow)))
@@ -1832,9 +2130,15 @@ public sealed class SessionMode : IDisposable
             _status = working.Describe();
         }
 
-        var ended = _operations.Where(o => !o.IsRunning).ToList();
-        _indicator.Update(_operations); // the terminal's ring and taskbar button
+        ReadJobs();
+        var shownJobs = _operations.Concat(_watched.Values).ToList(); // item operations, and the user's own jobs seen running
+        var ended = shownJobs.Where(o => !o.IsRunning).ToList();
+        _indicator.Update(shownJobs); // the terminal's ring and taskbar button
         _operations.RemoveAll(ended.Contains); // seen ended by the indicator: done with
+        foreach (var done in ended)
+        {
+            _watched.Remove(done.Job.InstanceId);
+        }
         Style? statusStyle = _statusOperation is { } described && _status == described.Describe() ? StatusStyle(described) : null;
         var message = (active.Live.IsBusy && statusStyle is null ? "working · " : "") + _status;
         _menu.Lines = _expanded

@@ -53,7 +53,9 @@ param(
             & apt-get install -y "dotnet-sdk-${DotnetVersion}.0"
         } else {
             $found = if ($sdks) { 'found: ' + (($sdks | ForEach-Object { ($_ -split ' ')[0] }) -join ', ') } else { 'no dotnet on PATH, in $DOTNET_ROOT or in ~/.dotnet' }
-            $how = if ($IsMacOS) { 'brew install --cask dotnet-sdk' } else { 'https://dotnet.microsoft.com/download' }
+            $how = if ($IsMacOS) { 'brew install --cask dotnet-sdk' }
+                elseif ($IsWindows) { "winget install Microsoft.DotNet.SDK.$DotnetVersion, or https://dotnet.microsoft.com/download" }
+                else { 'https://dotnet.microsoft.com/download' }
             throw "PwrZTree is built on its first import and needs the .NET $DotnetVersion SDK ($found). Install it ($how) and import again."
         }
 
