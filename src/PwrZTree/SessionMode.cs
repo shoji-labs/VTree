@@ -1,5 +1,7 @@
+using System.Collections;
 using System.Globalization;
 using System.Management.Automation;
+using System.Management.Automation.Language;
 using PwrZTree.Pty;
 using PwrZTree.Terminal;
 using PwrZTree.Widgets;
@@ -412,7 +414,7 @@ public sealed class SessionMode : IDisposable
         if (_options.CopyTaggedTo is { Length: > 0 } copyTo && _tags.Count > 0)
         {
             var tagged = _tags.Select(o => o.Properties["PSPath"]?.Value as string).OfType<string>().ToList();
-            Guarded("COPY", () => CopyAsync(tagged, TaggedSubject(tagged.Count), copyTo, move: false));
+            Guarded("COPY", () => CopyAsync("COPY", tagged, TaggedSubject(tagged.Count), asLine: null, copyTo, move: false));
         }
 
         if (_options.Expand)
@@ -1442,7 +1444,7 @@ public sealed class SessionMode : IDisposable
         var letter = char.ToLowerInvariant(key.Character);
         if ((key.Modifiers & KeyModifiers.Control) != 0)
         {
-            if (letter != 'c')
+            if (letter is not ('c' or 'r'))
             {
                 return false;
             }
@@ -1450,12 +1452,20 @@ public sealed class SessionMode : IDisposable
             var tagged = _tags.Select(o => o.Properties["PSPath"]?.Value as string).OfType<string>().ToList();
             if (tagged.Count == 0)
             {
-                _status = "Ctrl+C copies the tagged items: none are tagged";
+                _status = $"Ctrl+{char.ToUpperInvariant(letter)} {(letter == 'c' ? "copies" : "renames")} the tagged items: none are tagged";
                 return true;
             }
 
             var subject = TaggedSubject(tagged.Count);
-            Ask("COPY", subject, "to:", string.Empty, "Copy-Item -Destination", to => CopyAsync(tagged, subject, to, move: false));
+            if (letter == 'r')
+            {
+                AskRename("RENAME", subject, tagged, AllNames, ZtwHistory.FileRename, "$Tagged");
+            }
+            else
+            {
+                AskCopy("COPY", subject, tagged, AllNames, move: false);
+            }
+
             return true;
         }
 
@@ -1463,10 +1473,10 @@ public sealed class SessionMode : IDisposable
         switch (letter)
         {
             case 'c' when item is not null:
-                Ask("COPY item", item.Name, "to:", string.Empty, "Copy-Item -Destination", to => CopyAsync([item.Path], item.Name, to, move: false));
+                AskCopy("COPY item", item.Name, [item.Path], item.Name, move: false);
                 return true;
             case 'm' when item is not null:
-                Ask("MOVE item", item.Name, "to:", string.Empty, "Move-Item -Destination", to => CopyAsync([item.Path], item.Name, to, move: true));
+                AskCopy("MOVE item", item.Name, [item.Path], item.Name, move: true);
                 return true;
             case 'c' or 'm':
                 _status = $"{char.ToUpperInvariant(letter)} {(letter == 'c' ? "copies" : "moves")} an item: Enter opens the folder's items, then {char.ToUpperInvariant(letter)}";
@@ -1478,8 +1488,11 @@ public sealed class SessionMode : IDisposable
                     return true;
                 }
 
-                var (path, name) = item is not null ? (item.Path, item.Name) : (View.Cursor.Item.Path, View.Cursor.Item.Name);
-                Ask("RENAME item", name, "as:", name, "Rename-Item -NewName", to => RenameAsync(path, name, to));
+                // ZTW keeps a file's and a directory's renames in lists of their own (File and Dir).
+                var (path, name, list) = item is not null
+                    ? (item.Path, item.Name, ZtwHistory.FileRename)
+                    : (View.Cursor.Item.Path, View.Cursor.Item.Name, ZtwHistory.DirectoryRename);
+                AskRename("RENAME item", name, [path], name, list, $"Get-Item -LiteralPath {Quoted(path)}");
                 return true;
             default:
                 return false;
@@ -1531,7 +1544,7 @@ public sealed class SessionMode : IDisposable
                 {
                     SetSpec(line.Length == 0 ? FileSpec.All : FileSpec.Parse(line)); // empty: everything again (ZTW)
                     return Task.CompletedTask;
-                }, acceptEmpty: true);
+                }, acceptEmpty: true, list: ZtwHistory.FileSpec);
                 return true;
             case 's' when alt:
                 ShowSortMenu();
@@ -1691,18 +1704,42 @@ public sealed class SessionMode : IDisposable
     private static string TaggedSubject(int count) =>
         count == 1 ? "1 tagged item" : $"{count.ToString("N0", CultureInfo.CurrentCulture)} tagged items";
 
+    // A rename of several items keeps their names: ZTW's *.*
+    private const string AllNames = "*.*";
+
     // ZTW's prompt in the command menu's place: what is acted on, then the
-    // line, with PowerShell's history and completion (as an argument of
-    // `command`), until Enter or Esc.
-    private void Ask(string title, string subject, string label, string initial, string? command, Func<string, Task> run, bool acceptEmpty = false)
+    // line, until Enter or Esc. Its history (Up/Down) is the ZTW list `list`
+    // of PwrZTree's own file ($PwrZTreeHistoryPath, ZTW.HST: user,
+    // 2026-10-26), or with none PowerShell's (eXecute-like lines). Tab
+    // completes as an argument of `command`; `describe` gives the note
+    // under the line as it is typed (a rename's PowerShell).
+    private void Ask(string title, string subject, string label, string initial, string? command, Func<string, Task> run,
+        bool acceptEmpty = false, string? list = null, bool acceptUnchanged = false, Func<string, Task<(string Note, bool IsError)?>>? describe = null)
     {
         if (_prompt is not null)
         {
             return;
         }
 
-        var editor = new LineEditor(label.PadRight(CommandMenu.TitleWidth - 1), initial) { History = PromptHistory.Recent(_session) };
+        // A list's code: PwrZTree's history file; "": no history; null: PowerShell's.
+        string? seededFrom = null;
+        var historyPath = string.IsNullOrEmpty(list) ? null : ZtwHistory.Ensure(_session, out seededFrom);
+        if (seededFrom is not null)
+        {
+            Say($"history: started from {seededFrom}");
+        }
+
+        var editor = new LineEditor(label.PadRight(CommandMenu.TitleWidth - 1), initial)
+        {
+            History = historyPath is not null ? ZtwHistory.Recent(historyPath, list!) : list is null ? PromptHistory.Recent(_session) : [],
+            ReplaceOnType = historyPath is not null, // ZTW's prompts: what is proposed goes when typing starts
+        };
         var prompt = new PromptBar(title + ":", subject, editor) { Complete = command is null ? null : (line, cursor) => TypedPath.Complete(_session, command, line, cursor) };
+        if (command is null)
+        {
+            prompt.Keys = ["{◄─┘} OK", "{Esc} Cancel", "{↑↓} History"];
+        }
+
         var back = _screen.Focus.Focused;
         _prompt = prompt;
         _desktop.Footer = prompt;
@@ -1717,37 +1754,226 @@ public sealed class SessionMode : IDisposable
             }
         }
 
+        // The note follows the line, off the UI thread; a late answer for an older line is dropped.
+        async Task DescribeAsync()
+        {
+            var text = editor.Text.Trim();
+            var note = text.Length == 0 || describe is null ? null : await describe(text);
+            if (editor.Text.Trim() == text)
+            {
+                prompt.Note = note?.Note;
+                prompt.NoteIsError = note?.IsError ?? false;
+            }
+        }
+
+        if (describe is not null)
+        {
+            prompt.Edited += (s, e) => Guarded(title, DescribeAsync);
+            Guarded(title, DescribeAsync);
+        }
+
         prompt.Accepted += (s, e) =>
         {
             Close();
             var line = e.Text.Trim();
-            if (!acceptEmpty && (line.Length == 0 || line == initial))
+            if ((!acceptEmpty && line.Length == 0) || (!acceptUnchanged && line == initial))
             {
                 _status = $"{title.ToLowerInvariant()}: nothing to do";
                 return;
             }
 
-            _status = line.Length > 0 && PromptHistory.Add(_session, line) is { } why ? $"not in history: {why}" : string.Empty;
+            _status = string.Empty;
+            if (historyPath is not null && line != initial)
+            {
+                ZtwHistory.Add(historyPath, list!, line);
+            }
+            else if (list is null && line.Length > 0 && PromptHistory.Add(_session, line) is { } why)
+            {
+                _status = $"not in history: {why}";
+            }
+
             Guarded(title, () => run(line));
         };
         prompt.Cancelled += (s, e) => Close();
     }
 
-    // Copy-Item or Move-Item to what was typed (relative to $PWD, any drive).
-    private async Task CopyAsync(List<string> paths, string subject, string typed, bool move)
+    // ZTW's confirmation in the command menu's place, awaited on the UI thread.
+    private Task<ConfirmChoice> ConfirmAsync(string title, string subject, string label, string target, string question, bool offerAll)
     {
-        var destination = TypedPath.Resolve(_session, typed);
-        var drive = _active!;
-        var operations = new Operations(_session, _threadJobs, drive.Live);
-        var job = move ? await operations.MoveAsync(paths, destination) : await operations.CopyAsync(paths, destination);
-        Track(new ItemOperation(job, move ? "Move" : "Copy", subject, typed, paths.Count), drive, destination);
+        var answered = new TaskCompletionSource<ConfirmChoice>();
+        var bar = new ConfirmBar(title, subject, label, target, question, offerAll);
+        var back = _screen.Focus.Focused;
+        _desktop.Footer = bar;
+        _screen.Focus.Focus(bar);
+        bar.Answered += (s, choice) =>
+        {
+            _desktop.Footer = _menu;
+            if (back is not null)
+            {
+                _screen.Focus.Focus(back);
+            }
+
+            answered.TrySetResult(choice);
+        };
+        return answered.Task;
     }
 
-    private async Task RenameAsync(string path, string name, string newName)
+    private static string Quoted(string text) => "'" + CodeGeneration.EscapeSingleQuotedStringContent(text) + "'";
+
+    // The line's PowerShell, for the note under a rename line: "= …", or why it is not valid.
+    private async Task<(string Note, bool IsError)?> TranslateNoteAsync(string line)
     {
+        const string Translate = "param([string] $Line) [PwrZTree.RenamePlan]::Translate($ExecutionContext.SessionState, $Line).Expression";
+        try
+        {
+            var result = await _space.InvokeAsync(Translate, new Dictionary<string, object?> { ["Line"] = line }, null, CancellationToken.None);
+            // A plain name is itself: nothing to explain.
+            return result.Count > 0 && result[0]?.BaseObject is string expression && expression != line && expression != Quoted(line) ? ("= " + expression, false) : null;
+        }
+        catch (RuntimeException ex)
+        {
+            return (Innermost(ex).Message, true);
+        }
+    }
+
+    private static Exception Innermost(Exception ex)
+    {
+        while (ex.InnerException is { } inner && ex is RuntimeException or System.Reflection.TargetInvocationException)
+        {
+            ex = inner;
+        }
+
+        return ex;
+    }
+
+    // The new names a line gives the items, computed in the global space
+    // (RenamePlan); a countdown that runs out asks for the number to go on
+    // from (spec §3.3.3), then computes again. Null: stopped, said why.
+    private async Task<IReadOnlyList<RenamedItem>?> NewNamesAsync(string title, string subject, List<string> paths, string line, Hashtable restarts)
+    {
+        const string Compute = """
+            param([string[]] $Paths, [string] $Line, [hashtable] $Restarts)
+            $plan = [PwrZTree.RenamePlan]::new($Line, [System.Management.Automation.PSObject[]] @(Get-Item -LiteralPath $Paths -Force -ErrorAction Stop))
+            foreach ($index in $Restarts.Keys) { $plan.Restarts[[int] $index] = [long] $Restarts[$index] }
+            , $plan.Compute($ExecutionContext.SessionState)
+            """;
+        var drive = DriveSpec.Of(_session, paths[0]);
+        try
+        {
+            var result = await _space.InvokeAsync(Compute, new Dictionary<string, object?> { ["Paths"] = paths.ToArray(), ["Line"] = line, ["Restarts"] = restarts }, drive, CancellationToken.None);
+            return result.Select(o => o.BaseObject).OfType<IEnumerable<RenamedItem>>().SelectMany(r => r).ToList();
+        }
+        catch (RuntimeException ex) when (Innermost(ex) is RenameSequenceException sequence)
+        {
+            var done = new TaskCompletionSource<IReadOnlyList<RenamedItem>?>();
+            Ask(title, subject, "Enter new sequence number:", string.Empty, null, async number =>
+            {
+                if (!long.TryParse(number, NumberStyles.Integer, CultureInfo.CurrentCulture, out var value) || value < 0)
+                {
+                    _status = $"'{number}' is not a sequence number: nothing renamed";
+                    done.TrySetResult(null);
+                    return;
+                }
+
+                restarts[sequence.Index] = value;
+                done.TrySetResult(await NewNamesAsync(title, subject, paths, line, restarts));
+            }, acceptUnchanged: true, list: string.Empty);
+            if (_prompt is not null)
+            {
+                _prompt.Cancelled += (s, e) => done.TrySetResult(null); // Esc: the rest is cancelled
+            }
+
+            return await done.Task;
+        }
+        catch (RuntimeException ex)
+        {
+            _status = $"{title.ToLowerInvariant()}: {Innermost(ex).Message}";
+            return null;
+        }
+    }
+
+    // R (one item) and Ctrl-R (the tagged ones): ZTW's rename prompt, in its
+    // language or PowerShell (CLAUDE.md, "The rename language"). Its history
+    // is ZTW's list for files or directories; the rename goes into
+    // PowerShell's history as the command it is (`source` | New-ItemName |
+    // Rename-Item), so it can be repeated at a prompt.
+    private void AskRename(string title, string subject, List<string> paths, string initial, string list, string source) =>
+        Ask(title, subject, "to:", initial, null, line => RenameAsync(title, subject, paths, line, source), list: list, describe: TranslateNoteAsync);
+
+    private async Task RenameAsync(string title, string subject, List<string> paths, string line, string source)
+    {
+        if (await NewNamesAsync(title, subject, paths, line, []) is not { } renamed)
+        {
+            return;
+        }
+
+        // Rename protection "Confirm" (ZTW's default, spec §3.3.1): each of several items, or one whose line was not a plain name.
+        var chosen = new List<RenamedItem>();
+        var all = false;
+        foreach (var one in renamed.Where(r => r.NewName != r.Name))
+        {
+            var ask = !all && (paths.Count > 1 || one.NewName != line);
+            var answer = ask ? await ConfirmAsync("RENAMING:", one.Name, "to:", one.NewName, "Rename this item?", offerAll: paths.Count > 1) : ConfirmChoice.Yes;
+            if (answer == ConfirmChoice.Cancel)
+            {
+                break;
+            }
+
+            all |= answer == ConfirmChoice.All;
+            if (answer != ConfirmChoice.No)
+            {
+                chosen.Add(one);
+            }
+        }
+
+        if (chosen.Count == 0)
+        {
+            _status = $"{title.ToLowerInvariant()}: nothing renamed";
+            return;
+        }
+
+        var command = $"{source} | New-ItemName -Mask {Quoted(line)} | Rename-Item";
+        if (PromptHistory.Add(_session, command) is { } why)
+        {
+            Say($"not in history: {why}");
+        }
+
         var drive = _active!;
-        var job = await new Operations(_session, _threadJobs, drive.Live).RenameAsync(path, newName);
-        Track(new ItemOperation(job, "Rename", name, newName), drive, destination: null);
+        var job = await new Operations(_session, _threadJobs, drive.Live).RenameAsync(chosen.Select(c => c.PSPath).ToList(), chosen.Select(c => c.NewName).ToList());
+        var target = chosen.Count == 1 ? chosen[0].NewName : $"{chosen.Count} new names";
+        Track(new ItemOperation(job, "Rename", chosen.Count == 1 ? chosen[0].Name : subject, target, chosen.Count), drive, destination: null);
+    }
+
+    // C, M, Ctrl-C: ZTW's "as:" (a rename line: the items' names in the
+    // destination; unchanged, they keep theirs), then "to:" (the destination).
+    private void AskCopy(string title, string subject, List<string> paths, string initial, bool move) =>
+        Ask(title, subject, "as:", initial, null, asLine =>
+        {
+            var renaming = asLine != initial;
+            Ask(title, renaming ? $"{subject} as {asLine}" : subject, "to:", string.Empty, move ? "Move-Item -Destination" : "Copy-Item -Destination",
+                to => CopyAsync(title, paths, subject, renaming ? asLine : null, to, move), list: ZtwHistory.Destination);
+            return Task.CompletedTask;
+        }, list: ZtwHistory.FileRename, acceptUnchanged: true, describe: TranslateNoteAsync);
+
+    // Copy-Item or Move-Item to what was typed (relative to $PWD, any drive), under the names "as:" gave.
+    private async Task CopyAsync(string title, List<string> paths, string subject, string? asLine, string typed, bool move)
+    {
+        var destination = TypedPath.Resolve(_session, typed);
+        List<string>? names = null;
+        if (asLine is not null)
+        {
+            if (await NewNamesAsync(title, subject, paths, asLine, []) is not { } renamed)
+            {
+                return;
+            }
+
+            names = renamed.Select(r => r.NewName).ToList();
+        }
+
+        var drive = _active!;
+        var operations = new Operations(_session, _threadJobs, drive.Live);
+        var job = move ? await operations.MoveAsync(paths, destination, names) : await operations.CopyAsync(paths, destination, names);
+        Track(new ItemOperation(job, move ? "Move" : "Copy", subject, typed, paths.Count), drive, destination);
     }
 
     // An operation is shown from now on: in its drive's taskbar menu (and the

@@ -364,7 +364,8 @@ Consequences (each is one of the original's rules, restated):
 
 1. Ordinary characters **overwrite** position by position; they do not insert.
 2. `*` takes "whatever is left over" after reserving one source char for every consuming token
-   to its right; a section may contain at most one `*`.
+   to its right. `**` is invalid; a later `*` in the same section (after a colon pair, as in
+   the manual's `*.*:.001:*`) finds nothing left and adds nothing.
 3. More ordinary characters than source characters → the surplus is **appended**.
 4. Fewer mask tokens than source chars and **no** `*` → trailing source chars are **dropped**.
 5. Surplus `?` / `/` / `*` (nothing left to consume) are silently ignored.
@@ -866,55 +867,61 @@ F3 = save all; Alt-F10 = maintenance (Delete unmarked, Read file, Sort by Mark/T
 Asc/Desc, Write file — scope Current list or All lists). CO-5N wraps scrolling; CO-5R lets
 bookmarks `C`, `V`, `X` override clipboard keys.
 
-**`ZTW.HST` format (observed).** UTF-16LE with BOM, CRLF-separated `key=value` lines:
+**`ZTW.HST` format (observed in ZTreeWin 2.4.217, 2026-10-26).** UTF-16 LE with a byte order
+mark; lines separated by CRLF, none after the last:
 
 ```
-hst        := BOM line*
-line       := key "=" value CRLF
-key        := 1..n chars, case-significant (observed: "dp", "PN", "zt")
+hst        := BOM line (CRLF line)*
+line       := code "=" text          an unmarked entry: the code in lower case
+            | CODE mark text         a marked entry: the code in upper case, then its mark
+code       := two letters
+mark       := "+" (Ins) | a letter or digit (Ctrl-letter)
 ```
 
-Observed sample: `dp=<a directory path>`, `PN=C:\`, `zt=10110104000000@1000!2ü0110010000`
-(an encoded settings string — the manual says the file also carries settings between
-sessions). Mapping of keys to lists, and how marks are encoded, is **unknown**
-`TODO(verify)` (populate lists with known marked entries, then inspect).
+A list's entries are newest first; the lists are grouped by code. Codes seen:
 
-### 3.6.2 PwrZTree mapping (design decision)
-
-**Decision (product owner, 2026-10-14): one history, PowerShell's. Invent nothing new.**
-
-Every prompt in PwrZTree, whether it takes a command, path, filespec, mask, search string or
-macro, reads from and writes to PowerShell's own history and nothing else: the session's
-`Get-History` plus PSReadLine's history (`(Get-PSReadLineOption).HistorySavePath`). Entries are
-added with `[Microsoft.PowerShell.PSConsoleReadLine]::AddToHistory($line)`, exactly as if typed
-at the pwsh prompt. There is no `history.json`, no per-prompt list, no PwrZTree overlay, and no
-PwrZTree history cap (PSReadLine's `MaximumHistoryCount` applies).
-
-| ZTreeWin list | PwrZTree source |
+| Code | List |
 |---|---|
-| every list (commands, destination paths, Treespec, Browse, filespecs, rename/as masks, viewer search, macros, `#ZTSet` prompts) | PowerShell history, as above |
+| `ws` | rename of files, single and tagged (the history window's "File" mode); also Copy/Move's "as:" |
+| `dn` | rename of directories (the "Dir" mode) |
+| `dp` | Copy/Move's destination ("to:") |
+| `fs` | filespec |
+| `xq` | eXecute's commands |
+| `pn`, `PN` | paths (not decoded) |
+| `zt` | a settings string the file carries between sessions |
 
-ZTW's per-prompt *recall* is kept as a view, not a store: when a prompt opens, Up/Down and the
-history pick list show PowerShell history entries in their normal order, and the user's
-PSReadLine search bindings (F8, Ctrl-R) work as usual. Anything that needs PwrZTree-specific
-persistence (e.g. ZTW's "marked" history entries) is out of scope rather than reinvented.
+The rename prompt's history window has a Tab mode that switches between the File (`ws`) and Dir
+(`dn`) lists. An "as:" left unchanged is not added.
 
-Details:
+### 3.6.2 PwrZTree mapping (design decision, revised 2026-10-26)
 
-* Respect PSReadLine's `AddToHistoryHandler` (it already filters secrets such as
-  `password`/`token`) and `HistoryNoDuplicates`. CO-5P (`@` prefix ⇒ not saved) is implemented
-  by not calling `AddToHistory`; PwrZTree also honours a leading space as "do not save" for
-  parity with common shells.
-* Prompts host PSReadLine's `ReadLine` when available, which gives **TabExpansion2** completion,
-  predictions, and PSReadLine key bindings; the history popup (Up) is PwrZTree's own list
-  window over the same data. Constraint: PSReadLine renders at the cursor and owns the console
-  while reading, so PwrZTree positions the cursor on the prompt line, shows the prompt
-  *outside* the alternate-screen frame region, and falls back to its own line editor + direct
-  `TabExpansion2` calls if PSReadLine is not loaded (e.g. `-NonInteractive` hosts, or older
-  versions without the needed API). `TODO(verify)` that `PSConsoleReadLine.ReadLine` can be
-  invoked re-entrantly from a module while the user's prompt is not active.
-* Import of `ZTW.HST`: optional one-shot `Import-PwrZTreeLegacyHistory` once the key mapping is
-  verified; every list goes through `AddToHistory`.
+**Decision (product owner, 2026-10-26): PwrZTree's own prompts keep their own lists, in
+`ZTW.HST`'s format.** The first decision (2026-10-14: one history for every prompt, PowerShell's)
+was "a mistake": a rename's Up showed PowerShell commands. Now:
+
+| Prompt | History |
+|---|---|
+| Rename of an item (`R` in the file window, Ctrl-R) | `ws` |
+| Rename of a directory (`R` in the tree) | `dn` |
+| Copy/Move "as:" | `ws` |
+| Copy/Move "to:" | `dp` |
+| Filespec (`F`) | `fs` |
+| eXecute, and every PowerShell prompt | PowerShell's own history, unchanged |
+
+* The file is `$PwrZTreeHistoryPath`, by default `PwrZTree\ZTW.HST` in the user's application
+  data (Windows) or `$XDG_DATA_HOME/PwrZTree` (`~/.local/share`), never next to the module.
+  The user may point the variable anywhere, for example at ZTreeWin's own file to share it.
+* The first time it is missing, PwrZTree copies ZTreeWin's: from its install folder
+  (`Program Files\ZTree`), else next to the ZTreeWin or XTree Gold program `Get-Command` finds on
+  PATH (`ZTW64.EXE`, `ZTW.EXE`, `XTG.EXE`, `XTGOLD.COM`).
+* Each accepted line goes first in its list (an unmarked copy of it moves; a marked one stays),
+  64 unmarked entries are kept, and the file is read again and written whole at each one, so
+  two sessions do not lose each other's entries. Lines PwrZTree does not use are written back as
+  they were.
+* A rename also goes into PowerShell's history as the command it is
+  (`… | New-ItemName -Mask '…' | Rename-Item`), so it can be repeated at a prompt.
+* The history window (Tab between modes, marks, filters) is not built: Up/Down step through
+  the list.
 
 ---
 
@@ -1661,7 +1668,7 @@ DOS/Windows tools; 7-Zip (`7z`/`7zz`) is the only one broadly cross-platform.
 | `exclude.txt` | config | `ZNOLOG.INI` |
 | `archivers.psd1` | config | `ARCHIVER.BB2` |
 | `open.psd1` (extension → script block string) | config | `ext.BAT` handlers |
-| `history.json` | data | non-command parts of `ZTW.HST` (commands → PSReadLine history) |
+| `ZTW.HST` | `$PwrZTreeHistoryPath` (user data) | PwrZTree's own prompts' lists, ZTreeWin's format (3.6.2); commands → PSReadLine history |
 | `macros\*.ztm`, `last.ztm` | data | `ZSAVE.ZTM` |
 | `lists\*.zls` | data | `ZLIST.ZLS` |
 | `volumes\*.json` | data | `TEMP.ZLOG` |
@@ -1691,9 +1698,9 @@ writes config/history atomically (write temp + `Move-Item -Force`) and merges hi
 3. **Legacy compatibility layer.** `Shell = 'cmd'` items and `ext.BAT` handlers keep `%`
    expansion with the 3.4.3 quoting rule and run through `cmd.exe /c` (**Win-only**); `Shell =
    'sh'` uses POSIX quoting and `/bin/sh -c`. Imported legacy items are flagged in the menu.
-4. **History.** Commands → PowerShell/PSReadLine history (`AddToHistory`, `HistorySavePath`),
-   other prompt lists → `history.json`; prompts use `TabExpansion2` completion, hosting
-   PSReadLine's line editor when available (3.6.2).
+4. **History.** Commands → PowerShell/PSReadLine history (`AddToHistory`, `HistorySavePath`);
+   PwrZTree's own prompts (rename, Copy/Move's "as:" and "to:", filespec) → their lists in
+   `$PwrZTreeHistoryPath`, `ZTW.HST`'s format (3.6.2).
 5. **Configuration.** `PwrZTree.psd1` read with `Import-PowerShellDataFile`, keys named as in
    3.7.2, unknown keys warned about; `Set-PwrZTreeOption -Name -Value` / `Get-PwrZTreeOption`
    for scripting; option codes (`'CO-4E'`) accepted as aliases for familiarity. Locations per

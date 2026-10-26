@@ -110,13 +110,19 @@ one of them is wrong even if it works.
 5. **The command line is PowerShell's command line.** ZTW's eXecute prompt,
    and every prompt that takes a command, path or name, behaves like the
    pwsh prompt:
-   - **History is PowerShell's history, for every prompt. Invent nothing
-     new.** Commands, paths, filespecs, masks and searches all read and write
-     the session's `Get-History` plus PSReadLine's history file
-     (`(Get-PSReadLineOption).HistorySavePath`), via
-     `[Microsoft.PowerShell.PSConsoleReadLine]::AddToHistory`. No
-     `history.json`, no per-prompt lists, no PwrZTree history store: the user
-     ruled this out explicitly when a separate list was proposed.
+   - **Commands use PowerShell's history; PwrZTree's own prompts keep
+     ZTreeWin's lists** (revised 2026-10-26). eXecute, and every line that is
+     a command, reads and writes the session's `Get-History` plus
+     PSReadLine's history file, via
+     `[Microsoft.PowerShell.PSConsoleReadLine]::AddToHistory`.
+   - The prompts of PwrZTree's own commands have per-prompt lists in
+     `ZTW.HST`'s format, at `$PwrZTreeHistoryPath` (spec §3.6.2, built in
+     `ZtwHistory`): rename (`ws`, directories `dn`), Copy/Move "as:" (`ws`)
+     and "to:" (`dp`), filespec (`fs`).
+   - The first rule, PowerShell's history for every prompt, was the user's
+     until a rename's Up showed PowerShell commands ("this is a PwrZTree
+     specific history", "Yes, this was a mistake"). A rename still goes into
+     PowerShell's history as the command it is.
    - **Tab completion is PowerShell's completion** (`TabExpansion2` /
      `[System.Management.Automation.CommandCompletion]::CompleteInput`):
      commands, parameters, paths on any provider, variables, and any
@@ -1618,9 +1624,9 @@ so design taking this into consideration".
 - Demo: `-Bulk 3000 -Tag 'bulk*' -CopyTagged '..\..\dst'` copies 3,000
   one-megabyte items at the start (`docs/design/item-operations-progress.png`).
 - Not built yet: Delete (`D`), Make dir (`M` in the tree), the tagged
-  move and rename (Ctrl+R with masks, designed below), ZTW's "as:" second
-  prompt and F2 browse, copying a folder from the tree, the tree badge's
-  percent for operations that only count items.
+  move, F2 browse, copying a folder from the tree, the tree badge's
+  percent for operations that only count items. Rename (R, Ctrl-R) and
+  Copy/Move's "as:" are built (2026-10-26): see "The rename language".
 
 ## Configuration: levels of PowerShell files (design, 2026-10-26)
 
@@ -1770,33 +1776,63 @@ first"):
   Confirm) and to find clashes; then `Rename-Item` runs as the thread job
   it is today.
 - **A cmdlet, so the prompt has it too** (rule "Command letters are real
-  PowerShell cmdlets"). Working name `New-ItemName`: items in, objects with
-  `PSPath` and `NewName` out, which bind to `Rename-Item` by property name:
-  `$Tagged | New-ItemName '*<_>:001:.*' | Rename-Item`; each object also
-  has the `Expression` the line was translated to, and
-  `New-ItemName '*<_>:001:.*' -Translate` returns only that (learn the
-  PowerShell for a mask). `R` and Ctrl-R are
-  that pipeline, with ZTW's prompts. `Copy-Item`/`Move-Item`'s "as:" uses
-  the same names. Open: the cmdlet's name.
-- **A history combo box for each kind of entry** (user, 2026-10-26: "a
-  specific history combo box for each of those entries in the rename
-  spec"). The rename prompt's `to:` line drops down (Alt+Down, or a click
-  on its `▾`) a list of earlier entries, with one tab per translator
-  (`Mask`, `FindReplace`, counters, dates; a user's translator gets its
-  own) and one for PowerShell lines, and each list holds only that kind.
-  History keeps the line **as typed** (an XTree user's lists stay in
-  their syntax); the list shows its translation beside it. Choosing one puts it
-  in the line; Up/Down without the list still step through all of them.
-  **They are views of PowerShell's history, not stores of their own**
-  (rule 5, which the user set when a separate list was proposed): an
-  accepted rename goes into PSReadLine's history and `Get-History` as the
-  **command it ran**, `… | New-ItemName -Mask '*<_>:001:.*' | Rename-Item`,
-  so it can be repeated or edited at a prompt too. A list is the history
-  lines that contain `New-ItemName`, reduced to their `-Mask`, split at
-  `|` and filtered by each translator's `Match`, newest first, each once.
-  Masks typed at a plain prompt show up there too. (Today's prompts add
-  the bare typed text, `..\dst`, to the history; they move to the command
-  form with this.) Copy/Move "as:" and Make dir use the same lists.
+  PowerShell cmdlets"): `New-ItemName`, items in, `RenamedItem`s out
+  (`PSPath`, `Name`, `NewName`, `Expression`), ready for `Rename-Item`:
+  `$Tagged | New-ItemName '*<_>:001:.*' | Rename-Item`. `-Translate`
+  returns only the PowerShell (learn it for a mask), `-Restart @{ 2 = 7 }`
+  goes on after a countdown ran out.
+  - **Gotcha, measured:** `Rename-Item` binds a piped object to `-Path`
+    through its text before it tries `-LiteralPath` by property name. A
+    custom object with `PSPath` or `LiteralPath` arrived as the text
+    `@{PSPath=…}`. So `RenamedItem.ToString()` is the item's path with
+    wildcards escaped; `NewName` binds by property name.
+- **Built (2026-10-26):**
+  - `src/PwrZTree/Configuration/Rename.ps1` is the module's level: the
+    translators, built into `lib/Configuration`.
+  - `RenameLanguage` loads each level with `New-Module -ReturnResult`
+    (its functions private, `ConvertTo-WordCaps` exported for the
+    translated code), tells the two syntaxes apart, translates, and runs
+    each stage with the variables. `RenameCounter` is `$Counter`;
+    `RenamePlan` computes every new name in a session.
+  - Every example in spec §3.3 is a test (`RenameLanguageTests`, 64 of
+    them, all passing).
+  - Translations stay readable: `-f` where the source is kept whole,
+    otherwise one `-replace` whose pattern consumes the source as §3.3.2's
+    algorithm does (`??/*.*` → `$BaseName -replace '^(.?)(.?).?(.*?)$', '${1}${2}${3}'`).
+  - Two readings of the manual were needed: a pair's leading `a`/`c`/`w`
+    is a selector only when the rest is date elements and the whole word
+    is not (`ccyy` is the century and the year); and only `**` is
+    invalid, a later `*` gets nothing (the manual's own `*.*:.001:*`).
+- **The prompts** (`SessionMode`):
+  - `R` (one item; ZTW's list `ws`, a directory `dn`) and Ctrl-R (the
+    tagged items, `*.*` proposed).
+  - The line under the input shows the PowerShell as you type
+    (`TranslateNoteAsync`, in the global space), or why the line is
+    invalid, in red.
+  - A proposed line is shown selected, and the first character typed
+    replaces it, as in ZTW (`LineEditor.ReplaceOnType`).
+  - Names are computed in the global space (`NewNamesAsync`). A countdown
+    that runs out asks "Enter new sequence number:", and Esc there
+    cancels.
+  - Then ZTW's confirmation (`ConfirmBar`: `RENAMING:` / `to:` / `All
+    [No] Yes Esc`): for each of several items, or for one item whose line
+    was not a plain name.
+  - Then one thread job renames them all (`Operations.RenameAsync(paths,
+    names)`).
+  - The rename goes into PowerShell's history as
+    `… | New-ItemName -Mask '…' | Rename-Item`.
+  - Copy and Move ask "as:" (a rename line, `ws`; unchanged, the items
+    keep their names), then "to:" (`dp`), as ZTW does.
+- **Each kind of prompt has its own history list** (user, 2026-10-26:
+  this "is a PwrZTree specific history"; the history spec is §3.6.2). The
+  lists are ZTreeWin's, in its `ZTW.HST` format (`ZtwHistory`), not views
+  of PowerShell's history: the first design here was, until the user
+  called that a mistake. ZTW's history window (Tab between the File and
+  Dir lists, marks, filters) is not built: Up/Down step through the list.
+- Not built yet: F4 (confirm on or off), the Rename protection option,
+  Alt-C/Alt-X case cycling, F5 (the previous name), the `Options.psd1`
+  `RenameSyntax` switch, the user's `%j6` (no split screen yet), and
+  name clashes found before renaming (`Rename-Item` reports them).
 - Other places the language is used (§3.3.1): Copy/Move "as:", Make dir's
   colon pairs.
 - Documentation: an `about_PwrZTree_Rename` help topic, from §3.3 and the
@@ -3207,7 +3243,7 @@ reader:
 | Decision | Choice | Date |
 |---|---|---|
 | Implementation | **C# binary module** for pwsh 7 (one assembly, all platforms). Cmdlets, rendering, input and tree scanning in C#; configuration may be `.psd1`. | 2026-10-14 |
-| History | PowerShell's history only, for every prompt (rule 5) | 2026-10-14 |
+| History | Commands: PowerShell's history. PwrZTree's own prompts: ZTreeWin's lists in `ZTW.HST` format at `$PwrZTreeHistoryPath` (rule 5) | 2026-10-14, revised 2026-10-26 |
 | Repository | **Private** GitHub repo `HomeOps/PwrZTree` | 2026-10-14 |
 | Tag set | Global variable `$Tagged` (live PwrZTree collection) | 2026-10-14 |
 | Interaction model | **Session mode** entered by hotkey, with the live pwsh prompt at the bottom; no `Show-`/`Start-` cmdlet | 2026-10-14 |

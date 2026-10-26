@@ -24,19 +24,28 @@ namespace PwrZTree;
 /// </remarks>
 public sealed class Operations
 {
+    // With names ("as:"), each item goes into the destination under its own.
     private const string CopyScript = """
-        param([string[]] $Path, [string] $Destination)
-        Copy-Item -LiteralPath $Path -Destination $Destination -Recurse -PassThru
+        param([string[]] $Path, [string] $Destination, [string[]] $NewName)
+        if (-not $NewName) { Copy-Item -LiteralPath $Path -Destination $Destination -Recurse -PassThru; return }
+        for ($i = 0; $i -lt $Path.Count; $i++) {
+            Copy-Item -LiteralPath $Path[$i] -Destination (Join-Path $Destination $NewName[$i]) -Recurse -PassThru
+        }
         """;
 
     private const string MoveScript = """
-        param([string[]] $Path, [string] $Destination)
-        Move-Item -LiteralPath $Path -Destination $Destination -PassThru
+        param([string[]] $Path, [string] $Destination, [string[]] $NewName)
+        if (-not $NewName) { Move-Item -LiteralPath $Path -Destination $Destination -PassThru; return }
+        for ($i = 0; $i -lt $Path.Count; $i++) {
+            Move-Item -LiteralPath $Path[$i] -Destination (Join-Path $Destination $NewName[$i]) -PassThru
+        }
         """;
 
     private const string RenameScript = """
-        param([string[]] $Path, [string] $NewName)
-        Rename-Item -LiteralPath $Path[0] -NewName $NewName -PassThru
+        param([string[]] $Path, [string[]] $NewName)
+        for ($i = 0; $i -lt $Path.Count; $i++) {
+            Rename-Item -LiteralPath $Path[$i] -NewName $NewName[$i] -PassThru
+        }
         """;
 
     private const string RemoveScript = """
@@ -56,21 +65,34 @@ public sealed class Operations
         _live = live;
     }
 
-    /// <summary>Copies items (recursively) to <paramref name="destination"/>: <c>Copy-Item -Recurse -PassThru</c>.</summary>
-    public Task<Job> CopyAsync(IReadOnlyList<string> paths, string destination, CancellationToken cancellationToken = default) =>
-        StartAsync("Copy-Item", CopyScript, paths, destination, touchesSources: false, cancellationToken);
+    /// <summary>
+    /// Copies items (recursively) to <paramref name="destination"/>:
+    /// <c>Copy-Item -Recurse -PassThru</c>; with <paramref name="newNames"/>
+    /// (Copy's "as:"), each under its own name there.
+    /// </summary>
+    public Task<Job> CopyAsync(IReadOnlyList<string> paths, string destination, IReadOnlyList<string>? newNames = null, CancellationToken cancellationToken = default) =>
+        StartAsync("Copy-Item", CopyScript, paths, destination, touchesSources: false, cancellationToken, newNames);
 
-    /// <summary>Moves items to <paramref name="destination"/>: <c>Move-Item -PassThru</c>; their old containers change too.</summary>
-    public Task<Job> MoveAsync(IReadOnlyList<string> paths, string destination, CancellationToken cancellationToken = default) =>
-        StartAsync("Move-Item", MoveScript, paths, destination, touchesSources: true, cancellationToken);
+    /// <summary>Moves items to <paramref name="destination"/>: <c>Move-Item -PassThru</c>, each under its new name if given; their old containers change too.</summary>
+    public Task<Job> MoveAsync(IReadOnlyList<string> paths, string destination, IReadOnlyList<string>? newNames = null, CancellationToken cancellationToken = default) =>
+        StartAsync("Move-Item", MoveScript, paths, destination, touchesSources: true, cancellationToken, newNames);
+
+    /// <summary>Renames items in their containers, each to its name: <c>Rename-Item -PassThru</c>, in one job.</summary>
+    public Task<Job> RenameAsync(IReadOnlyList<string> paths, IReadOnlyList<string> newNames, CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(paths);
+        ArgumentNullException.ThrowIfNull(newNames);
+        if (paths.Count != newNames.Count || newNames.Any(string.IsNullOrWhiteSpace))
+        {
+            throw new ArgumentException("Every item needs a new name.", nameof(newNames));
+        }
+
+        return StartAsync("Rename-Item", RenameScript, paths, null, touchesSources: true, cancellationToken, newNames);
+    }
 
     /// <summary>Renames an item in its container: <c>Rename-Item -PassThru</c>.</summary>
-    public Task<Job> RenameAsync(string path, string newName, CancellationToken cancellationToken = default)
-    {
-        ArgumentNullException.ThrowIfNull(path);
-        ArgumentException.ThrowIfNullOrWhiteSpace(newName);
-        return StartAsync("Rename-Item", RenameScript, [path], null, touchesSources: true, cancellationToken, newName);
-    }
+    public Task<Job> RenameAsync(string path, string newName, CancellationToken cancellationToken = default) =>
+        RenameAsync([path], [newName], cancellationToken);
 
     /// <summary>Deletes items (recursively): <c>Remove-Item -Recurse</c>, which has no <c>-PassThru</c>, so their containers are refreshed when it ends.</summary>
     public Task<Job> RemoveAsync(IReadOnlyList<string> paths, CancellationToken cancellationToken = default) =>
@@ -83,7 +105,7 @@ public sealed class Operations
         string? destination,
         bool touchesSources,
         CancellationToken cancellationToken,
-        string? newName = null)
+        IReadOnlyList<string>? newNames = null)
     {
         ArgumentNullException.ThrowIfNull(paths);
         if (paths.Count == 0)
@@ -102,9 +124,12 @@ public sealed class Operations
         {
             busy.Add(target);
         }
-        object?[] arguments = (destination ?? newName) is { } second ? [paths.ToArray(), second] : [paths.ToArray()];
+        var names = newNames?.ToArray();
+        object?[] arguments = destination is not null ? [paths.ToArray(), destination, names]
+            : names is not null ? [paths.ToArray(), names]
+            : [paths.ToArray()];
         var label = destination is not null ? $"{name} → {destination}"
-            : newName is not null ? $"{name} {string.Join(", ", paths)} → {newName}"
+            : names is not null ? $"{name} {string.Join(", ", paths)} → {string.Join(", ", names)}"
             : $"{name} {string.Join(", ", paths)}";
 
         // No ConfigureAwait(false): registering needs the user's thread again.

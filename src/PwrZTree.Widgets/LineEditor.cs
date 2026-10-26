@@ -5,17 +5,15 @@ namespace PwrZTree.Widgets;
 /// <summary>
 /// A one-line prompt drawn inside another view (the viewer's "Search for:"):
 /// its text, the cursor, plain editing keys, and Up/Down through
-/// <see cref="History"/>, PowerShell's history (CLAUDE.md, rule 5: the host
-/// supplies it and records what is accepted). Enter and Esc are the owner's.
+/// <see cref="History"/>, which the host supplies and records what is
+/// accepted in (PowerShell's history, or one of PwrZTree's own lists).
+/// Enter and Esc are the owner's.
 /// </summary>
-/// <remarks>
-/// The fallback rule 5 allows when PSReadLine cannot be hosted in place: the
-/// viewer's prompt is one row of its own window.
-/// </remarks>
 public sealed class LineEditor(string label, string text = "")
 {
     private int _back = -1; // the history entry shown: -1 is the line being typed
     private string _typed = text;
+    private bool _replace;
 
     /// <summary>What is asked (<c>Search for:</c>).</summary>
     public string Label { get; } = label;
@@ -29,12 +27,28 @@ public sealed class LineEditor(string label, string text = "")
     /// <summary>Earlier lines, newest first.</summary>
     public IReadOnlyList<string> History { get; init; } = [];
 
+    /// <summary>
+    /// The line is a proposal (ZTW's rename prompt offers the current name):
+    /// shown selected, the first character typed replaces it; any other key
+    /// keeps it for editing.
+    /// </summary>
+    public bool ReplaceOnType
+    {
+        get => _replace;
+        init => _replace = value && Text.Length > 0;
+    }
+
     /// <summary>Edits the line with <paramref name="key"/>; false for keys it has no use for (Enter, Esc...).</summary>
     public bool Handle(KeyInput key)
     {
         ArgumentNullException.ThrowIfNull(key);
+        var replace = _replace;
+        _replace = false;
         switch (key.Key)
         {
+            case KeyCode.Character when (key.Modifiers & (KeyModifiers.Control | KeyModifiers.Alt)) == 0 && replace:
+                Set(key.Character.ToString(), 1);
+                return true;
             case KeyCode.Character when (key.Modifiers & (KeyModifiers.Control | KeyModifiers.Alt)) == 0:
                 Set(Text.Insert(Cursor, key.Character.ToString()), Cursor + 1);
                 return true;
@@ -92,7 +106,12 @@ public sealed class LineEditor(string label, string text = "")
         // The cursor stays in view: the line scrolls under it.
         var first = Math.Max(0, Cursor - room + 1);
         var shown = Text[first..];
-        canvas.Write(row, column, TextCells.Truncate(shown, room, string.Empty), text);
+        canvas.Write(row, column, TextCells.Truncate(shown, room, string.Empty), _replace ? cursor : text); // a proposal shows selected
+        if (_replace)
+        {
+            return;
+        }
+
         var under = Cursor < Text.Length ? Text[Cursor].ToString() : " ";
         canvas.Write(row, column + TextCells.Width(Text[first..Cursor]), under, cursor);
     }

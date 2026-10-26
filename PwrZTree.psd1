@@ -17,7 +17,7 @@
     PowerShellVersion    = '7.6'
     CompatiblePSEditions = @('Core')
 
-    CmdletsToExport      = @('Convert-FromJson', 'Convert-FromXml', 'Enter-ZTree')
+    CmdletsToExport      = @('Convert-FromJson', 'Convert-FromXml', 'Enter-ZTree', 'New-ItemName')
     FunctionsToExport    = @()
     AliasesToExport      = @('ztw')
     VariablesToExport    = @()

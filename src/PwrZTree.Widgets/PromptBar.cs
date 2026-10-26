@@ -20,8 +20,9 @@ public sealed record PromptCompletion(int Start, int Length, IReadOnlyList<strin
 /// <remarks>
 /// <para>Enter raises <see cref="Accepted"/> with the line; Esc raises <see cref="Cancelled"/>.</para>
 /// <para>
-/// Up and Down recall <see cref="LineEditor.History"/> (PowerShell's, CLAUDE.md
-/// rule 5); Tab asks <see cref="Complete"/> and steps through what it offers,
+/// Up and Down recall <see cref="LineEditor.History"/> (the host's: one of
+/// PwrZTree's lists, or PowerShell's history; CLAUDE.md rule 5); Tab asks
+/// <see cref="Complete"/> and steps through what it offers,
 /// Shift+Tab steps back, any other key keeps the choice.
 /// </para>
 /// </remarks>
@@ -62,6 +63,25 @@ public sealed class PromptBar : Element
     /// <summary>The cursor's cell.</summary>
     public Style Cursor { get; set; } = Style.Colors(Color.Black, Color.BrightYellow);
 
+    /// <summary>
+    /// A note about the line, shown in the keys' place while set: what it
+    /// means (a rename mask's PowerShell, <c>= '{0}_{1:D3}{2}' -f …</c>) or
+    /// why it cannot be done.
+    /// </summary>
+    public string? Note { get; set; }
+
+    /// <summary>The note says why the line cannot be done (drawn in <see cref="Error"/>).</summary>
+    public bool NoteIsError { get; set; }
+
+    /// <summary>A note that is an error.</summary>
+    public Style Error { get; set; } = Style.Colors(Color.BrightRed, Color.Black);
+
+    /// <summary>Which keys the key line lists.</summary>
+    public IReadOnlyList<string> Keys { get; set; } = ["{◄─┘} OK", "{Esc} Cancel", "{↑↓} History", "{Tab} Complete"];
+
+    /// <summary>The line changed (typed, recalled, completed).</summary>
+    public event EventHandler? Edited;
+
     /// <summary>Enter: the line as typed.</summary>
     public event EventHandler<PromptAcceptedEventArgs>? Accepted;
 
@@ -81,9 +101,14 @@ public sealed class PromptBar : Element
             Editor.Render(canvas, lineRow, Text, Value, Cursor);
         }
 
-        if (canvas.Height > keysRow)
+        if (canvas.Height > keysRow && Note is { Length: > 0 } note)
         {
-            var keys = new CommandMenu { Lines = [new(string.Empty, ["{◄─┘} OK", "{Esc} Cancel", "{↑↓} History", "{Tab} Complete"])], Text = Text, Key = Value };
+            var room = Math.Max(0, canvas.Width - CommandMenu.TitleWidth);
+            canvas.Write(keysRow, CommandMenu.TitleWidth, TextCells.Truncate(note.ReplaceLineEndings(" "), room), NoteIsError ? Error : Value);
+        }
+        else if (canvas.Height > keysRow)
+        {
+            var keys = new CommandMenu { Lines = [new(string.Empty, Keys)], Text = Text, Key = Value };
             keys.Render(canvas.Sub(new Rect(keysRow, CommandMenu.TitleWidth, 1, Math.Max(0, canvas.Width - CommandMenu.TitleWidth))));
         }
     }
@@ -92,9 +117,11 @@ public sealed class PromptBar : Element
     {
         e.Handled = true; // modal: no key reaches the windows' commands while the prompt reads
         var key = e.Key;
+        var before = Editor.Text;
         if (key.Key == KeyCode.Tab)
         {
             Step((key.Modifiers & KeyModifiers.Shift) != 0 ? -1 : 1);
+            RaiseEdited(before);
             return;
         }
 
@@ -109,7 +136,16 @@ public sealed class PromptBar : Element
                 break;
             default:
                 Editor.Handle(key);
+                RaiseEdited(before);
                 break;
+        }
+    }
+
+    private void RaiseEdited(string before)
+    {
+        if (Editor.Text != before)
+        {
+            Edited?.Invoke(this, EventArgs.Empty);
         }
     }
 
