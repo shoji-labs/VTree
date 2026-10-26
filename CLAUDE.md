@@ -1663,62 +1663,99 @@ clock or the item; `%v`, `%6`, `%j6`), find and replace (`"old"new"NEBX
 IC1-9S LUW`), `|` chaining, the case cycle, the prompts. Every example
 there is a test vector of the shipped file.
 
-**Operators are PowerShell functions** in `Rename.ps1`, a string and its
-formatter in, a string out:
+**Two syntaxes, one language underneath** (user, 2026-10-26: "both a
+PowerShell user is happy but also an XTree expert is happy that barely
+knows PowerShell"; "the legacy way should convert to the modern way
+first"):
 
-```powershell
-# <level>/Rename.ps1 returns the operators; the first whose Match fits an operation runs it.
-@(
-    @{
-        Name        = 'FindReplace'
-        Match       = '^"'                  # a regex on the operation's text
-        Description = 'Find and replace: "old"new"options'
-        Rename      = {
-            param([string] $Name, [string] $Format, $Context)
-            # ... returns the new name
-        }
-        Examples    = [ordered]@{ '"v2"final"' = 'holiday.final.jpeg' }   # source holiday.v2.jpeg
-    }
-)
-```
+- **Modern: PowerShell itself.** A `to:` line can be
+  - an operator applied to the name: `-replace 'v(\d)', 'r$1'`,
+    `-creplace`, `-ireplace` (the line is read as `$Name <line>`);
+  - an expression: `'{0}_{1:D3}{2}' -f $BaseName, $Counter.Up(1), $Extension`;
+  - a script block, as `Rename-Item -NewName` takes:
+    `{ $_.BaseName.ToLower() + $_.Extension }`.
 
-- **Two tables**: `Operators` (a whole operation: `Mask`, `FindReplace`;
-  the default `Mask` matches anything) and `ColonElements` (one element
-  inside `:…:`: `Counter`, `Date`, `Volume`, `Directory`,
-  `OtherDirectory`), so a user can add `:%e:` for a photo's EXIF date
-  without rewriting the mask.
-- **The engine is small and fixed**: it splits the input at `|`, gives each
-  operation to the first operator that matches, and feeds each result to
-  the next. Everything ZTW-specific is in the Module level's `Rename.ps1`.
-- **`$Context`** (a PwrZTree object): `Item` (the provider's PSObject),
-  `Index` and `Count` in the operation, `Counter` (the one counter all
-  pairs share, §3.3.3), `Now` (the clock at the start), `Container`,
-  `OtherContainer` (null when there is no other pane), `Drive`.
-- **Questions go back to the UI**: an operator that needs the user (a
-  countdown below 0: "Enter new sequence number") returns a question with
-  `$Context.Ask('Enter new sequence number:')`; the engine stops, the
-  prompt asks, and the operation goes on with the answer. Esc cancels the
-  rest.
-- **An error is "Invalid mask: <message>"** in the prompt, and nothing is
-  renamed; the operator's `ErrorRecord` stays reachable.
+  Variables, per item: `$_` (the item), `$Name` (the whole name),
+  `$BaseName` and `$Extension` (as `FileInfo` has them: the extension
+  with its dot, empty without one), `$Index`, `$Count`, `$Date` (the
+  clock when the operation started), `$Counter` (§3.3.3's shared counter:
+  `$Counter.Up(start, step)`, `$Counter.Down(start, step)`; going below 0
+  asks "Enter new sequence number:", as ZTW does), and `$Context`
+  (`Drive`, `Container`, `OtherContainer`).
+- **Legacy: ZTW's language (§3.3) is translated into the modern form
+  first, then only PowerShell runs.** One engine, so both behave the same,
+  and the translation is a lesson: the prompt shows it under the line as
+  you type (`= '{0}_{1:D3}{2}' -f $BaseName, $Counter.Up(1), $Extension`),
+  F1 explains it, and the preview shows both. Translations stick to
+  `-f`, `-replace`/`-ireplace`/`-creplace` and plain methods:
+
+  | ZTW (typed) | PowerShell (runs) |
+  |---|---|
+  | `*<_old>.*` | `'{0}_old{1}' -f $BaseName, $Extension` |
+  | `*.png` | `'{0}.png' -f $BaseName` |
+  | `X*.*` | `'X{0}{1}' -f ($BaseName -replace '^.?'), $Extension` |
+  | `??/*.*` | `'{0}{1}' -f ($BaseName -replace '^(.?)(.?).?(.*?)$', '$1$2$3'), $Extension` |
+  | `*<_>:001:.*` | `'{0}_{1:D3}{2}' -f $BaseName, $Counter.Up(1), $Extension` |
+  | `:5i10:<->*.*` | `'{0:D2}-{1}{2}' -f $Counter.Up(10, 5), $BaseName, $Extension` |
+  | `*:_01:<_of_>:x:.*` | `'{0}_{1:D2}_of_{2}{3}' -f $BaseName, $Counter.Up(1), $Count, $Extension` |
+  | `:yyyy-mm-dd_:*.*` | `'{0:yyyy-MM-dd}_{1}{2}' -f $Date, $BaseName, $Extension` |
+  | `*<_>:wyyyymmdd:.*` | `'{0}_{1:yyyyMMdd}{2}' -f $BaseName, $_.LastWriteTime, $Extension` |
+  | `"v2"final"` | `'{0}{1}' -f ($BaseName -ireplace 'v2', 'final'), $Extension` |
+  | `"."_"X` | `-ireplace '\.', '_'` |
+  | `"v"r"C1` | `'{0}{1}' -f ([regex]::new('v').Replace($BaseName, 'r', 1)), $Extension` (`-replace` cannot stop after N) |
+  | `"""U` | `'{0}{1}' -f $BaseName.ToUpperInvariant(), $Extension` |
+  | `"""BW` | `'{0}{1}' -f (ConvertTo-WordCaps $BaseName), (ConvertTo-WordCaps $Extension)` |
+  | `"holiday"trip" \| *<_>:01:.*` | the two translations, `\|` between them: each stage's result is the next one's `$Name` |
+
+  .NET's date format has no day of the year or century: `jjj` becomes
+  `{n:D3}` of `$Date.DayOfYear`, `cc` `{n:D2}` of the century. ZTW's
+  letters map to .NET's (`mm`→`MM`, `nn`→`mm`, `hh`→`HH`, `t`→`f`,
+  `tt`→`ff`); template characters become quoted literals of the format.
+  `ConvertTo-WordCaps` is PwrZTree's (ZTW's Word Caps is not
+  `TextInfo.ToTitleCase`, which leaves all-caps words alone).
+- **Which syntax a line is**: legacy when one of the translators' `Match`
+  fits it (three `"`; only mask characters and name characters); modern
+  when it starts with `-`, `{` or a quoted string followed by `-f`. A line
+  that is both (a mask `-*.*`, which overwrites the first character with
+  `-`) is legacy, and the translation line shows what it was taken for; a
+  leading `=` forces modern. The `RenameSyntax` option (`Both`, `Legacy`,
+  `PowerShell`) turns either off.
+- **The configuration holds translators, not renamers**, in `Rename.ps1`:
+  each entry translates one legacy operation into modern text, once per
+  operation (not per item); the modern code then runs for each item.
+  Two tables: `Translators` (a whole operation: `FindReplace`, `Mask`)
+  and `ColonElements` (one element of `:…:`, giving a format item and its
+  argument: `Counter`, `Date`, `Volume`, `Directory`, `OtherDirectory`).
+  A user adds legacy-style syntax (`:%e:` for a photo's EXIF date) as a
+  translator too, so their own syntax is shown in PowerShell as well.
+  Example files: `docs/design/configuration-example.md`.
+- **An error is "Invalid mask: <message>"** (a translator's) or
+  PowerShell's own error (the modern code's), in the prompt, and nothing
+  is renamed; the `ErrorRecord` stays reachable.
 - **Where it runs: the global space**, never the UI thread (rule "The UI
   thread never runs commands"). The files are loaded there as text
-  (unbound, per "Bound script blocks" in "Background work"). New names
-  are computed there before anything is renamed, for the preview (F4,
+  (unbound, per "Bound script blocks" in "Background work"), each as a
+  module of its own (its helper functions private to it). New names are
+  computed there before anything is renamed, for the preview (F4,
   Confirm) and to find clashes; then `Rename-Item` runs as the thread job
   it is today.
 - **A cmdlet, so the prompt has it too** (rule "Command letters are real
   PowerShell cmdlets"). Working name `New-ItemName`: items in, objects with
   `PSPath` and `NewName` out, which bind to `Rename-Item` by property name:
-  `$Tagged | New-ItemName '*<_>:001:.*' | Rename-Item`. `R` and Ctrl-R are
+  `$Tagged | New-ItemName '*<_>:001:.*' | Rename-Item`; each object also
+  has the `Expression` the line was translated to, and
+  `New-ItemName '*<_>:001:.*' -Translate` returns only that (learn the
+  PowerShell for a mask). `R` and Ctrl-R are
   that pipeline, with ZTW's prompts. `Copy-Item`/`Move-Item`'s "as:" uses
   the same names. Open: the cmdlet's name.
 - **A history combo box for each kind of entry** (user, 2026-10-26: "a
   specific history combo box for each of those entries in the rename
   spec"). The rename prompt's `to:` line drops down (Alt+Down, or a click
-  on its `▾`) a list of earlier entries, with one tab per operator
-  (`Mask`, `FindReplace`, counters, dates; a user's operator gets its own),
-  and each list holds only that operator's entries. Choosing one puts it
+  on its `▾`) a list of earlier entries, with one tab per translator
+  (`Mask`, `FindReplace`, counters, dates; a user's translator gets its
+  own) and one for PowerShell lines, and each list holds only that kind.
+  History keeps the line **as typed** (an XTree user's lists stay in
+  their syntax); the list shows its translation beside it. Choosing one puts it
   in the line; Up/Down without the list still step through all of them.
   **They are views of PowerShell's history, not stores of their own**
   (rule 5, which the user set when a separate list was proposed): an
@@ -1726,7 +1763,7 @@ formatter in, a string out:
   **command it ran**, `… | New-ItemName -Mask '*<_>:001:.*' | Rename-Item`,
   so it can be repeated or edited at a prompt too. A list is the history
   lines that contain `New-ItemName`, reduced to their `-Mask`, split at
-  `|` and filtered by each operator's `Match`, newest first, each once.
+  `|` and filtered by each translator's `Match`, newest first, each once.
   Masks typed at a plain prompt show up there too. (Today's prompts add
   the bare typed text, `..\dst`, to the history; they move to the command
   form with this.) Copy/Move "as:" and Make dir use the same lists.

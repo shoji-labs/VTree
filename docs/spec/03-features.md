@@ -567,11 +567,13 @@ extension (both survive SSH; rebindable). The prompt's key line says so.
 
 ### 3.3.9 PwrZTree: the language is PowerShell functions
 
-The language above is the **default**, implemented in a PowerShell configuration file shipped
-with the module, and every part of it can be changed or extended by the user's own files. The
-design (levels, the operator contract, where the code runs, the cmdlet) is in `CLAUDE.md`,
-"The rename language". The examples in 3.3.2–3.3.5 are its tests: the shipped file must give
-exactly these results.
+The language above is the **legacy syntax**. PwrZTree also takes PowerShell itself on the
+same line (`-replace`, `-f`, a script block), and translates every legacy line into that
+PowerShell before running it, showing the translation as it is typed. The translators are a
+PowerShell configuration file shipped with the module, and every part of them can be changed
+or extended by the user's own files. The design (levels, the translators, the variables, where
+the code runs, the cmdlet) is in `CLAUDE.md`, "The rename language". The examples in
+3.3.2–3.3.5 are its tests: the translated PowerShell must give exactly these results.
 
 ### 3.3.7 Platform / provider notes for renaming
 
