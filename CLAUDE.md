@@ -1636,10 +1636,38 @@ be its own process in pwsh", like the Pwsh MCP server).
   own `& native` path fails *while* switched (PwrZTree routes those
   anyway); after switching back it works. A script block cannot read the
   ConPTY on a pool thread (no runspace): .NET's `CopyToAsync` does.
-- Not yet decided/built: the relay as the UI's only path to the terminal
-  (frames out, keys and mouse in, window size), which console the process
-  is on when several eXecute consoles run, and Unix (fds 0-2 onto the pty
-  with `dup2`, the UI on a saved descriptor of the real tty).
+- **The design (user, 2026-10-25)**: "detach the current pwsh process from
+  the real console, install a new pseudoconsole in place, and control
+  everything that is sent to the real console ... kind of how wmux works";
+  a layer for Windows and one for Linux/macOS, native code allowed.
+- **Windows needs a relay process on the real console** (probe
+  `tools/Probe-TakeOverConsole.ps1`): handles to the real console kept
+  before `FreeConsole` are dead afterwards (error 6, for writing and for
+  input), and the parent (Windows Terminal) is not attached to the console,
+  so it cannot be reattached through. The relay carries frames out and
+  input in, and is the console to attach back to.
+- **pwsh's console host caches two handles** (`ConsoleControl._outputHandle`
+  and `_keyboardInputHandle`, `static readonly Lazy<SafeFileHandle>`): its
+  own `& native` failed with "handle is invalid" after a switch. The fields
+  cannot be set (initonly), but a created `Lazy` takes a new value through
+  its `_value` field: after each switch the output one gets the new
+  console's `CONOUT$`. Measured: `& native` from the host then lands in
+  the pseudo console, and after switching back the host works.
+- **Linux (and macOS by the same calls)** (probe `tools/Probe-UnixConsole.ps1`,
+  WSL Ubuntu, pwsh 7.6.8): a pty from `posix_openpt`, the real terminal
+  kept by `dup(0)`/`dup(1)` (those stay valid), 0-2 onto the pty with
+  `dup2`. **pwsh started by a terminal leads its session**, and letting go
+  of the controlling terminal (`TIOCNOTTY`) then sends the session SIGHUP:
+  it killed the probe until SIGHUP was ignored around it. As the leader it
+  then takes the pty as its controlling terminal (`TIOCSCTTY`, `tcsetpgrp`),
+  so even a child writing to `/dev/tty` lands in the pty; back, the same in
+  reverse. A process that does not lead its session can only drop the
+  controlling terminal, leaving children with no `/dev/tty`.
+- Still to decide in the build: which console the process is on when
+  several eXecute consoles run (one at a time; a program stays where it
+  started), the pty's size (`TIOCSWINSZ`: the probe's read `0 0`), and
+  .NET's own `Console` state on Unix (it keeps terminal settings for
+  fd 0).
 
 ## Edit (`E`): `ef` in the session, the editor in a pane (built 2026-10-16)
 

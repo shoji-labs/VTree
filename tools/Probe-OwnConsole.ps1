@@ -39,6 +39,8 @@ Add-Type -Namespace Probe -Name Con -MemberDefinition @'
 [DllImport("kernel32.dll", SetLastError = true)] public static extern bool AttachConsole(uint pid);
 [DllImport("kernel32.dll", SetLastError = true)] public static extern bool SetStdHandle(int which, IntPtr handle);
 [DllImport("kernel32.dll", SetLastError = true)] public static extern bool SetHandleInformation(IntPtr handle, uint mask, uint flags);
+public static Microsoft.Win32.SafeHandles.SafeFileHandle OpenConIn() { return new Microsoft.Win32.SafeHandles.SafeFileHandle(CreateFileW("CONIN$", 0xC0000000, 3, IntPtr.Zero, 3, 0, IntPtr.Zero), true); }
+public static Microsoft.Win32.SafeHandles.SafeFileHandle OpenConOut() { return new Microsoft.Win32.SafeHandles.SafeFileHandle(CreateFileW("CONOUT$", 0xC0000000, 3, IntPtr.Zero, 3, 0, IntPtr.Zero), true); }
 [DllImport("kernel32.dll", SetLastError = true, CharSet = CharSet.Unicode)] public static extern IntPtr CreateFileW(string name, uint access, uint share, IntPtr security, uint disposition, uint flags, IntPtr template);
 '@
 
@@ -89,9 +91,35 @@ foreach ($a in '/c', 'echo CHILD-PROCESS-START') { $psi.ArgumentList.Add($a) }
 $psi.UseShellExecute = $false
 $p = [Diagnostics.Process]::Start($psi); $p.WaitForExit()
 Trace 'Process.Start child done'
-# `& native` is not tried here: pwsh's own console host caches the old
-# console's handles, and its native-command path fails after the switch
-# (PwrZTree routes those itself). A console program asks the console for its size:
+# pwsh's console host caches the console's handles (ConsoleControl's
+# _keyboardInputHandle and _outputHandle, Lazy<SafeFileHandle>): fresh,
+# unopened ones make it open the console it is on now.
+function Reset-HostHandles {
+    $control = [AppDomain]::CurrentDomain.GetAssemblies().Where({ $_.GetName().Name -eq 'Microsoft.PowerShell.ConsoleHost' })[0].GetType('Microsoft.PowerShell.ConsoleControl')
+    $flags = [Reflection.BindingFlags]'Static,NonPublic'
+    $kind = [Lazy[Microsoft.Win32.SafeHandles.SafeFileHandle]]
+    $factories = @{
+        _keyboardInputHandle = [Probe.Con].GetMethod('OpenConIn')
+        _outputHandle        = [Probe.Con].GetMethod('OpenConOut')
+    }
+    # The fields are static readonly (cannot be set once the type is
+    # initialized), but the Lazy they hold is an ordinary object: a created
+    # one gets the new console's handle as its value; one not created yet
+    # will open the console it is on when first used.
+    $value = $kind.GetField('_value', [Reflection.BindingFlags]'Instance,NonPublic')
+    foreach ($name in $factories.Keys) {
+        $lazy = $control.GetField($name, $flags).GetValue($null)
+        if ($lazy.IsValueCreated) {
+            $value.SetValue($lazy, $factories[$name].Invoke($null, @()))
+        }
+
+        Trace "reset $name (created: $($lazy.IsValueCreated))"
+    }
+}
+Reset-HostHandles
+cmd.exe /c echo CHILD-AMPERSAND
+Trace '& native from the host done'
+# A console program asks the console for its size:
 $size = [Diagnostics.ProcessStartInfo]::new('pwsh.exe')
 foreach ($a in '-NoProfile', '-Command', 'Write-Host ("CHILD-SIZE {0}x{1} AMPERSAND-SKIPPED" -f $Host.UI.RawUI.WindowSize.Width, $Host.UI.RawUI.WindowSize.Height)') { $size.ArgumentList.Add($a) }
 $size.UseShellExecute = $false
@@ -118,6 +146,7 @@ $conin = [Probe.Con]::CreateFileW('CONIN$', $readWrite, $share, [IntPtr]::Zero, 
 [Probe.Con]::SetHandleInformation($conin, $inherit, $inherit) | Out-Null
 $restored = [Probe.Con]::SetStdHandle($stdOut, $conout) -and [Probe.Con]::SetStdHandle($stdErr, $conout) -and [Probe.Con]::SetStdHandle($stdIn, $conin)
 Trace "back: attached=$back std=$restored"
+Reset-HostHandles
 $server.Dispose()
 $pty.Kill()
 Start-Sleep -Milliseconds 300
