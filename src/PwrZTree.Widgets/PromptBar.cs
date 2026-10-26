@@ -79,6 +79,30 @@ public sealed class PromptBar : Element
     /// <summary>Which keys the key line lists.</summary>
     public IReadOnlyList<string> Keys { get; set; } = ["{◄─┘} OK", "{Esc} Cancel", "{↑↓} History", "{Tab} Complete"];
 
+    /// <summary>
+    /// The prompt's own history lists (ZTW's, spec §3.6): with a store, Up and
+    /// Down open the history window (<see cref="HistoryWindow"/>) instead of
+    /// stepping through <see cref="LineEditor.History"/>; F3 recalls the
+    /// newest entry; Ctrl with a letter or digit recalls the entry it marks,
+    /// Alt with it recalls and accepts; Alt+Up keeps the line in the list.
+    /// </summary>
+    public IHistoryStore? HistoryStore { get; set; }
+
+    /// <summary>The lists the window's Tab steps through (File, Dir); the first is the prompt's own unless <see cref="HistoryMode"/> says otherwise.</summary>
+    public IReadOnlyList<HistoryMode> HistoryModes { get; set; } = [];
+
+    /// <summary>The list the window opens on.</summary>
+    public int HistoryMode { get; set; }
+
+    /// <summary>What goes between the line and an entry appended from the window (<c>|</c> in a rename, <c>,</c> in a filespec), or null.</summary>
+    public string? AppendSeparator { get; set; }
+
+    /// <summary>The history window, while it is open.</summary>
+    public HistoryWindow? Window { get; private set; }
+
+    /// <summary>Ctrl+Ins in the history window: the host puts the text on the clipboard.</summary>
+    public event EventHandler<HistoryRetrievedEventArgs>? CopyRequested;
+
     /// <summary>The line changed (typed, recalled, completed).</summary>
     public event EventHandler? Edited;
 
@@ -126,6 +150,11 @@ public sealed class PromptBar : Element
         }
 
         _completion = null; // any other key keeps what was chosen
+        if (HistoryStore is { } store && HistoryModes.Count > 0 && HistoryKey(store, key, before))
+        {
+            return;
+        }
+
         switch (key.Key)
         {
             case KeyCode.Enter:
@@ -139,6 +168,103 @@ public sealed class PromptBar : Element
                 RaiseEdited(before);
                 break;
         }
+    }
+
+    // The keys of ZTW's history at a prompt; true when the key was one of them.
+    private bool HistoryKey(IHistoryStore store, KeyInput key, string before)
+    {
+        var alt = (key.Modifiers & KeyModifiers.Alt) != 0;
+        var control = (key.Modifiers & KeyModifiers.Control) != 0;
+        var list = HistoryModes[Math.Clamp(HistoryMode, 0, HistoryModes.Count - 1)].List;
+        switch (key.Key)
+        {
+            case KeyCode.Up when alt:
+                if (Editor.Text.Length > 0)
+                {
+                    store.Add(list, Editor.Text); // kept in the list, the line still being edited
+                }
+
+                return true;
+            case KeyCode.Up or KeyCode.Down:
+                OpenWindow(store, atNewest: key.Key == KeyCode.Up);
+                return true;
+            case KeyCode.F3:
+                if (store.Read(list) is { Count: > 0 } entries)
+                {
+                    Put(entries[0].Text, before); // the newest
+                }
+
+                return true;
+            case KeyCode.Character when (alt || control) && char.IsAsciiLetterOrDigit(key.Character):
+                var mark = char.ToUpperInvariant(key.Character);
+                if (store.Read(list).FirstOrDefault(i => i.Mark == mark) is { } marked)
+                {
+                    Put(marked.Text, before);
+                    if (alt)
+                    {
+                        Accepted?.Invoke(this, new PromptAcceptedEventArgs(Editor.Text));
+                    }
+                }
+
+                return true;
+            default:
+                return false;
+        }
+    }
+
+    private void Put(string text, string before)
+    {
+        Editor.Replace(0, Editor.Text.Length, text);
+        RaiseEdited(before);
+    }
+
+    // The window just above the prompt, as wide as the line, as tall as its entries (at most what is above).
+    private void OpenWindow(IHistoryStore store, bool atNewest)
+    {
+        if (Screen is not { } screen || Window is not null)
+        {
+            return;
+        }
+
+        var window = new HistoryWindow(store, HistoryModes, HistoryMode, atNewest) { Text = Text, Value = Value };
+        var at = ScreenBounds;
+        var height = Math.Min(HistoryWindow.HeightFor(window.Shown.Count), Math.Max(HistoryWindow.HeightFor(1), at.Row));
+        var column = Math.Min(CommandMenu.TitleWidth - 1, Math.Max(0, at.Width - 20));
+        window.Bounds = new Rect(Math.Max(0, at.Row - height), at.Column + column, Math.Min(height, Math.Max(1, at.Row)), Math.Max(20, at.Width - column));
+        Window = window;
+        screen.Add(window);
+        screen.Focus.Focus(window);
+        window.Retrieved += (s, e) =>
+        {
+            var before = Editor.Text;
+            if (e.Append)
+            {
+                var separator = Editor.Text.Length > 0 ? AppendSeparator ?? string.Empty : string.Empty;
+                Put(Editor.Text + separator + e.Text, before); // the window stays for more
+                return;
+            }
+
+            CloseWindow();
+            Put(e.Text, before);
+            if (e.Execute)
+            {
+                Accepted?.Invoke(this, new PromptAcceptedEventArgs(Editor.Text));
+            }
+        };
+        window.Cancelled += (s, e) => CloseWindow();
+        window.CopyRequested += (s, e) => CopyRequested?.Invoke(this, e);
+    }
+
+    private void CloseWindow()
+    {
+        if (Window is not { } window)
+        {
+            return;
+        }
+
+        Window = null;
+        window.Parent?.Remove(window);
+        Screen?.Focus.Focus(this);
     }
 
     private void RaiseEdited(string before)

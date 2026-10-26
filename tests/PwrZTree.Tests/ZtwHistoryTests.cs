@@ -81,6 +81,33 @@ public sealed class ZtwHistoryTests : IDisposable
     }
 
     [Fact]
+    public void Marks_are_written_as_ZTreeWin_writes_them()
+    {
+        var path = File(ZtreeWins);
+        var letterK = 'k';
+
+        Assert.True(ZtwHistory.SetMark(path, Rename, "a1.txt", letterK));
+        Assert.False(ZtwHistory.SetMark(path, Rename, "second.txt", 'B')); // B is first.txt's
+        Assert.True(ZtwHistory.SetMark(path, Rename, "second.txt", null));
+
+        var lines = Text(path).Split(CrLf);
+        Assert.Contains("ws=second.txt", lines);
+        Assert.Contains("WSKa1.txt", lines);   // marks are upper case, after the upper-case code
+        Assert.Contains("WSBfirst.txt", lines);
+    }
+
+    [Fact]
+    public void Removing_takes_only_an_unmarked_entry()
+    {
+        var path = File(ZtreeWins);
+
+        Assert.False(ZtwHistory.Remove(path, Rename, "first.txt"));
+        Assert.True(ZtwHistory.Remove(path, Rename, "a1.txt"));
+
+        Assert.Equal(["second.txt", "first.txt"], ZtwHistory.Recent(path, Rename));
+    }
+
+    [Fact]
     public void A_new_list_goes_where_its_code_sorts()
     {
         var path = File(ZtreeWins);

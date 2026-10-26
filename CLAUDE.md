@@ -1827,8 +1827,30 @@ first"):
   this "is a PwrZTree specific history"; the history spec is §3.6.2). The
   lists are ZTreeWin's, in its `ZTW.HST` format (`ZtwHistory`), not views
   of PowerShell's history: the first design here was, until the user
-  called that a mistake. ZTW's history window (Tab between the File and
-  Dir lists, marks, filters) is not built: Up/Down step through the list.
+  called that a mistake.
+- **ZTW's history window (built 2026-10-26; `HistoryWindow`, Widgets)**
+  opens above the prompt: Up opens it on the newest entry, Down on the
+  oldest. Oldest is at the top; a mark is `■` (kept, stored `+`) or its
+  letter.
+  - **Taking an entry:** Enter, or the entry's letter or digit, puts it in
+    the line; Alt with the letter also accepts the line. `|` or `+`
+    appends the entry (with `|` in a rename, `,` in a filespec) and the
+    window stays open.
+  - **Changing the list:** Del removes an unmarked entry; Ins keeps or
+    unkeeps one; Ctrl with a letter bookmarks the entry, or goes to the
+    entry already holding that letter.
+  - **Viewing:** Left/Right filter (All, Marked, Bookmarked, Unmarked);
+    Alt+Left/Right sort (None, Mark, Text); Tab and Shift+Tab switch lists
+    (a rename's File `ws` and Dir `dn`); F4 reads the file again.
+  - **Copying:** Ctrl+Ins puts the entry on the clipboard by OSC 52
+    (`WriteTransaction.SetClipboard`, new).
+  - **At the prompt itself** (`PromptBar.HistoryStore`): F3 recalls the
+    newest entry; Ctrl with a letter recalls that entry, Alt with it
+    recalls and accepts; Alt+Up keeps the line in the list.
+  - **Saving:** every change is written at once (`ZtwHistoryStore` over
+    `ZtwHistory.Remove` and `SetMark`), so ZTW's F3 Save has nothing to
+    do.
+  - **Not built:** ZTW's Alt-F10 maintenance menu.
 - Not built yet: F4 (confirm on or off), the Rename protection option,
   Alt-C/Alt-X case cycling, F5 (the previous name), the `Options.psd1`
   `RenameSyntax` switch, the user's `%j6` (no split screen yet), and

@@ -144,8 +144,60 @@ public static class ZtwHistory
     }
 
     /// <summary>A list's entries, newest first (marked ones too); empty when the file is missing.</summary>
-    public static IReadOnlyList<string> Recent(string path, string list) =>
-        Read(path).OfType<HistoryEntry>().Where(e => e.List.Equals(list, StringComparison.OrdinalIgnoreCase)).Select(e => e.Text).ToList();
+    public static IReadOnlyList<string> Recent(string path, string list) => Entries(path, list).Select(e => e.Text).ToList();
+
+    /// <summary>A list's entries with their marks, newest first.</summary>
+    public static IReadOnlyList<HistoryEntry> Entries(string path, string list)
+    {
+        ArgumentNullException.ThrowIfNull(path);
+        ArgumentNullException.ThrowIfNull(list);
+        return Read(path).OfType<HistoryEntry>().Where(e => e.List.Equals(list, StringComparison.OrdinalIgnoreCase)).ToList();
+    }
+
+    /// <summary>Removes an unmarked entry (ZTW: Del removes it, unless it is marked); false when there was none.</summary>
+    public static bool Remove(string path, string list, string text)
+    {
+        var removed = false;
+        Update(path, list, entries =>
+        {
+            removed = entries.RemoveAll(e => e.Mark is null && e.Text == text) > 0;
+            return entries;
+        });
+        return removed;
+    }
+
+    /// <summary>
+    /// Marks an entry: <c>+</c> (Ins: kept, never rolled off) or a letter or
+    /// digit (recalled by it); null takes the mark away. A letter or digit
+    /// another entry has is not taken from it: false.
+    /// </summary>
+    public static bool SetMark(string path, string list, string text, char? mark)
+    {
+        if (mark is { } m && m != '+' && !char.IsAsciiLetterOrDigit(m))
+        {
+            throw new ArgumentOutOfRangeException(nameof(mark), mark, "A mark is +, a letter or a digit.");
+        }
+
+        var set = false;
+        Update(path, list, entries =>
+        {
+            var upper = mark is { } letter ? char.ToUpperInvariant(letter) : (char?)null;
+            if (upper is not null and not '+' && entries.Any(e => e.Mark == upper && e.Text != text))
+            {
+                return entries;
+            }
+
+            var at = entries.FindIndex(e => e.Text == text);
+            if (at >= 0)
+            {
+                entries[at] = entries[at] with { Mark = upper };
+                set = true;
+            }
+
+            return entries;
+        });
+        return set;
+    }
 
     /// <summary>
     /// Puts <paramref name="text"/> first in <paramref name="list"/> (an
@@ -163,18 +215,28 @@ public static class ZtwHistory
             return;
         }
 
+        Update(path, list, mine =>
+        {
+            if (mine.Any(e => e.Mark is not null && e.Text == text))
+            {
+                return mine;
+            }
+
+            var kept = mine.Where(e => !(e.Mark is null && e.Text == text)).ToList();
+            kept.Insert(0, new HistoryEntry(list.ToLowerInvariant(), text));
+            var unmarked = 0;
+            return kept.Where(e => e.Mark is not null || ++unmarked <= MaxUnmarked).ToList();
+        });
+    }
+
+    // Reads the file, changes one list (newest first), writes it whole.
+    private static void Update(string path, string list, Func<List<HistoryEntry>, List<HistoryEntry>> change)
+    {
+        ArgumentNullException.ThrowIfNull(path);
+        ArgumentNullException.ThrowIfNull(list);
         var lines = Read(path);
         var code = list.ToLowerInvariant();
-        var mine = lines.OfType<HistoryEntry>().Where(e => e.List == code).ToList();
-        if (mine.Any(e => e.Mark is not null && e.Text == text))
-        {
-            return;
-        }
-
-        var kept = mine.Where(e => !(e.Mark is null && e.Text == text)).ToList();
-        kept.Insert(0, new HistoryEntry(code, text));
-        var unmarked = 0;
-        kept = kept.Where(e => e.Mark is not null || ++unmarked <= MaxUnmarked).ToList();
+        var kept = change(lines.OfType<HistoryEntry>().Where(e => e.List == code).ToList());
 
         // The list goes where it was, or where its code sorts among the others.
         var at = lines.FindIndex(l => l is HistoryEntry e && e.List == code);

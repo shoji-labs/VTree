@@ -118,6 +118,7 @@ public sealed class LineEditor(string label, string text = "")
 
     private void Set(string value, int cursor)
     {
+        _replace = false; // edited: no longer a proposal
         Text = value;
         Cursor = cursor;
         _typed = value;

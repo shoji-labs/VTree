@@ -1735,10 +1735,26 @@ public sealed class SessionMode : IDisposable
             ReplaceOnType = historyPath is not null, // ZTW's prompts: what is proposed goes when typing starts
         };
         var prompt = new PromptBar(title + ":", subject, editor) { Complete = command is null ? null : (line, cursor) => TypedPath.Complete(_session, command, line, cursor) };
-        if (command is null)
+        if (historyPath is not null)
         {
-            prompt.Keys = ["{◄─┘} OK", "{Esc} Cancel", "{↑↓} History"];
+            // ZTW's history window over the prompt's lists (File and Dir for a rename), marks and all.
+            (prompt.HistoryModes, prompt.HistoryMode) = ZtwHistoryStore.ModesFor(list!);
+            prompt.HistoryStore = new ZtwHistoryStore(historyPath);
+            prompt.AppendSeparator = ZtwHistoryStore.SeparatorFor(list!);
+            prompt.CopyRequested += (s, e) =>
+            {
+                using var tx = _term.BeginWrite();
+                tx.SetClipboard(e.Text);
+            };
         }
+
+        prompt.Keys = (command is null, historyPath is null) switch
+        {
+            (true, true) => ["{◄─┘} OK", "{Esc} Cancel", "{↑↓} History"],
+            (false, true) => ["{◄─┘} OK", "{Esc} Cancel", "{↑↓} History", "{Tab} Complete"],
+            (true, false) => ["{◄─┘} OK", "{Esc} Cancel", "{↑} History", "{F3} Last"],
+            _ => ["{◄─┘} OK", "{Esc} Cancel", "{↑} History", "{F3} Last", "{Tab} Complete"],
+        };
 
         var back = _screen.Focus.Focused;
         _prompt = prompt;

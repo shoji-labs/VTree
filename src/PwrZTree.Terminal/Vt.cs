@@ -93,6 +93,10 @@ internal static class Vt
           .Append(Math.Clamp(percent, 0, 100)).Append(Bel);
     }
 
+    /// <summary>OSC 52: puts <paramref name="text"/> on the terminal's clipboard (works over SSH; the terminal may ask the user, or refuse).</summary>
+    public static void Clipboard(StringBuilder sb, string text) =>
+        sb.Append(Esc).Append("]52;c;").Append(Convert.ToBase64String(Encoding.UTF8.GetBytes(text))).Append(Bel);
+
     /// <summary>DECAWM: auto-wrap at the right margin on or off. Off, text past the last column overwrites it instead of wrapping.</summary>
     public static void AutoWrap(StringBuilder sb, bool on) =>
         sb.Append(Csi).Append("?7").Append(on ? 'h' : 'l');

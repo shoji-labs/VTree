@@ -920,8 +920,9 @@ was "a mistake": a rename's Up showed PowerShell commands. Now:
   they were.
 * A rename also goes into PowerShell's history as the command it is
   (`… | New-ItemName -Mask '…' | Rename-Item`), so it can be repeated at a prompt.
-* The history window (Tab between modes, marks, filters) is not built: Up/Down step through
-  the list.
+* The history window is built with the keys of 3.6.1. Every change is written at once, so
+  F3 (save) has nothing to do; F4 reads the file again. Ctrl-Ins copies through the terminal
+  (OSC 52, so it works over SSH). The Alt-F10 maintenance menu is not built.
 
 ---
 

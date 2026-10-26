@@ -131,6 +131,14 @@ public sealed class WriteTransaction : IDisposable
         Vt.EraseToEndOfLine(_buffer);
     }
 
+    /// <summary>Puts <paramref name="text"/> on the terminal's clipboard (OSC 52: works over SSH, where the system's clipboard is the other end's).</summary>
+    public void SetClipboard(string text)
+    {
+        ArgumentNullException.ThrowIfNull(text);
+        ThrowIfEnded();
+        Vt.Clipboard(_buffer, text);
+    }
+
     /// <summary>
     /// Remembers the cursor position; disposing the scope moves the cursor
     /// back there. Use it to draw elsewhere (a status line, a clock) and
