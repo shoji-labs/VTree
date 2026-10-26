@@ -1605,9 +1605,154 @@ so design taking this into consideration".
 - Demo: `-Bulk 3000 -Tag 'bulk*' -CopyTagged '..\..\dst'` copies 3,000
   one-megabyte items at the start (`docs/design/item-operations-progress.png`).
 - Not built yet: Delete (`D`), Make dir (`M` in the tree), the tagged
-  move and rename (Ctrl+R with masks), ZTW's "as:" second prompt and F2
-  browse, copying a folder from the tree, the tree badge's percent for
-  operations that only count items.
+  move and rename (Ctrl+R with masks, designed below), ZTW's "as:" second
+  prompt and F2 browse, copying a folder from the tree, the tree badge's
+  percent for operations that only count items.
+
+## Configuration: levels of PowerShell files (design, 2026-10-26)
+
+User: the rename language "belongs to the configuration section of the
+app. This configuration is stored by levels, for example a file in the
+install directory of the module, then another in the user profile
+directory".
+
+- **Levels, lowest first; a later level overrides an earlier one, entry by
+  entry** (not file by file):
+
+  | Level | Folder | Who writes it |
+  |---|---|---|
+  | Module | `<module>/Configuration/` | PwrZTree: ZTW's behaviour, full fidelity. Never edited by the user (an update replaces it). |
+  | AllUsers | `Split-Path $PROFILE.AllUsersAllHosts` + `/PwrZTree/` | an administrator |
+  | CurrentUser | `Split-Path $PROFILE.CurrentUserAllHosts` + `/PwrZTree/` (`~\Documents\PowerShell\PwrZTree`, `~/.config/powershell/PwrZTree`) | the user. Next to their profile, so a profile repository (the user's MyPowerShell) versions and syncs it across machines. |
+  | Session | `Enter-ZTree -ConfigPath <folder>` | one session (ZTW's alternate configuration directory) |
+
+- **One file per topic, the same name at every level**: `Rename.ps1` (the
+  rename language, below), later `Options.psd1` (Alt-F10's options:
+  rename protection, Tab case mode...), `Keys.psd1` (the keymap),
+  `Theme.psd1`, `Menu.psd1`. **Data is `.psd1`** (`Import-PowerShellDataFile`:
+  no code runs). **Logic is `.ps1`**, a script that returns its entries;
+  it is the user's own code, as trusted as `$PROFILE`, run under the
+  user's execution policy.
+- **Merging is by entry name**: an entry with a name an earlier level has
+  replaces it; a new name adds one; `@{ Name = 'X'; Remove = $true }`
+  takes one away. So a user's file holds only what they change.
+- **Nothing silently** (design rule): a file that fails to load (parse
+  error, a throwing script, a blocked script) is skipped with its error in
+  the status line and on F1's configuration page; the levels under it still
+  apply. `Get-ZTreeConfiguration` returns the effective entries, each with
+  its `Level` and `Path`, so "where does this behaviour come from" has an
+  answer.
+- Files are read again when their `LastWriteTime` changes (checked when a
+  command that uses the topic starts), so editing `Rename.ps1` needs no
+  restart.
+
+## The rename language (design, 2026-10-26)
+
+User: ZTreeGold's rename "has its own mini scripting language, where you
+could use 3 double quotes to do find and replace, or colon with 001 to do
+counters"; "a PowerShell configuration file with PowerShell logic that
+implements these functions, basically a string plus formatter input that
+returns another string. By default we will provide full fidelity with
+ztree, but the user can add or modify these."
+
+**The language is specified in `docs/spec/03-features.md` §3.3** (from the
+manual and from ZTW 2.4.217 itself, 2026-10-26): the mask (`* ? /`,
+`<insert>`, overwriting characters, name and extension sections), colon
+pairs (counters with step, `i`/`d`, `x`/`0x`; dates and times of the
+clock or the item; `%v`, `%6`, `%j6`), find and replace (`"old"new"NEBX
+IC1-9S LUW`), `|` chaining, the case cycle, the prompts. Every example
+there is a test vector of the shipped file.
+
+**Operators are PowerShell functions** in `Rename.ps1`, a string and its
+formatter in, a string out:
+
+```powershell
+# <level>/Rename.ps1 returns the operators; the first whose Match fits an operation runs it.
+@(
+    @{
+        Name        = 'FindReplace'
+        Match       = '^"'                  # a regex on the operation's text
+        Description = 'Find and replace: "old"new"options'
+        Rename      = {
+            param([string] $Name, [string] $Format, $Context)
+            # ... returns the new name
+        }
+        Examples    = [ordered]@{ '"v2"final"' = 'holiday.final.jpeg' }   # source holiday.v2.jpeg
+    }
+)
+```
+
+- **Two tables**: `Operators` (a whole operation: `Mask`, `FindReplace`;
+  the default `Mask` matches anything) and `ColonElements` (one element
+  inside `:…:`: `Counter`, `Date`, `Volume`, `Directory`,
+  `OtherDirectory`), so a user can add `:%e:` for a photo's EXIF date
+  without rewriting the mask.
+- **The engine is small and fixed**: it splits the input at `|`, gives each
+  operation to the first operator that matches, and feeds each result to
+  the next. Everything ZTW-specific is in the Module level's `Rename.ps1`.
+- **`$Context`** (a PwrZTree object): `Item` (the provider's PSObject),
+  `Index` and `Count` in the operation, `Counter` (the one counter all
+  pairs share, §3.3.3), `Now` (the clock at the start), `Container`,
+  `OtherContainer` (null when there is no other pane), `Drive`.
+- **Questions go back to the UI**: an operator that needs the user (a
+  countdown below 0: "Enter new sequence number") returns a question with
+  `$Context.Ask('Enter new sequence number:')`; the engine stops, the
+  prompt asks, and the operation goes on with the answer. Esc cancels the
+  rest.
+- **An error is "Invalid mask: <message>"** in the prompt, and nothing is
+  renamed; the operator's `ErrorRecord` stays reachable.
+- **Where it runs: the global space**, never the UI thread (rule "The UI
+  thread never runs commands"). The files are loaded there as text
+  (unbound, per "Bound script blocks" in "Background work"). New names
+  are computed there before anything is renamed, for the preview (F4,
+  Confirm) and to find clashes; then `Rename-Item` runs as the thread job
+  it is today.
+- **A cmdlet, so the prompt has it too** (rule "Command letters are real
+  PowerShell cmdlets"). Working name `New-ItemName`: items in, objects with
+  `PSPath` and `NewName` out, which bind to `Rename-Item` by property name:
+  `$Tagged | New-ItemName '*<_>:001:.*' | Rename-Item`. `R` and Ctrl-R are
+  that pipeline, with ZTW's prompts. `Copy-Item`/`Move-Item`'s "as:" uses
+  the same names. Open: the cmdlet's name.
+- Other places the language is used (§3.3.1): Copy/Move "as:", Make dir's
+  colon pairs.
+- Documentation: an `about_PwrZTree_Rename` help topic, from §3.3 and the
+  effective operators' `Description` and `Examples` (a user's operator is
+  documented by its own entry), shown by F1 in a rename prompt (below).
+
+## F1 is Get-Help (design, 2026-10-26)
+
+User: "the F1 of the app should be a fancy get-help page, same for other
+cmdlets".
+
+- **PwrZTree's help is PowerShell help.** Every exported cmdlet
+  (`Enter-ZTree`, `Convert-FromJson`, `Convert-FromXml`, `New-ItemName`,
+  `Get-ZTreeConfiguration`...) has full help, and each window and prompt
+  has an `about_PwrZTree_*` topic (`DirectoryWindow`, `FileWindow`,
+  `Viewer`, `Rename`, `FileSpec`, `Configuration`, `Keys`). Written in
+  Markdown under `docs/help/`, built to MAML and `about_*.help.txt`
+  (Microsoft.PowerShell.PlatyPS) into the module, so `Get-Help Enter-ZTree
+  -Full` and `Get-Help about_PwrZTree_Rename` work at a plain prompt too.
+- **F1 shows the topic of where you are**, in a help window (full screen,
+  as the viewer): the tree, the file list, the viewer, a rename or filespec
+  prompt each open their topic. At an eXecute prompt F1 stays PSReadLine's
+  (`ShowCommandHelp`, the user's binding).
+- **Fancy means drawn from the help objects, not their text.** `Get-Help`
+  returns objects (name, synopsis, syntax, parameters, examples, links);
+  the window draws them: headings in the frame colours; the syntax and
+  every example's code coloured as PSReadLine colours it (PowerShell's
+  tokenizer and the user's `Get-PSReadLineOption` colours); parameters as
+  a table (type, required, position, pipeline input, wildcards); related
+  links that **navigate inside the window** (a cmdlet or about topic:
+  Enter or a click opens it, Backspace goes back) and web addresses as
+  OSC 8. The viewer's keys work (search, go to, wrap).
+- **Any command's help opens there**, not only PwrZTree's: a related link
+  to `Rename-Item`, or the command under the cursor in a prompt.
+- **Key tables come from the keymap**, never written by hand: the keymap
+  is data and rebindable, so a fixed table would be wrong after a rebind.
+  The about topics hold the prose; the window fills in the live keys
+  (today's F1 lists hard-coded keys in `SessionMode`).
+- `Get-Help` runs in the global space (it is a command), with the
+  module's help folder there.
 
 ## What the file window lists: filespec, sort, scopes (built 2026-10-25)
 

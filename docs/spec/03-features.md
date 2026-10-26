@@ -54,13 +54,13 @@ detail of the original.
 
    | Purpose | API | Windows | Linux / macOS |
    |---|---|---|---|
-   | Config (`PwrZTree.psd1`, colours, menu, no-log list) | `[Environment]::GetFolderPath('ApplicationData')` + `/PwrZTree` | `%APPDATA%\PwrZTree` | `$XDG_CONFIG_HOME/PwrZTree` or `~/.config/PwrZTree` |
+   | Config (options, rename language, colours, menu, no-log list): **levels**, see `CLAUDE.md` "Configuration" (2026-10-26, supersedes `%APPDATA%`) | the module's `Configuration/`, then `Split-Path $PROFILE.AllUsersAllHosts` + `/PwrZTree`, then `Split-Path $PROFILE.CurrentUserAllHosts` + `/PwrZTree` | `…\Documents\PowerShell\PwrZTree` | `~/.config/powershell/PwrZTree` |
    | Data (path/filespec histories, macros, saved volumes, error logs) | `[Environment]::GetFolderPath('LocalApplicationData')` + `/PwrZTree` | `%LOCALAPPDATA%\PwrZTree` | `$XDG_DATA_HOME/PwrZTree` or `~/.local/share/PwrZTree` |
    | Session temp (equivalent of `ZTMP###`) | `[IO.Path]::GetTempPath()` + `PwrZTree-<pid>` | `%TEMP%` | `$TMPDIR` or `/tmp` |
-   | Module-shipped defaults | `$PSScriptRoot` of the module | | |
+   | Module-shipped defaults | the module's `Configuration/` (the first level above) | | |
 
    An explicit `-ConfigPath` (equivalent of ZTreeWin's "Start in" alternate configuration
-   directory and of `/ZI`, `/ZC`) overrides the whole config directory.
+   directory and of `/ZI`, `/ZC`) adds one more level, on top of the others.
 
 ---
 
@@ -425,12 +425,19 @@ Rules:
 * `x` / `0x` let a counter be expressed relative to the item count, e.g. "n of N" labelling or
   counting down to 1 (or 0).
 * If several counter pairs appear, they share **one** counter whose start value is the value
-  of the **last** counter pair in the mask. `TODO(verify)` how this interacts when one pair is
-  `x` (the original's own examples combine a counter with a constant `x` and the `x` pair stays
-  constant, which suggests `x` pairs are constants, not counters).
-* Letters that are not date elements and not `i`/`d`/`x` are invalid (e.g. `:00Q:`), and a
-  wildcard directly following counter digits is invalid (`TODO(verify)` exact rule — the
-  original rejects `:00?:` but accepts wildcards after template characters).
+  of the **last** counter pair in the mask.
+* **A pair that is only `x` or `0x` is a constant** (the item count, or one less), not a
+  counter: the manual's `*:_01:<_of_>:x:.*` gives `ABC.DEF_01_of_42.XYZ` for the first of 42.
+  With `i`/`d` in front, `x` is a counter's start: `*:_dx:<_of_>:x:.*` gives
+  `…_42_of_42…` first and counts down; `*:_1d0x:<_of_>:0x:.*` gives `…_41_of_41…`.
+* **A countdown never goes below 0.** Observed (ZTreeWin 2.4.217, `*:d1:.*` on five tagged
+  files): `a1`, `b0`, then for the third file the rename stops and asks **"Enter new sequence
+  number:"**; typing `7` gave `c7`, `d6`, `e5`. Esc there cancels the rest of the operation
+  (files already renamed stay renamed).
+* Letters that are not date elements and not `i`/`d`/`x` are invalid (`*:00X:.*`), a wildcard
+  directly after counter digits is invalid (`*:00?:.*`), and so is an unclosed pair
+  (`*:001.*`): all three are the manual's "Invalid mask" examples. Wildcards after template
+  characters or date elements are fine (`:mmddyy-*-001:.*`, `*:(001)????:.*`).
 
 Examples (12 tagged files, first is `holiday.v2.jpeg`):
 
@@ -438,9 +445,16 @@ Examples (12 tagged files, first is `holiday.v2.jpeg`):
 |---|---|---|
 | `*<_>:001:.*` | `holiday.v2_001.jpeg` | `…_012.jpeg` |
 | `:5i10:<->*.*` | `10-holiday.v2.jpeg` | `65-…` |
-| `*:-d9:.*` | `holiday.v2-9.jpeg` | 10th file reaches 0, 11th/12th go below 0 — `TODO(verify)` what the original does past 0 |
-| `*<[>:01:<->:x:<]>.*` | `holiday.v2[01-12].jpeg` | `…[12-12].jpeg` (assumes the `x` pair is a constant, see above) |
+| `*:-d9:.*` | `holiday.v2-9.jpeg` | the 10th file is `-0`; the 11th asks for a new sequence number |
+| `*<[>:01:<->:x:<]>.*` | `holiday.v2[01-12].jpeg` | `…[12-12].jpeg` |
 | `*<.part=:1:>.*` | `holiday.v2.part=1.jpeg` | `….part=12.jpeg` |
+
+Manual examples, source `ABC.DEF.XYZ` (name section `ABC.DEF`), first of 42 tagged files:
+`*:001:.*` → `ABC.DEF001.XYZ`; `:01:*.*` → `01ABC.DEF.XYZ`; `*.:500:` → `ABC.DEF.500`;
+`*.*:d99:` → `ABC.DEF.XYZ99`; `*<.>:d100:.*` → `ABC.DEF.100.XYZ`; `*:2i002:.*` →
+`ABC.DEF002.XYZ`; `*:-001:.*` → `ABC.DEF-001.XYZ`; `*:[001]:.*` → `ABC.DEF[001].XYZ`;
+`*.*:.001:*` → `ABC.DEF.XYZ.001`; `*:(001)????:.*` → `ABC(001).DEF.XYZ`;
+`*<.Seq=:001:>.*` and `*:<.Seq>=001:.*` → `ABC.DEF.Seq=001.XYZ`.
 
 ### 3.3.4 Date and time in colon pairs
 
@@ -469,8 +483,26 @@ letter switches to one of the item's own timestamps:
 | `t` | tenths of a second | `3` |
 | `tt` | hundredths of a second | `38` |
 
-2.4 additions (from the release notes, `TODO(verify)` exact syntax): `:%v:` volume label,
-`:%6:` / `:%j6:` name of the current / opposite-pane directory.
+**Place elements** (2.4 additions; syntax observed in ZTreeWin 2.4.217, renaming `a1.txt` in
+`…\ztw-rename-sandbox` on drive `C:` labelled `SystemDisk`):
+
+| Element | Value | `*<_>:…:.*` gave |
+|---|---|---|
+| `%v` | the volume label of the item's drive | `a1_SystemDisk.txt` |
+| `%6` | the name (not the path) of the item's directory | `a1_ztw-rename-sandbox.txt` |
+| `%j6` | the name of the directory in the other pane of a split screen | `a1_ztw-rename-sandbox.txt` (both panes there) |
+
+`:%j6:` with the screen **not** split closed ZTreeWin (twice, reproducible). PwrZTree makes it
+an "Invalid mask: no other pane" error instead. Provider generalisation: `%v` is the drive's
+`Description` on a provider without volume labels (empty if it has none); `%6` is the
+container's leaf name on any provider.
+
+Manual examples (system time 2005-12-31 23:59:59.99): `*:[mm-dd-yy]:.*` →
+`ABC.DEF[12-31-05].XYZ`; `:ccyyjjj.:*.*` → `2005365.ABC.DEF.XYZ`;
+`*:.(mm-dd-ccyy)-[hh;nn;ss.tt]:.*` → `ABC.DEF.(12-31-2005)-[23;59;59.99].XYZ`;
+`*<.mm=:mm: dd=:dd: yy=:yy:>.*` → `ABC.DEF.mm=12 dd=31 yy=05.XYZ`;
+`*:<.mm>=mm<.dd>=dd<.yy>=yy:.*` → `ABC.DEF.mm=12.dd=31.yy=05.XYZ`;
+`:mmddyy-*-001:.*` → `123105-ABC.DEF-001.XYZ`.
 
 Examples: `:yyyy-mm-dd_:*.*` → `2024-06-30_holiday.v2.jpeg`; `*<_>:wyyyymmdd:.*` →
 `holiday.v2_20240115.jpeg` (file's own mtime); `:yymm-??:*.*` → `2406-holiday.v2.jpeg`
@@ -498,7 +530,7 @@ non-overlapping; replaced text is not re-scanned.
 | | `S` | whole-word: occurrence must be bounded by non-letters or the section ends | |
 | Case (one of, applied after replacing, to the targeted sections) | `L` | lower case | |
 | | `U` | upper case | |
-| | `W` | Word Caps (first letter of each word upper, rest lower; word boundary = non-letter) `TODO(verify)` boundary definition | |
+| | `W` | Word Caps: the first letter of the section and every letter after a space or symbol upper, the rest lower (the manual: "the first letter of any word which follows a space or symbol"); digits are not symbols | |
 
 Examples on `holiday.v2.jpeg`:
 
@@ -516,8 +548,30 @@ Examples on `holiday.v2.jpeg`:
 ### 3.3.6 Changing case interactively
 
 On rename-style prompts, `Tab` cycles the case of the name (or name+extension, per CO-4U) and
-`Ctrl-Tab` cycles the case of the extension. Cycle order: as-is → lower → UPPER → Word Caps
-`TODO(verify)` order.
+`Ctrl-Tab` cycles the case of the extension. The manual's order, from the name as typed:
+**ALL UPPER → all lower → Word Caps → `*`** (the section left as it is; in Ctrl-Rename the
+fourth state puts back the highlighted file's name). In PwrZTree, Tab is PowerShell's
+completion (rule 5), so the case cycle moves to **Alt-C** for the name and **Alt-X** for the
+extension (both survive SSH; rebindable). The prompt's key line says so.
+
+### 3.3.8 The prompt (observed, ZTreeWin 2.4.217)
+
+* Ctrl-R in the file window, with tagged items: `RENAME 3 tagged files` and `F4 Confirm (yes)`
+  on the first line, `to:` and the mask below, and the key line `Enter filename mask  Tab
+  Change case  F3 Last  ↑ History  Enter OK  Esc Cancel`. F3 recalls the last mask.
+* With Confirm on (the default, or F4), each item shows `RENAMING: a.txt` / `to: a1.txt` and
+  asks `Rename this file?` with **All**, **No** (the default), **Yes**, Esc to cancel the rest.
+* R on one item: `RENAME file: a1.txt` / `to:`; a complex mask shows the same preview with No,
+  Yes, Esc.
+* A countdown below 0 stops with `Enter new sequence number:` (3.3.3).
+
+### 3.3.9 PwrZTree: the language is PowerShell functions
+
+The language above is the **default**, implemented in a PowerShell configuration file shipped
+with the module, and every part of it can be changed or extended by the user's own files. The
+design (levels, the operator contract, where the code runs, the cmdlet) is in `CLAUDE.md`,
+"The rename language". The examples in 3.3.2–3.3.5 are its tests: the shipped file must give
+exactly these results.
 
 ### 3.3.7 Platform / provider notes for renaming
 
