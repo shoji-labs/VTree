@@ -250,16 +250,18 @@ public sealed class ViewerView : Element
         }
     }
 
-    private void DrawCommands(Canvas canvas, int row)
+    private void DrawCommands(Canvas canvas, int row) => DrawCommands(canvas, row, Commands, Colors);
+
+    /// <summary>A viewer's command line: the title, then each command with its key in the value colour.</summary>
+    internal static void DrawCommands(Canvas canvas, int row, CommandLine commands, ViewerColors colors)
     {
-        var commands = Commands;
-        var column = canvas.Write(row, 0, commands.Title, Colors.Status);
+        var column = canvas.Write(row, 0, commands.Title, colors.Status);
         column = Math.Max(CommandMenu.TitleWidth, column + 1);
         foreach (var command in commands.Commands)
         {
             foreach (var (text, isKey) in CommandMenu.Parse(command))
             {
-                column = canvas.Write(row, column, text, isKey ? Colors.Value : Colors.Status);
+                column = canvas.Write(row, column, text, isKey ? colors.Value : colors.Status);
             }
 
             column += 2;

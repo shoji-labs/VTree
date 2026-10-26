@@ -21,6 +21,12 @@ public sealed record TreeItem(string Name, string Path)
 
     /// <summary>The source's own object (e.g. the provider item), opaque to Widgets.</summary>
     public object? Data { get; init; }
+
+    /// <summary>
+    /// Has no children (a value in a document): logged at once without asking
+    /// the source, and drawn without a marker.
+    /// </summary>
+    public bool IsLeaf { get; init; }
 }
 
 /// <summary>Whether a node's children have been read ("logged", in ZTW's words).</summary>
@@ -92,7 +98,7 @@ public sealed class TreeNode
     public Exception? Error { get; internal set; }
 
     /// <summary>The marker drawn left of the line.</summary>
-    public TreeMarker Marker => (State, IsCollapsed) switch
+    public TreeMarker Marker => Item.IsLeaf ? TreeMarker.None : (State, IsCollapsed) switch
     {
         (NodeState.Logged, true) => TreeMarker.Collapsed,
         (NodeState.Logged, false) => TreeMarker.None,
@@ -192,6 +198,9 @@ public sealed class TreeModel
             ? c
             : StringComparer.Ordinal.Compare(a.Name, b.Name));
 
+    /// <summary>The order the source gives (a document's members, a table's rows).</summary>
+    public static IComparer<TreeItem> SourceOrder { get; } = Comparer<TreeItem>.Create((a, b) => 0); // OrderBy is stable
+
     /// <summary>The root (always the first row).</summary>
     public TreeNode Root { get; }
 
@@ -221,6 +230,13 @@ public sealed class TreeModel
         if (node.State == NodeState.Loading && node.LoadTask is { } running)
         {
             return running;
+        }
+
+        if (node.Item.IsLeaf)
+        {
+            node.State = NodeState.Logged;
+            Raise(node, TreeChange.Children);
+            return Task.CompletedTask;
         }
 
         var cancellation = new CancellationTokenSource();

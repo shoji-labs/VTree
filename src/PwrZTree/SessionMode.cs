@@ -93,10 +93,11 @@ public sealed class SessionMode : IDisposable
     private Task _lastRead = Task.CompletedTask; // PSReadLine is one per process: a read starts after the last one has ended
 
     // V's viewer: one at a time, full screen; for a file with records, the
-    // other view of it (raw text or records) waits for R.
-    private ViewerView? _viewer;
-    private ViewerView? _otherViewer;
+    // other view of it (raw text, or its tree or grid) waits for R.
+    private Element? _viewer; // a ViewerView, DataTreeView or GridView
+    private Element? _otherViewer;
     private Window? _viewWindow;
+    private readonly List<IDisposable> _viewed = []; // what the views read: their models, record streams
 
     // C, M, R: item operations as thread jobs; their progress on the status
     // line, the tree, the drives' menus and the terminal's indicator.
@@ -290,8 +291,7 @@ public sealed class SessionMode : IDisposable
         }
 
         _promptInput?.Dispose();
-        _viewer?.Model.Dispose();
-        _otherViewer?.Model.Dispose();
+        DisposeViewed();
         foreach (var drive in _drives)
         {
             drive.Sync?.Dispose();
@@ -420,9 +420,9 @@ public sealed class SessionMode : IDisposable
             if (_files.Entries.FirstOrDefault(f => f.Name.Equals(viewed, PathComparison)) is { } entry)
             {
                 await ViewAsync(entry);
-                if (_options.Search is { Length: > 0 } search)
+                if (_options.Search is { Length: > 0 } search && _viewer is ViewerView text)
                 {
-                    await _viewer!.Model.SearchAsync(search, forward: true, SearchStart.Edge);
+                    await text.Model.SearchAsync(search, forward: true, SearchStart.Edge);
                 }
             }
             else
@@ -1166,49 +1166,117 @@ public sealed class SessionMode : IDisposable
         _desktop.Restore(shown.Window!); // the others step aside (OnRestored)
     }
 
-    private bool IsViewing => _viewer is not null && _screen.Focus.Focused == _viewer;
+    private bool IsViewing => _viewWindow is { } window && window.IsFocusWithin;
 
     // V: the viewer (CLAUDE.md, "The viewer"), full screen: any size, any
     // provider. Its search and go-to prompts use PowerShell's history (rule 5).
     // Esc, Q or its red light close it; viewing another file replaces it.
-    // A database (PwrSqlite's Test-SqliteDatabase) is mounted with
-    // Mount-SqliteDatabase and logged like any drive: its tables are the tree.
-    // JSON, XML and CSV open on their records, as PowerShell formats them
-    // (RecordSpool); R switches to the raw text and back.
+    // Structured data is a tree (user, 2026-10-26: "all viewers of structured
+    // data like json, xml, sqlite need to use a treeview"): JSON and XML
+    // through their records (RecordTreeSource), a database (PwrSqlite's
+    // Test-SqliteDatabase, mounted with Mount-SqliteDatabase) through its
+    // drive's items (ItemTreeSource). CSV is a grid ("like Excel", the column
+    // names fixed in the top row). R switches to the raw text and back.
     private async Task ViewAsync(FileEntry entry)
     {
         CloseViewer();
         var file = (entry.Data as PSObject)?.BaseObject as FileInfo;
-        if (file is not null && IsDatabase(file))
+        // The raw view (text, Hex, Dump) is always there: shown, or one key away (user: "dont loose the other binary viewers").
+        var (bytes, notice) = await ViewerSources.OpenAsync(_session, _space, entry, _size.Width);
+        var raw = NewViewer(new ViewerModel(bytes) { Notice = notice });
+        _viewed.Add(raw.Model);
+        if (file is not null && IsDatabase(file) && MountDatabase(file) is { } drive)
         {
-            MountDatabase(file);
+            var database = NewDataTree(new ItemTreeSource(_session, _space), ItemTreeSource.RootFor(DriveRoot(drive), file.Name), status: null);
+            raw.CanSwitch = database.CanSwitch = true;
+            ShowViewer(database, entry, other: raw);
+            _ = raw.Model.OpenAsync();
+            await database.Tree.Model.LogAsync(database.Tree.Model.Root);
             return;
         }
 
-        var (source, notice) = await ViewerSources.OpenAsync(_session, _space, entry, _size.Width);
-        var raw = NewViewer(new ViewerModel(source) { Notice = notice });
-        var shown = raw;
-        if (file is not null && RecordSpool.For(file, _size.Width) is { } spool)
+        var records = file is null ? null : RecordReader.For(file);
+        if (records is null)
         {
-            shown = NewViewer(new ViewerModel(spool));
-            shown.IsRecords = raw.CanSwitch = shown.CanSwitch = true;
-            _otherViewer = raw;
+            ShowViewer(raw, entry, other: null);
+            await raw.Model.OpenAsync();
+            return;
         }
 
+        raw.CanSwitch = true;
+        if (records.Kind == RecordKind.Table)
+        {
+            var grid = new RecordGrid(records);
+            _viewed.Add(grid);
+            ShowViewer(NewGrid(grid), entry, other: raw);
+            await raw.Model.OpenAsync();
+            return;
+        }
+
+        var document = new RecordTreeSource(records, entry.Name);
+        _viewed.Add(document);
+        var shown = NewDataTree(document, document.Root, () => document.Records.Status);
+        ShowViewer(shown, entry, other: raw);
+        _ = raw.Model.OpenAsync();
+        await shown.Tree.Model.LogAsync(shown.Tree.Model.Root);
+    }
+
+    // The viewer's window, full screen, with the view shown and the other view of the item (for R).
+    private void ShowViewer(Element shown, FileEntry entry, ViewerView? other)
+    {
         var window = new Window(shown, entry.Path) { TaskTitle = "View " + entry.Name };
         _viewer = shown;
+        _otherViewer = other;
         _viewWindow = window;
         _tiles.Add(window, 0);
         _desktop.Track(window);
         _desktop.ToggleFullScreen(window);
-        _screen.Focus.Focus(shown);
+        _screen.Focus.Focus(FocusOf(shown));
         DrawFrame(); // the view sizes its page as it draws: before the first read, so a search at once has its rows of context
-        if (_otherViewer is { } other)
+    }
+
+    private static Element FocusOf(Element view) => view is DataTreeView tree ? tree.Tree : view;
+
+    private DataTreeView NewDataTree(IPagedTreeSource source, TreeItem root, Func<string?>? status)
+    {
+        var view = new DataTreeView(new TreeModel(source, root, TreeModel.SourceOrder)) { Status = status, CanSwitch = true };
+        var controller = new DataTreeController(view);
+        controller.Closed += (s, e) => CloseViewer();
+        controller.SwitchRequested += (s, e) => SwitchViewer();
+        controller.RawRequested += (s, e) => SwitchViewer(e.Mode);
+        view.Tree.CursorMoved += (s, e) => ReadMore(view.Tree, source);
+        return view;
+    }
+
+    // The cursor on a container's "…" node: its next page, the cursor on the first of it.
+    private void ReadMore(TreeView tree, IPagedTreeSource source)
+    {
+        var more = tree.Cursor;
+        if (more.Item.Data is not MoreEntries || more.Parent is not { } parent || parent.State == NodeState.Loading)
         {
-            _ = other.Model.OpenAsync();
+            return;
         }
 
-        await shown.Model.OpenAsync();
+        var first = parent.Children.Count - 1;
+        source.More(parent.Item);
+        Guarded("View", async () =>
+        {
+            await tree.Model.RefreshAsync(parent);
+            if (tree.Cursor == more && first < parent.Children.Count)
+            {
+                tree.MoveTo(parent.Children[first]);
+            }
+        });
+    }
+
+    private GridView NewGrid(IGridSource source)
+    {
+        var view = new GridView(source) { CanSwitch = true };
+        var controller = new GridController(view);
+        controller.Closed += (s, e) => CloseViewer();
+        controller.SwitchRequested += (s, e) => SwitchViewer();
+        controller.RawRequested += (s, e) => SwitchViewer(e.Mode);
+        return view;
     }
 
     private ViewerView NewViewer(ViewerModel model)
@@ -1230,8 +1298,9 @@ public sealed class SessionMode : IDisposable
         return view;
     }
 
-    // R: the records or the raw text of the same file, each where it was left.
-    private void SwitchViewer()
+    // R: the tree or grid and the raw view of the same file, each where it
+    // was left; A, W, H, D in a tree or grid: the raw view in that mode.
+    private void SwitchViewer(ViewMode? mode = null)
     {
         if (_viewWindow is not { } window || _otherViewer is not { } other)
         {
@@ -1240,7 +1309,11 @@ public sealed class SessionMode : IDisposable
 
         (_viewer, _otherViewer) = (other, _viewer);
         window.Content = other;
-        _screen.Focus.Focus(other);
+        _screen.Focus.Focus(FocusOf(other));
+        if (mode is { } wanted && other is ViewerView raw && raw.Model.Mode != wanted)
+        {
+            Guarded("View", () => raw.Model.SetModeAsync(wanted));
+        }
     }
 
     private bool IsDatabase(FileInfo file)
@@ -1258,7 +1331,8 @@ public sealed class SessionMode : IDisposable
         }
     }
 
-    private void MountDatabase(FileInfo file)
+    // The drive the database is mounted as (it stays mounted: L logs it like any drive), or null.
+    private PSDriveInfo? MountDatabase(FileInfo file)
     {
         // The drive already mounted for this file, else one named after it.
         const string Mount = """
@@ -1274,14 +1348,26 @@ public sealed class SessionMode : IDisposable
         {
             if (_session.InvokeCommand.InvokeScript(Mount, file.FullName).Select(o => o.BaseObject).OfType<PSDriveInfo>().FirstOrDefault() is { } drive)
             {
-                Log(drive, DriveRoot(drive));
                 _status = $"{file.Name} is a database: mounted as {drive.Name}: (Mount-SqliteDatabase)";
+                return drive;
             }
         }
         catch (RuntimeException ex)
         {
             _status = $"could not mount {file.Name}: {ex.Message}";
         }
+
+        return null;
+    }
+
+    private void DisposeViewed()
+    {
+        foreach (var viewed in _viewed)
+        {
+            viewed.Dispose();
+        }
+
+        _viewed.Clear();
     }
 
     private void CloseViewer()
@@ -1291,8 +1377,7 @@ public sealed class SessionMode : IDisposable
             return;
         }
 
-        _viewer!.Model.Dispose();
-        _otherViewer?.Model.Dispose();
+        DisposeViewed();
         _viewer = null;
         _otherViewer = null;
         _viewWindow = null;
@@ -2561,7 +2646,7 @@ public sealed class SessionMode : IDisposable
                 new("COMMANDS", ["{+} Log", "{*} Branch", "{-} Release", "{Ctrl+C} Copy tagged", "{Shift+F10} Menu"]),
                 message.Length > 0 ? CommandLine.Message(message, statusStyle) : new("", ["{◄─┘} File", "{Tab} Sibling", "{Esc} Quit"]),
             ];
-        _viewer?.Model.FollowGrowth(); // records still being read show as they come
+        (_viewer as ViewerView)?.Model.FollowGrowth(); // text still growing shows as it comes
 
         // The command menu is the Directory window's (user: when the tree does
         // not have the focus "the command bar should collapse, it does nothing

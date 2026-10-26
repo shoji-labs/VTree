@@ -12,6 +12,9 @@ public sealed record TreeViewColors
     /// <summary>The highlight bar on the cursor.</summary>
     public Style Highlight { get; init; } = Style.Colors(Color.Black, Color.BrightCyan);
 
+    /// <summary>The text after a name (<see cref="TreeItem.Detail"/>: a drive's target, a value in a document).</summary>
+    public Style Detail { get; init; } = Style.Colors(Color.BrightCyan, Color.Black);
+
     /// <summary>Names of nodes whose last log failed; the path to, and badge of, an <see cref="Attention.Error"/>.</summary>
     public Style Error { get; init; } = Style.Colors(Color.BrightRed, Color.Black);
 
@@ -29,6 +32,7 @@ public sealed record TreeViewColors
     {
         Normal = Style.Colors(Color.BrightYellow, Color.Blue),
         Highlight = Style.Colors(Color.Black, Color.White),
+        Detail = Style.Colors(Color.BrightYellow, Color.Blue),
         Error = Style.Colors(Color.BrightRed, Color.Blue),
         Changed = Style.Colors(Color.BrightWhite, Color.Blue),
         Busy = Style.Colors(Color.BrightCyan, Color.Blue),
@@ -304,23 +308,27 @@ public sealed class TreeView : Element
         var name = TextCells.Truncate(node.Item.Name, limit - nameColumn);
         var decoration = Decorations?.Invoke(node) is { IsBlank: false } d ? d : null;
         var link = Links?.Invoke(node);
+        var detailAt = 0; // the detail follows the name, or the bar on the cursor's row
         if (!isCursor || node.Depth == 0)
         {
-            var end = canvas.Write(row, nameColumn, name, isCursor ? Colors.Highlight : nameStyle, link);
-            if (decoration is null && node.Item.Detail is { Length: > 0 } detail && end + 1 < limit)
-            {
-                canvas.Write(row, end + 1, TextCells.Truncate(detail, limit - end - 1), lineStyle);
-            }
+            detailAt = canvas.Write(row, nameColumn, name, isCursor ? Colors.Highlight : nameStyle, link) + 1;
         }
         else
         {
-            // The bar pads short names; on a decorated row it stops one cell
-            // after the name, so the decoration sits beside the name as on
-            // every other row.
+            // The bar pads short names; on a decorated row, or one with a
+            // detail, it stops one cell after the name, so what follows the
+            // name sits beside it as on every other row.
             var nameEnd = canvas.Write(row, nameColumn, name, Colors.Highlight, link);
-            var padded = decoration is null ? Math.Max(nameEnd - nameColumn, MinimumBarName) + 2 : nameEnd - nameColumn + 1;
+            var tight = decoration is not null || node.Item.Detail is { Length: > 0 };
+            var padded = tight ? nameEnd - nameColumn + 1 : Math.Max(nameEnd - nameColumn, MinimumBarName) + 2;
             var barEnd = Math.Min(limit, nameColumn + padded);
             canvas.Fill(new Rect(row, nameEnd, 1, Math.Max(0, barEnd - nameEnd)), ' ', Colors.Highlight);
+            detailAt = barEnd;
+        }
+
+        if (decoration is null && node.Item.Detail is { Length: > 0 } detail && detailAt < limit)
+        {
+            canvas.Write(row, detailAt, TextCells.Truncate(detail, limit - detailAt), isCursor && node.Depth == 0 ? Colors.Highlight : Colors.Detail);
         }
 
         if (decoration is not null)

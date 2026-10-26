@@ -3023,24 +3023,63 @@ viewer (spec §3.8), on any provider and any size.
 - Gotcha: **`Get-ChildItem -LiteralPath Env:\` gives items with an empty
   `PSChildName`** in a plain runspace: the file list gave every `Env:` item
   the drive's path. The name is now taken from `Name` when that happens.
-- **Records (built 2026-10-24):** `.json`, `.jsonl`, `.ndjson`, `.geojson`
-  (`Convert-FromJson`), `.xml` (`Convert-FromXml`), `.csv`, `.tsv`
-  (`Import-Csv`) open on their records, **as PowerShell formats them**:
-  `… | Out-String -Stream -Width <window>`, so a few properties make a
-  table and more a list, as at the prompt (`RecordSpool`). The text grows
-  while you read (`IGrowingByteSource`; `ViewerModel.FollowGrowth` each
-  frame): the pipeline runs in a runspace of its own and **pauses 4 MB past
-  what the viewer has read**, so a file of any size is read only as far as
-  it is looked at. The status line counts records ("500 records", "… so
-  far (more as you go)", or the parse error after the last good one).
-  `r` switches to the raw text and back (each keeps its place); every
-  viewer key works on both.
-- **Databases (built 2026-10-24):** `v` on a file PwrSqlite's
-  `Test-SqliteDatabase` recognises mounts it (`Mount-SqliteDatabase`,
-  global, named after the file; the drive already mounted for it is reused)
-  and logs that drive: Indexes, Tables, Views as the tree, a table's rows
-  as its files. (The user first called the test `Test-IsSqlite`; PwrSqlite
-  ships it as `Test-SqliteDatabase`.)
+- **Structured data is a tree, a table is a grid (reworked 2026-10-26).**
+  User: "all viewers of structured data like json, xml, sqlite need to use
+  a treeview and not a listview. CSV should use a listview ... display like
+  Excel and fix the name of columns in the top row, and use | _ to display
+  the text, use underline". The first version (2026-10-24) showed records
+  as `Out-String` text (PowerShell's table or list format); it is gone.
+  - **Records are objects** (`RecordReader`): `.json`, `.jsonl`, `.ndjson`,
+    `.geojson` (`Convert-FromJson`), `.xml` (`Convert-FromXml`), `.csv`,
+    `.tsv` (`Import-Csv`), in a runspace of its own that **pauses once it
+    has the records asked for** (`Demand`, 1,000 at first), so a file of any
+    size is read only as far as it is looked at. The status line counts them
+    ("500 records", "… so far (more as you go)", or the parse error after
+    the last good one).
+  - **JSON and XML: `DataTreeView`** (Widgets), a `TreeView` over
+    `RecordTreeSource`, in the file's order (`TreeModel.SourceOrder`). A
+    record, object, list or element opens to its members (`DataValues`):
+    properties, `[i]` elements, XML `@attributes`, child elements and
+    `#text`; an element of text alone is its text. **The value is beside the
+    name** (`TreeItem.Detail`, also on the cursor's row now): scalars as JSON
+    writes them (strings quoted, controls escaped), containers by their first
+    members (`{ Id: 1, Name: "Ada", Tags: [2] }`). Values are leaves
+    (`TreeItem.IsLeaf`: no marker, never read). A file of one object shows
+    its members under the file; XML records are named by their element
+    (`book[0]`). Right expands then goes in, Left collapses then goes out;
+    the status line has the place as PowerShell reaches it (`[0].Tags[1]`).
+  - **Paging:** a container with more children than shown ends in a `…`
+    node (`MoreEntries`); the cursor reaching it reads the next 1,000
+    (`IPagedTreeSource.More`, then `TreeModel.RefreshAsync`, which keeps
+    what was shown), and the cursor moves to the first new one.
+  - **Databases: the same tree over the drive** (`ItemTreeSource`, any
+    provider): `v` on a file PwrSqlite's `Test-SqliteDatabase` recognises
+    mounts it (`Mount-SqliteDatabase`, global, named after the file; the
+    drive already mounted for it is reused; it stays mounted, `L` logs it)
+    and shows Tables / Views / Indexes, a table's rows (1,000 at a time:
+    `Get-ChildItem | Select-Object -First`), a row's columns, without the
+    provider's `PS*` properties. No raw view (`R` does nothing there).
+  - **CSV and TSV: `GridView`** (Widgets) over `RecordGrid`, a spreadsheet:
+    the column names (the first record's properties) in the top row and the
+    row numbers on the left **stay while the cells scroll**; columns are
+    divided by `│` and **every row is underlined**, so the grid's lines cost
+    no rows; one cell of padding each side; numbers aligned right; widths
+    from the header and the first 200 rows, at most 30 (then `…`), so they
+    do not change while scrolling. A cell's line breaks show as `↵`. The
+    status line is a formula bar: the row, the column's name and the
+    current cell's whole text. Arrows move the cell, PgUp/PgDn a page,
+    Home/End the row, Ctrl+Home/Ctrl+End the sheet, Tab/Shift+Tab a
+    column; a click picks a cell. `docs/design/viewer-grid.png`,
+    `docs/design/viewer-tree.png`.
+  - `r` switches to the raw text and back (each keeps its place); `q` or
+    Esc close.
+  - Not built: searching in the tree or the grid, sorting or filtering the
+    grid, a raw view of a database.
+- (The user first called PwrSqlite's test `Test-IsSqlite`; PwrSqlite ships
+  it as `Test-SqliteDatabase`.)
+- **`Save-TerminalScreenshot.ps1` sends keys only with `-Keys`** (they go
+  to whichever window is in front). Without them the command must end by
+  itself: run the demo from a wrapper that stops it after the capture.
 - Not built yet: Junk mode, Line mode, bookmarks, Gather, the hex editor, tail mode
   (Ctrl-F3), Ctrl-View of the tagged files, Autoview (F7), images.
 

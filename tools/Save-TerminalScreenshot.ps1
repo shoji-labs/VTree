@@ -57,8 +57,12 @@ if ($h -eq [IntPtr]::Zero) { throw "No Windows Terminal window titled '$Title' a
 
 Write-Verbose "Waiting $Wait s for the command to draw."
 Start-Sleep $Wait
-[PwrZTreeShot.Win]::SetForegroundWindow($h) | Out-Null
-foreach ($k in $Keys) { [System.Windows.Forms.SendKeys]::SendWait($k); Start-Sleep $AfterKeys }
+# Keys go to the foreground window, whichever it is: only when asked for. Without
+# -Keys, the command must end by itself (a wrapper that stops it after a while).
+if ($Keys.Count -gt 0) {
+    [PwrZTreeShot.Win]::SetForegroundWindow($h) | Out-Null
+    foreach ($k in $Keys) { [System.Windows.Forms.SendKeys]::SendWait($k); Start-Sleep $AfterKeys }
+}
 if ($Resize.Count -eq 2) {
     Write-Verbose "Resizing the window to $($Resize[0])x$($Resize[1]) px."
     [PwrZTreeShot.Win]::SetWindowPos($h, [IntPtr]::Zero, 0, 0, $Resize[0], $Resize[1], 0x0006) | Out-Null   # SWP_NOMOVE | SWP_NOZORDER
@@ -74,7 +78,9 @@ $hdc = $g.GetHdc()
 $g.ReleaseHdc($hdc)
 $bmp.Save($Out, [Drawing.Imaging.ImageFormat]::Png)
 
-[System.Windows.Forms.SendKeys]::SendWait('q')
-Start-Sleep 3
+if ($Keys.Count -gt 0) {
+    [System.Windows.Forms.SendKeys]::SendWait('q')
+    Start-Sleep 3
+}
 [PwrZTreeShot.Win]::PostMessage($h, 0x10, [IntPtr]::Zero, [IntPtr]::Zero) | Out-Null   # WM_CLOSE if still open
 Write-Verbose "Saved '$Out' ($($bmp.Width)x$($bmp.Height))."
