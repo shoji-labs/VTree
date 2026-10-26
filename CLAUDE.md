@@ -1713,6 +1713,23 @@ formatter in, a string out:
   `$Tagged | New-ItemName '*<_>:001:.*' | Rename-Item`. `R` and Ctrl-R are
   that pipeline, with ZTW's prompts. `Copy-Item`/`Move-Item`'s "as:" uses
   the same names. Open: the cmdlet's name.
+- **A history combo box for each kind of entry** (user, 2026-10-26: "a
+  specific history combo box for each of those entries in the rename
+  spec"). The rename prompt's `to:` line drops down (Alt+Down, or a click
+  on its `▾`) a list of earlier entries, with one tab per operator
+  (`Mask`, `FindReplace`, counters, dates; a user's operator gets its own),
+  and each list holds only that operator's entries. Choosing one puts it
+  in the line; Up/Down without the list still step through all of them.
+  **They are views of PowerShell's history, not stores of their own**
+  (rule 5, which the user set when a separate list was proposed): an
+  accepted rename goes into PSReadLine's history and `Get-History` as the
+  **command it ran**, `… | New-ItemName -Mask '*<_>:001:.*' | Rename-Item`,
+  so it can be repeated or edited at a prompt too. A list is the history
+  lines that contain `New-ItemName`, reduced to their `-Mask`, split at
+  `|` and filtered by each operator's `Match`, newest first, each once.
+  Masks typed at a plain prompt show up there too. (Today's prompts add
+  the bare typed text, `..\dst`, to the history; they move to the command
+  form with this.) Copy/Move "as:" and Make dir use the same lists.
 - Other places the language is used (§3.3.1): Copy/Move "as:", Make dir's
   colon pairs.
 - Documentation: an `about_PwrZTree_Rename` help topic, from §3.3 and the
