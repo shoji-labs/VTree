@@ -64,7 +64,9 @@ param(
     # Copy the tagged items (-Tag) here at the start, as Ctrl+C then Enter (for screenshots of progress).
     [string]$CopyTagged,
     # Put this many 1 MB files (bulkNNNN.bin) in the selected folder, so a copy takes a while.
-    [int]$Bulk = 0
+    [int]$Bulk = 0,
+    # The process lives on consoles of its own (ConsoleTakeover): nothing a command starts can draw outside its pane.
+    [switch]$OwnConsole
 )
 
 Write-Verbose "Creating the sandbox at '$Sandbox'."
@@ -146,6 +148,7 @@ try {
         View        = $View
         Search      = $Search
         CopyTaggedTo = $CopyTagged
+        OwnConsole   = $OwnConsole.IsPresent
     }
     [PwrZTree.SessionMode]::Run($ExecutionContext.SessionState, $options)
 }

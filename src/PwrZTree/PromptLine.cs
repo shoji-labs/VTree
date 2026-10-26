@@ -124,7 +124,10 @@ public sealed class PromptLine
     /// would, adds it to the session's history, and returns whether it
     /// succeeded (<c>$?</c>). Ctrl-C stops the command, not the UI.
     /// </summary>
-    public bool Run(string line) => Run(line, sink: null, error => Console.Error.WriteLine(error), addToHistory: true);
+    public bool Run(string line) => Run(line, addToHistory: true);
+
+    /// <summary><see cref="Run(string)"/>, recording the line in the session's history or not (a command PwrZTree typed for the user, as <c>ef</c> for E).</summary>
+    public bool Run(string line, bool addToHistory) => Run(line, sink: null, error => Console.Error.WriteLine(error), addToHistory);
 
     /// <summary>
     /// Runs <paramref name="line"/> like <see cref="Run(string)"/>, with its

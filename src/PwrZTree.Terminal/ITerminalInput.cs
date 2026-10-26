@@ -1,3 +1,5 @@
+using System.Text;
+
 namespace PwrZTree.Terminal;
 
 /// <summary>Receives raw input from an <see cref="ITerminalInput"/>.</summary>
@@ -152,6 +154,105 @@ public sealed class ConsoleTerminalInput : ITerminalInput
             {
                 sink.OnInput(text);
             }
+        }
+    }
+}
+
+/// <summary>
+/// Reads input from a stream that carries what is typed at the terminal as
+/// UTF-8 VT text (a relay's pipe, a kept terminal descriptor in raw mode):
+/// keys, mouse reports and query answers, as a Unix terminal sends them.
+/// </summary>
+/// <remarks>
+/// One thread reads (a blocking read), another delivers to the sink and
+/// reports quiet periods (<see cref="ITerminalInputSink.OnIdle"/>) every few
+/// milliseconds, so a lone ESC resolves. While paused, input waits in order.
+/// </remarks>
+public sealed class StreamTerminalInput(Stream stream) : ITerminalInput
+{
+    private static readonly TimeSpan PollInterval = TimeSpan.FromMilliseconds(5);
+    private readonly Stream _stream = stream ?? throw new ArgumentNullException(nameof(stream));
+    private readonly System.Collections.Concurrent.ConcurrentQueue<string> _chunks = new();
+    private volatile bool _paused;
+    private volatile bool _stopped;
+    private Thread? _delivery;
+
+    /// <inheritdoc/>
+    public void Start(ITerminalInputSink sink)
+    {
+        ArgumentNullException.ThrowIfNull(sink);
+        if (_delivery is not null)
+        {
+            throw new InvalidOperationException("Input has already been started.");
+        }
+
+        using (ExecutionContext.SuppressFlow())
+        {
+            new Thread(Read) { IsBackground = true, Name = "PwrZTree.Terminal stream input" }.Start();
+            _delivery = new Thread(() => Deliver(sink)) { IsBackground = true, Name = "PwrZTree.Terminal input" };
+            _delivery.Start();
+        }
+    }
+
+    /// <inheritdoc/>
+    public void Pause() => _paused = true;
+
+    /// <inheritdoc/>
+    public void Unpause() => _paused = false;
+
+    /// <inheritdoc/>
+    public void Dispose()
+    {
+        _stopped = true;
+        _delivery?.Join(TimeSpan.FromSeconds(1));
+    }
+
+    private void Read()
+    {
+        var decoder = Encoding.UTF8.GetDecoder();
+        var bytes = new byte[4096];
+        var chars = new char[Encoding.UTF8.GetMaxCharCount(bytes.Length)];
+        while (!_stopped)
+        {
+            int read;
+            try
+            {
+                read = _stream.Read(bytes, 0, bytes.Length);
+            }
+            catch (Exception ex) when (ex is IOException or ObjectDisposedException)
+            {
+                return; // the terminal is gone
+            }
+
+            if (read == 0)
+            {
+                return;
+            }
+
+            var count = decoder.GetChars(bytes, 0, read, chars, 0);
+            if (count > 0)
+            {
+                _chunks.Enqueue(new string(chars, 0, count));
+            }
+        }
+    }
+
+    private void Deliver(ITerminalInputSink sink)
+    {
+        while (!_stopped)
+        {
+            if (!_paused && _chunks.TryDequeue(out var chunk))
+            {
+                sink.OnInput(chunk);
+                continue;
+            }
+
+            if (!_paused)
+            {
+                sink.OnIdle();
+            }
+
+            Thread.Sleep(PollInterval);
         }
     }
 }

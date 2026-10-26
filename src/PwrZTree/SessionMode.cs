@@ -1,5 +1,6 @@
 using System.Globalization;
 using System.Management.Automation;
+using PwrZTree.Pty;
 using PwrZTree.Terminal;
 using PwrZTree.Widgets;
 
@@ -102,6 +103,12 @@ public sealed class SessionMode : IDisposable
     private ItemOperation? _statusOperation; // the operation _status describes, which colours it
     private PromptBar? _prompt; // an item prompt in the command menu's place
 
+    // The process's own consoles (SessionModeOptions.OwnConsole): the real
+    // terminal is reached only through the takeover, and the process is on
+    // the backstage console when no eXecute console needs it.
+    private readonly ConsoleTakeover? _takeover;
+    private readonly HostedConsole? _backstage;
+
     // F, Alt-S, B / S / G: what the file window lists.
     private readonly ProviderFileSource _fileSource;
     private FileSpec? _lastSpec; // Ctrl-F switches between it and everything
@@ -116,9 +123,36 @@ public sealed class SessionMode : IDisposable
     {
         _session = session;
         _options = options;
-        _term = Environment.GetEnvironmentVariable("PWRZTREE_OUTPUT_LOG") is { } outputLog
-            ? new Terminal.Terminal(new TeeTerminalOutput(new ConsoleTerminalOutput(), outputLog), new ConsoleTerminalInput(), new TerminalSize(Console.WindowWidth, Console.WindowHeight))
-            : Terminal.Terminal.ForConsole();
+
+        // The terminal: the process's console, or, when the process takes it
+        // over, the takeover's streams (the real terminal is reached only
+        // through them; the process lives on consoles of its own).
+        _takeover = options.OwnConsole && OperatingSystem.IsWindows() ? StartTakeover() : null;
+        ITerminalOutput output = _takeover is { } own ? new StreamTerminalOutput(own.Terminal) : new ConsoleTerminalOutput();
+        if (Environment.GetEnvironmentVariable("PWRZTREE_OUTPUT_LOG") is { } outputLog)
+        {
+            output = new TeeTerminalOutput(output, outputLog);
+        }
+
+        ITerminalInput input = _takeover is { } ownInput ? new StreamTerminalInput(ownInput.TerminalInput) : new ConsoleTerminalInput();
+        var (columns, rows) = _takeover?.TerminalSize ?? (Console.WindowWidth, Console.WindowHeight);
+        _term = new Terminal.Terminal(output, input, new TerminalSize(columns, rows));
+        if (_takeover is { } takeover)
+        {
+            // From now on the process (and whatever it starts) is on a console
+            // of its own: the backstage one until a console prompt opens.
+            takeover.Switched += (s, e) =>
+            {
+                if (ConsoleCaches.Refresh() is { } why)
+                {
+                    _status = why;
+                }
+            };
+            takeover.Interrupted += (s, e) => AllConsoles().FirstOrDefault(c => c.Hosted is not null && c.Hosted == takeover.Attached)?.Prompt?.Stop();
+            _backstage = takeover.NewConsole(columns, rows);
+            _ = _backstage.Output.CopyToAsync(Stream.Null); // drained: nothing shows what lands here
+            takeover.Attach(_backstage);
+        }
 
         // $Tagged: the tags, a live variable of the session; a change made
         // anywhere (the prompt, a script, another thread) redraws.
@@ -195,6 +229,15 @@ public sealed class SessionMode : IDisposable
     /// <summary>Whether the UI is running (the hotkey then leaves it).</summary>
     public static bool IsRunning => _running is not null;
 
+    // The relay is this pwsh again, loading PwrZTree.Pty from where this
+    // process loaded it, left on the real console while this one moves off it.
+    private static ConsoleTakeover StartTakeover()
+    {
+        var pty = typeof(ConsoleTakeover).Assembly.Location.Replace("'", "''", StringComparison.Ordinal);
+        var pwsh = Environment.ProcessPath ?? "pwsh";
+        return ConsoleTakeover.Start(pipe => new PtyStartInfo(pwsh, ["-NoProfile", "-NonInteractive", "-NoLogo", "-Command", $"Add-Type -LiteralPath '{pty}'; [PwrZTree.Pty.ConsoleRelay]::Run('{pipe}')"]));
+    }
+
     /// <summary>
     /// Runs the UI on this thread, the user's pipeline thread, until the user
     /// leaves. The session's location is then the UI's.
@@ -267,6 +310,7 @@ public sealed class SessionMode : IDisposable
         _files.Dispose();
         _space.Dispose();
         _term.Dispose();
+        _takeover?.Dispose(); // after the terminal's last frame: back on the real console
         _stop.Dispose();
         _readCancel?.Dispose();
     }
@@ -960,6 +1004,15 @@ public sealed class SessionMode : IDisposable
     {
         closing.Drive.Consoles.Remove(closing);
         closing.Pane?.Dispose();
+        if (closing.Hosted is { } hosted)
+        {
+            if (_takeover!.Attached == hosted)
+            {
+                _takeover.Attach(_backstage!); // never on a console that is going away
+            }
+
+            hosted.Dispose(); // its programs get a hang-up, as when a terminal tab closes
+        }
         if (closing.Window is { } window)
         {
             _desktop.Forget(window);
@@ -982,7 +1035,7 @@ public sealed class SessionMode : IDisposable
         DriveConsole? created = null;
         var space = ConsoleSpace.Start(_session, _tags, _options.LoadProfile, text => _ui.Post(() =>
         {
-            if (created!.Pane is { } pane)
+            if (created!.Pane is { } pane && created.Hosted is null)
             {
                 pane.Write(text);
             }
@@ -991,7 +1044,11 @@ public sealed class SessionMode : IDisposable
                 created.ProfileText.Append(text);
             }
         }), _size.Width);
-        created = new DriveConsole(drive, number, space) { Loading = true };
+        created = new DriveConsole(drive, number, space)
+        {
+            Loading = true,
+            Hosted = _takeover?.NewConsole(_size.Width, Math.Max(3, _size.Height / 2)), // the pane sets its real size
+        };
         created.Ready = LoadedAsync(created);
         drive.Consoles.Add(created);
         return created;
@@ -1007,8 +1064,12 @@ public sealed class SessionMode : IDisposable
             await created.Space.InvokeAsync(s => s.InvokeCommand.InvokeScript("Import-Module PSReadLine -ErrorAction Ignore"));
             // Once, here on the UI thread: two consoles loading together each
             // installed one, the second wrapping the first, and PSReadLine then
-            // read from a queue nothing fed.
-            _promptInput ??= PromptInput.Install();
+            // read from a queue nothing fed. Not when the process has consoles
+            // of its own: PSReadLine then reads the console it is on.
+            if (_takeover is null)
+            {
+                _promptInput ??= PromptInput.Install();
+            }
         }
 #pragma warning disable CA1031 // Any failure is shown; the console then reads without PromptInput.
         catch (Exception ex)
@@ -1052,13 +1113,19 @@ public sealed class SessionMode : IDisposable
                     _ui.Post(() => Guarded("eXecute", () => ExecuteAsync(shown))); // back to its prompt
                 }
             };
-            // Typing into a console while nothing runs there is typing at its prompt.
+            // Typing into a console while nothing runs there is typing at its
+            // prompt. A console of the process's own already has the keys (the
+            // pane types them into it): its prompt only needs to open.
             paneController.ProgramInput += (s, e) =>
             {
                 if (e.Input is KeyInput key && !shown.Prompting && !paneSession.IsRunning && _editing is null)
                 {
-                    shown.TypedAhead.Add(key);
-                    if (shown.TypedAhead.Count == 1)
+                    if (shown.Hosted is null)
+                    {
+                        shown.TypedAhead.Add(key);
+                    }
+
+                    if (shown.Hosted is not null || shown.TypedAhead.Count == 1)
                     {
                         _ui.Post(() => Guarded("eXecute", () => ExecuteAsync(shown)));
                     }
@@ -1071,7 +1138,11 @@ public sealed class SessionMode : IDisposable
             };
             DrawFrame();
             paneSession.Clear(); // the console starts empty (the UI drew there before)
-            if (shown.ProfileText.Length > 0)
+            if (shown.Hosted is { } hosted)
+            {
+                paneSession.Host(hosted); // what is written on it shows here; the profile's words are written there by its first prompt
+            }
+            else if (shown.ProfileText.Length > 0)
             {
                 paneSession.Write(shown.ProfileText.ToString()); // what the profile said while loading
                 shown.ProfileText.Clear();
@@ -1601,6 +1672,12 @@ public sealed class SessionMode : IDisposable
 
     private async Task EditAsync(FileEntry entry)
     {
+        if (_takeover is not null)
+        {
+            await EditHostedAsync(entry);
+            return;
+        }
+
         if (_editing is not null)
         {
             _status = "an editor is already running: F12 goes back to it";
@@ -1662,6 +1739,49 @@ public sealed class SessionMode : IDisposable
         }
     }
 
+    // E when the process has consoles of its own: `ef` runs in an idle console
+    // of the drive, as if typed at its prompt, with the process on that
+    // console, so the editor it starts (however) is in the console's pane.
+    private async Task EditHostedAsync(FileEntry entry)
+    {
+        var dc = IdleConsoleFor(_active!);
+        ShowConsole(dc);
+        _current = dc;
+        _screen.Focus.Focus(dc.Pane!.Pane);
+        // A file as the system names it: ef hands it to a program (vim), which knows no PowerShell drives.
+        var fileInfo = (entry.Data as PSObject)?.BaseObject as FileInfo;
+        var file = (fileInfo?.FullName ?? entry.Path).Replace("'", "''", StringComparison.Ordinal);
+        var drive = DriveSpec.Of(_session, entry.Path);
+        dc.Prompting = true;
+        try
+        {
+            if (dc.Loading)
+            {
+                _status = LoadingProfile;
+            }
+
+            await dc.Ready;
+            await TakePromptAsync();
+            _takeover!.Attach(dc.Hosted!);
+            var ok = await dc.Space.InvokeAsync(s =>
+            {
+                ConsoleSpace.Mirror(s, drive);
+                return (dc.Prompt ??= new PromptLine(s)).Run($"ef '{file}'", addToHistory: false);
+            });
+            _status = ok ? $"edited {entry.Name}" : $"ef {entry.Name}: it reported errors (in eXecute {dc.Name})";
+        }
+        finally
+        {
+            dc.Prompting = false;
+            _desktop.Minimise(dc.Window!); // the console steps aside, keeping what the edit printed
+            _screen.Focus.Focus(_expanded ? _fileView : View);
+            if (_files.Container is { } container)
+            {
+                _ = _files.LoadAsync(container); // the file may have changed
+            }
+        }
+    }
+
     // x: eXecute, a console window at the bottom of the desktop, full width.
     // The prompt is drawn there by PSReadLine right after the last output and
     // scrolls with it; a command's output and the programs PowerShell would
@@ -1675,6 +1795,12 @@ public sealed class SessionMode : IDisposable
     // running their commands meanwhile.
     private async Task ExecuteAsync(DriveConsole dc)
     {
+        if (dc.Hosted is not null)
+        {
+            await ExecuteHostedAsync(dc);
+            return;
+        }
+
         if (_editing is not null)
         {
             _status = "an editor is running: finish it first (F12 goes back to it)";
@@ -1760,6 +1886,143 @@ public sealed class SessionMode : IDisposable
 
             _renderer.Invalidate();
         }
+    }
+
+    // x when the process has consoles of its own (SessionModeOptions.OwnConsole):
+    // the console's pane shows its pseudo console, and the process moves onto
+    // it to read a line (PSReadLine reads that console: the pane's keys) and
+    // to run it (Out-Default, and every program it starts, however started,
+    // write there). Clicking elsewhere leaves the prompt reading: x or a click
+    // on the pane comes back to it. One PSReadLine per process: another
+    // console's read is cut short first (its line waits in PSReadLine).
+    private async Task ExecuteHostedAsync(DriveConsole dc)
+    {
+        var takeover = _takeover!;
+        var hosted = dc.Hosted!;
+        if (dc.Prompting)
+        {
+            ShowConsole(dc); // its prompt reads, or its command runs: back to it
+            _current = dc;
+            _screen.Focus.Focus(dc.Pane!.Pane);
+            return;
+        }
+
+        if (_expanded)
+        {
+            Expand(false);
+        }
+
+        var here = View.Cursor.Item.Path; // ZTW: the command line starts in the cursor's folder
+        try
+        {
+            _session.Path.SetLocation(here);
+        }
+        catch (Exception ex) when (ex is RuntimeException or ArgumentException)
+        {
+            _status = $"could not go to {here}: {ex.Message}";
+        }
+
+        dc.Prompting = true;
+        if (dc.Loading)
+        {
+            _status = LoadingProfile;
+        }
+
+        ShowConsole(dc);
+        _current = dc;
+        _screen.Focus.Focus(dc.Pane!.Pane);
+        var window = dc.Window!;
+        try
+        {
+            await dc.Ready;
+            var drive = DriveSpec.Of(_session, here); // read from the user's session, here on the UI thread
+            var profileText = dc.ProfileText.ToString();
+            dc.ProfileText.Clear();
+            await TakePromptAsync();
+            takeover.Attach(hosted);
+            var title = "eXecute " + dc.Name;
+            dc.Prompt ??= await dc.Space.InvokeAsync(s =>
+            {
+                ConsoleSpace.Mirror(s, drive); // a drive made after the console started is there too
+                Console.Title = title; // the console's own title was its anchor's path
+                if (profileText.Length > 0)
+                {
+                    Console.Write(profileText); // what the profile said while loading, on the console now
+                }
+
+                return new PromptLine(s);
+            });
+            await dc.Space.InvokeAsync(s => s.Path.SetLocation(here));
+            if (dc.TypedAhead.Count > 0)
+            {
+                // Lines given to type (the demo's -Run): into the console's
+                // input, where PSReadLine finds them when it reads.
+                var typed = string.Concat(dc.TypedAhead.Select(k => k.Key == KeyCode.Enter ? "\r" : k.Character.ToString()));
+                dc.TypedAhead.Clear();
+                var bytes = System.Text.Encoding.UTF8.GetBytes(typed);
+                hosted.Input.Write(bytes, 0, bytes.Length);
+            }
+
+            while (true)
+            {
+                await TakePromptAsync();
+                takeover.Attach(hosted); // back on it: another console may have been used meanwhile
+                var cancel = _readCancel = new CancellationTokenSource();
+                var prompt = dc.Prompt;
+                var read = dc.Space.InvokeAsync(s => prompt.Read(cancel.Token));
+                _lastRead = read;
+                var line = await read;
+                if (prompt.Interrupted || line is null || line.Trim() == "exit")
+                {
+                    return; // another console took the prompt, Esc on an empty line, or exit
+                }
+
+                window.State = ProgressState.Indeterminate;
+                window.IsFinished = false;
+                takeover.Attach(hosted);
+                var (ok, pwd) = await dc.Space.InvokeAsync(s => (prompt.Run(line), s.Path.CurrentLocation.Path));
+                prompt.CopyLastHistoryTo(_session); // the user's Get-History has it too (rule 5)
+                window.State = ok ? ProgressState.Hidden : ProgressState.Error;
+                window.IsFinished = !ok;
+
+                // The console's $PWD → the tree and the user's session (rule 4: both ways).
+                try
+                {
+                    _session.Path.SetLocation(pwd);
+                }
+                catch (Exception ex) when (ex is RuntimeException or ArgumentException)
+                {
+                    _status = $"could not follow eXecute {dc.Name} to {pwd}: {ex.Message}";
+                }
+
+                if (_active == dc.Drive)
+                {
+                    View.MoveTo(await dc.Drive.Model.RevealAsync(pwd, PathComparison));
+                }
+            }
+        }
+        finally
+        {
+            dc.Prompting = false;
+            if (_screen.Focus.Focused == dc.Pane?.Pane)
+            {
+                _screen.Focus.Focus(_expanded ? _fileView : View);
+            }
+        }
+    }
+
+    // One PSReadLine per process: a read still open in another console is cut
+    // short (its line waits in PSReadLine) and unwinds before the next starts.
+    private async Task TakePromptAsync()
+    {
+        if (!_lastRead.IsCompleted && _readCancel is { IsCancellationRequested: false } other)
+        {
+            await other.CancelAsync();
+        }
+
+        await _lastRead.ContinueWith(static _ => { }, TaskScheduler.Default);
+        _readCancel?.Dispose();
+        _readCancel = null;
     }
 
     // A program a command starts, in the console's pane; on the console's thread.
@@ -2009,7 +2272,10 @@ public sealed class SessionMode : IDisposable
     // console's scroll region with them.
     private void FollowWindowSize()
     {
-        var now = new TerminalSize(Console.WindowWidth, Console.WindowHeight); // session mode always runs in a console
+        // Session mode always runs in a console; when the process lives on its
+        // own, the real one's size comes through the takeover.
+        var (columns, rows) = _takeover?.TerminalSize ?? (Console.WindowWidth, Console.WindowHeight);
+        var now = new TerminalSize(columns, rows);
         if (now == _size || now.Width <= 0 || now.Height <= 0)
         {
             // A resize comes in steps, and the terminal may still rearrange
@@ -2239,6 +2505,8 @@ public sealed class SessionMode : IDisposable
         public bool Prompting { get; set; } // its prompt loop runs: reading a line, or running one
 
         public PromptLine? Prompt { get; set; } // the line it runs, for Ctrl-C
+
+        public HostedConsole? Hosted { get; set; } // its own pseudo console, when the process takes its console over
 
         public List<KeyInput> TypedAhead { get; } = []; // keys typed into it while idle
 

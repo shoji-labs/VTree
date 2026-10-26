@@ -69,6 +69,23 @@ public sealed class ConsoleTerminalOutput : ITerminalOutput, IDisposable
     }
 }
 
+/// <summary>
+/// Writes frames to a stream that reaches the terminal some other way than
+/// the process's console (a relay's pipe, a kept terminal descriptor): one
+/// write and one flush per frame.
+/// </summary>
+public sealed class StreamTerminalOutput(Stream stream) : ITerminalOutput
+{
+    private readonly Stream _stream = stream ?? throw new ArgumentNullException(nameof(stream));
+
+    /// <inheritdoc/>
+    public void Write(ReadOnlySpan<byte> frame)
+    {
+        _stream.Write(frame);
+        _stream.Flush();
+    }
+}
+
 /// <summary>Records every frame in memory. For tests and for rendering to a string.</summary>
 public sealed class MemoryTerminalOutput : ITerminalOutput
 {

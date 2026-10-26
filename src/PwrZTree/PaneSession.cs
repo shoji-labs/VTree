@@ -32,6 +32,7 @@ public sealed class PaneSession : IDisposable
     private const int HistoryLimit = 256 * 1024;
     private readonly List<byte> _history = [];
     private PseudoConsole? _program;
+    private HostedConsole? _hosted; // the console this pane shows for good (the process's own: ConsoleTakeover)
     private long _lastPump;
     private int _alternateMark = -1; // history length when the program entered its alternate screen
     private bool _alternateUsed;       // it did, and left it: restore the transcript when it ends
@@ -58,6 +59,30 @@ public sealed class PaneSession : IDisposable
     public bool IsRunning => _program is not null;
 
     /// <summary>
+    /// Shows <paramref name="console"/> in the pane from now on: whatever is
+    /// written on it (by this process when it is on it, by the programs it
+    /// started there) is drawn here, and the pane's keys are typed into it.
+    /// The console takes the pane's size, now and whenever it changes. On the
+    /// UI thread.
+    /// </summary>
+    public void Host(HostedConsole console)
+    {
+        ArgumentNullException.ThrowIfNull(console);
+        _ui.VerifyAccess();
+        if (_hosted is not null)
+        {
+            throw new InvalidOperationException("This pane already shows a console.");
+        }
+
+        _hosted = console;
+        var area = Viewport();
+        _proxy.Move(area.Row, area.Column, Math.Max(1, area.Height), Math.Max(1, area.Width));
+        _proxy.HorizontalMargins = area.Column > 0 || area.Width < _terminal.Size.Width;
+        console.Resize(_proxy.Columns, _proxy.Rows);
+        _ = Task.Factory.StartNew(() => Read(console.Output), CancellationToken.None, TaskCreationOptions.LongRunning, TaskScheduler.Default);
+    }
+
+    /// <summary>
     /// Runs <paramref name="fileName"/> in the pane and returns its exit code
     /// once it ends, pumping the UI meanwhile. On the UI thread.
     /// </summary>
@@ -78,7 +103,7 @@ public sealed class PaneSession : IDisposable
         var (program, title) = Begin(fileName, arguments, workingDirectory);
         try
         {
-            var reading = Task.Factory.StartNew(() => Read(program), CancellationToken.None, TaskCreationOptions.LongRunning, TaskScheduler.Default);
+            var reading = Task.Factory.StartNew(() => Read(program.Output), CancellationToken.None, TaskCreationOptions.LongRunning, TaskScheduler.Default);
             var exit = program.WaitForExitAsync();
             _ui.RunUntil(exit);
             if (!exit.IsCompleted)
@@ -104,7 +129,7 @@ public sealed class PaneSession : IDisposable
         var (program, title) = _ui.InvokeAsync(() => Begin(fileName, arguments, workingDirectory)).GetAwaiter().GetResult();
         try
         {
-            var reading = Task.Factory.StartNew(() => Read(program), CancellationToken.None, TaskCreationOptions.LongRunning, TaskScheduler.Default);
+            var reading = Task.Factory.StartNew(() => Read(program.Output), CancellationToken.None, TaskCreationOptions.LongRunning, TaskScheduler.Default);
             var exit = program.WaitForExitAsync();
             exit.Wait();
             var code = Finish(program, exit, reading);
@@ -312,6 +337,15 @@ public sealed class PaneSession : IDisposable
 
             program.Resize(_proxy.Columns, _proxy.Rows);
         }
+        else if (_hosted is { } hosted)
+        {
+            if (hosted.Columns == _proxy.Columns && hosted.Rows == _proxy.Rows && _proxy.Rows > 1)
+            {
+                hosted.Resize(_proxy.Columns, _proxy.Rows - 1); // ConPTY repaints on a resize
+            }
+
+            hosted.Resize(_proxy.Columns, _proxy.Rows);
+        }
     }
 
     /// <summary>
@@ -346,11 +380,11 @@ public sealed class PaneSession : IDisposable
 
     // The reader thread: each chunk goes to the UI thread, which writes it in
     // a transaction between UI frames.
-    private void Read(PseudoConsole program)
+    private void Read(Stream output)
     {
         var buffer = new byte[16384];
         int read;
-        while ((read = program.Output.Read(buffer, 0, buffer.Length)) > 0)
+        while ((read = output.Read(buffer, 0, buffer.Length)) > 0)
         {
             var chunk = buffer.AsSpan(0, read).ToArray();
             _ui.Post(() => Show(chunk));
@@ -418,7 +452,7 @@ public sealed class PaneSession : IDisposable
         var program = new ArrayBufferWriter<byte>();
         _proxy.Focus(focused, program);
         ToProgram(program.WrittenSpan);
-        if (_program is not null && !Pane.IsMinimised)
+        if ((_program is not null || _hosted is not null) && !Pane.IsMinimised)
         {
             // Hand the cursor over: on the program's when focused, hidden otherwise.
             using var tx = _terminal.BeginWrite();
@@ -428,7 +462,7 @@ public sealed class PaneSession : IDisposable
 
     private void ShowState()
     {
-        if (_program is not null && _proxy.Title is { Length: > 0 } title)
+        if ((_program is not null || _hosted is not null) && _proxy.Title is { Length: > 0 } title)
         {
             Pane.Title = title; // a program's own title; text written to the pane (an echoed prompt) does not retitle it
         }
@@ -439,7 +473,7 @@ public sealed class PaneSession : IDisposable
 
     private void ToProgram(ReadOnlySpan<byte> bytes)
     {
-        if (bytes.IsEmpty || _program is not { } program)
+        if (bytes.IsEmpty || (_program?.Input ?? _hosted?.Input) is not { } input)
         {
             return;
         }
@@ -448,7 +482,7 @@ public sealed class PaneSession : IDisposable
         {
             try
             {
-                program.Input.Write(bytes);
+                input.Write(bytes);
             }
             catch (IOException)
             {

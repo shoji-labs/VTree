@@ -50,8 +50,19 @@ public abstract class ConsoleTakeover : IDisposable
     /// </summary>
     public event EventHandler? Switched;
 
+    /// <summary>
+    /// Ctrl-C (or Ctrl-Break) was typed on the console the process is on
+    /// (Windows): it is not a signal for this process, which goes on; the
+    /// programs it started there stop as usual, and the host may stop what
+    /// it runs itself (a PowerShell command). Raised on a thread of the
+    /// system's.
+    /// </summary>
+    public event EventHandler? Interrupted;
+
     /// <summary>Whether <see cref="Dispose()"/> was called.</summary>
     protected bool IsDisposed { get; private set; }
+
+    private protected void OnInterrupted() => Interrupted?.Invoke(this, EventArgs.Empty);
 
     /// <summary>
     /// Takes this process off the real terminal. Windows needs a relay

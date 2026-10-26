@@ -1663,11 +1663,58 @@ be its own process in pwsh", like the Pwsh MCP server).
   so even a child writing to `/dev/tty` lands in the pty; back, the same in
   reverse. A process that does not lead its session can only drop the
   controlling terminal, leaving children with no `/dev/tty`.
-- Still to decide in the build: which console the process is on when
-  several eXecute consoles run (one at a time; a program stays where it
-  started), the pty's size (`TIOCSWINSZ`: the probe's read `0 0`), and
-  .NET's own `Console` state on Unix (it keeps terminal settings for
-  fd 0).
+- Several eXecute consoles (user): "as long as all prompts execute
+  powershell code, there is no problem, and anything that is a new process
+  inherits the pseudo-console": the process is on one console at a time,
+  attached before a console reads or runs; a program stays where it started.
+
+### Built (2026-10-25): `ConsoleTakeover`, and eXecute on it
+
+- **`PwrZTree.Pty.ConsoleTakeover`**: `Start(relay)`, `NewConsole` (a
+  `HostedConsole`: `Output`, `Input`, `Resize`), `Attach`, `Terminal`,
+  `TerminalInput`, `TerminalSize`, `Switched`, `Interrupted`; `Dispose`
+  puts the process back. Windows (`WindowsConsoleTakeover`): each hosted
+  console is a ConPTY anchored by `waitfor.exe` (reads nothing; its own
+  process group, so Ctrl-C does not end it); `AttachConsole` retried a
+  moment (a console just made has no attached program yet: it failed at
+  once without); `ConsoleRelay.Run` is the relay, here this same pwsh
+  loading PwrZTree.Pty (`-Command Add-Type ...; [ConsoleRelay]::Run(pipe)`,
+  about 235 ms): two named pipes, frames out, input and sizes back (kind,
+  16-bit length, payload). A Ctrl-C handler of the process's own takes
+  Ctrl-C typed on a hosted console (`Interrupted`); programs, not
+  inheriting it, still stop. Linux/macOS (`UnixConsoleTakeover`): the
+  probe's calls, real terminal in raw mode; no relay.
+- **Gotcha: the handles opened last are the process's standard handles
+  on the real console after `Dispose`**: closing them on dispose left
+  native programs and `Console.Out` writing nowhere (only `Write-Host`
+  showed). The test now checks `BACK-NATIVE` and `BACK-CONSOLE` on the
+  terminal afterwards.
+- **Test**: `ConsoleTakeoverTests` runs `tools/Test-ConsoleTakeover.ps1`
+  under pwsh on a pseudo console (its terminal); passes on Windows and on
+  Linux (WSL; `PWRZTREE_ROOT` for a build with `--artifacts-path`).
+- **Module (`SessionModeOptions.OwnConsole`, off by default, on with
+  `$env:PWRZTREE_OWN_CONSOLE = 1`, demo `-OwnConsole`; Windows only for
+  now)**: the terminal is `StreamTerminalOutput` / `StreamTerminalInput`
+  over the takeover (Terminal layer); the process sits on a backstage
+  console (drained) until a console needs it; each `DriveConsole` has a
+  `HostedConsole` its pane shows (`PaneSession.Host`); `x` attaches and
+  reads with PSReadLine on that console (no `PromptInput`), runs the line
+  with `Out-Default` (no `NativeCommandRoute`, no `Out-PwrZTreePane`);
+  clicking elsewhere leaves the prompt reading; `E` runs `ef` the same way
+  in an idle console. After each switch `ConsoleCaches.Refresh` clears
+  `Console`'s writers and swaps pwsh's two cached host handles.
+- **Verified** in Windows Terminal: `whoami.exe` at the prompt, and vim
+  started by a script with `[Diagnostics.Process]::Start` and inherited
+  handles (as `Invoke-Claude` starts claude) stayed in its pane
+  (`docs/design/own-console-tui.png`); through wmux: `x`, a native
+  command, Esc, `q`, then at the user's prompt a native program,
+  `Write-Host` and `Console.Out` all printed.
+- Not yet: Unix in the module (.NET's `Console` on Unix reads a duplicate
+  of fd 0 made at first use, so PSReadLine would read the real terminal:
+  needs its own refresh), Ctrl-C on Unix (no controlling terminal, so no
+  SIGINT), PowerShell output of a command still running in one console
+  while another is attached goes to the attached one, making it the
+  default.
 
 ## Edit (`E`): `ef` in the session, the editor in a pane (built 2026-10-16)
 

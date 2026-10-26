@@ -65,6 +65,14 @@ public class ConsoleTakeoverTests
         });
 
         await pty.WaitForExitAsync(timeout.Token);
+        if (OperatingSystem.IsWindows())
+        {
+            const int lastFrameMilliseconds = 300;
+            await Task.Delay(lastFrameMilliseconds, timeout.Token); // ConPTY flushes its last frame after the program ends
+            pty.Dispose();                                          // and only ends the stream when closed
+        }
+
+        await reading.WaitAsync(timeout.Token);
         var report = File.Exists(log) ? await File.ReadAllTextAsync(log) : "(no report)";
         File.Delete(log);
 
@@ -72,6 +80,10 @@ public class ConsoleTakeoverTests
         Assert.Contains("START=True", report, StringComparison.Ordinal);                                // Process.Start with inherited handles landed there
         Assert.Contains("SIZE80x25=True", report, StringComparison.Ordinal);                            // and saw the hosted console's size
         Assert.Contains("host works", report, StringComparison.Ordinal);
+        var terminalText = shown.ToString();
+        Assert.Contains("BACK-NATIVE", terminalText, StringComparison.Ordinal);   // a native program writes to the terminal again
+        Assert.Contains("BACK-CONSOLE", terminalText, StringComparison.Ordinal);  // and so does Console.Out
+        Assert.DoesNotContain("CHILD-PROCESS-START", terminalText, StringComparison.Ordinal); // what ran on the hosted console never reached it
         Assert.DoesNotContain("ERROR", report, StringComparison.Ordinal);
         if (!OperatingSystem.IsWindows())
         {

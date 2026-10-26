@@ -80,6 +80,7 @@ internal sealed unsafe class WindowsConsoleTakeover : ConsoleTakeover
 
         var takeover = new WindowsConsoleTakeover(frames, back, relay);
         takeover._sized.Task.Wait(RelayStartTimeout); // the relay's first message is the window's size
+        s_active = takeover;
         return takeover;
     }
 
@@ -109,6 +110,11 @@ internal sealed unsafe class WindowsConsoleTakeover : ConsoleTakeover
             _handling = false;
         }
 
+        if (s_active == this)
+        {
+            s_active = null;
+        }
+
         if (disposing)
         {
             _frames.Dispose(); // the relay sees the end, puts its console's modes back and exits
@@ -119,17 +125,27 @@ internal sealed unsafe class WindowsConsoleTakeover : ConsoleTakeover
             _typedReader.Dispose();
         }
 
-        foreach (var handle in _standard)
-        {
-            CloseHandle(handle);
-        }
-
+        // The handles opened last are the process's standard handles on the
+        // real console now (DetachCore): they stay open. Closing them left
+        // native programs and Console.Out writing nowhere (measured).
         _standard.Clear();
     }
 
-    // Ctrl-C and Ctrl-Break on a hosted console are not for this process.
+    // Ctrl-C and Ctrl-Break on a hosted console are not for this process: the
+    // host hears of them (Interrupted) and the process goes on.
     [UnmanagedCallersOnly]
-    private static int OnControl(uint kind) => kind is ControlC or ControlBreak ? 1 : 0;
+    private static int OnControl(uint kind)
+    {
+        if (kind is not (ControlC or ControlBreak))
+        {
+            return 0;
+        }
+
+        s_active?.OnInterrupted();
+        return 1;
+    }
+
+    private static WindowsConsoleTakeover? s_active; // the one the handler reports to (one takeover per process)
 
     // Off this console, onto the one `processId` is on, with standard handles
     // there. A console just made may not have its program attached yet: a

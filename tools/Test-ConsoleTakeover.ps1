@@ -62,5 +62,8 @@ Draw "takeover: children ran on the hosted console (see the log)`r`n"
 $takeover.Dispose()
 Note 'disposed: back on the real terminal'
 Write-Host 'BACK: Write-Host from the host'
+# Natives and Console.Out use the standard handles: they must be the real terminal's again.
+if ($IsWindows) { cmd.exe /c echo BACK-NATIVE } else { /bin/sh -c 'echo BACK-NATIVE' }
+[Console]::Out.WriteLine('BACK-CONSOLE')
 Note 'host works'
 Start-Sleep -Seconds $Hold
