@@ -439,6 +439,9 @@ public sealed class PaneSession : IDisposable
             case KeyInput key:
                 _proxy.Key(key, program);
                 break;
+            case MouseInput { Action: MouseAction.WheelUp or MouseAction.WheelDown } wheel:
+                _proxy.Wheel(wheel, program);
+                break;
             case MouseInput mouse:
                 _proxy.Mouse(mouse, program);
                 break;

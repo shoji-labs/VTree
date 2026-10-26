@@ -290,6 +290,31 @@ public class ViewportProxyTests
     }
 
     [Fact]
+    public void The_wheel_is_a_report_when_asked_for_arrows_on_the_alternate_screen_and_nothing_at_a_prompt()
+    {
+        const int terminalRow = 6, terminalColumn = 22;          // inside Pane(): its row 2, column 3 (1-based)
+        const int wheelUpCode = 64, viewportRow = 2, viewportColumn = 3;
+        string Sent(ViewportProxy proxy, MouseAction action)
+        {
+            var program = new ArrayBufferWriter<byte>();
+            proxy.Wheel(new MouseInput(action, MouseButton.None, terminalRow, terminalColumn), program);
+            return Encoding.UTF8.GetString(program.WrittenSpan);
+        }
+
+        var prompt = Pane();
+        Assert.Equal(string.Empty, Sent(prompt, MouseAction.WheelUp)); // a prompt on the main screen: nothing to scroll for it
+
+        var fullScreen = Pane();
+        Run(fullScreen, $"{E}[?1049h");
+        Assert.Equal($"{E}[A", Sent(fullScreen, MouseAction.WheelUp));   // alternate scroll: Up
+        Assert.Equal($"{E}[B", Sent(fullScreen, MouseAction.WheelDown)); // and Down
+
+        var withMouse = Pane();
+        Run(withMouse, $"{E}[?1049h{E}[?1000h{E}[?1006h");
+        Assert.Equal($"{E}[<{wheelUpCode};{viewportColumn};{viewportRow}M", Sent(withMouse, MouseAction.WheelUp));
+    }
+
+    [Fact]
     public void Cursor_keys_follow_the_programs_mode()
     {
         var proxy = Pane();

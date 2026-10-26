@@ -102,6 +102,7 @@ public sealed class SessionMode : IDisposable
     private readonly OperationIndicator _indicator;
     private ItemOperation? _statusOperation; // the operation _status describes, which colours it
     private PromptBar? _prompt; // an item prompt in the command menu's place
+    private bool _consoleHasScreen; // a console prompt of the older kind reads at the bottom (EnterPrompt): no command menu
 
     // The process's own consoles (SessionModeOptions.OwnConsole): the real
     // terminal is reached only through the takeover, and the process is on
@@ -2207,7 +2208,7 @@ public sealed class SessionMode : IDisposable
             _cursorHidden = false;
         }
 
-        _menu.IsVisible = false;
+        _consoleHasScreen = true; // the command menu steps aside (DrawFrame)
         DrawFrame();
         Region();
     }
@@ -2217,7 +2218,7 @@ public sealed class SessionMode : IDisposable
     {
         _region?.Dispose();
         _region = null;
-        _menu.IsVisible = true;
+        _consoleHasScreen = false;
         if (!_cursorHidden)
         {
             _hidden = _term.HideCursor(); // the mouse is not touched: a drag may have just begun
@@ -2337,6 +2338,19 @@ public sealed class SessionMode : IDisposable
         Region();
     }
 
+    private static bool InWindow(Element element)
+    {
+        for (var at = element.Parent; at is not null; at = at.Parent)
+        {
+            if (at is Window)
+            {
+                return true;
+            }
+        }
+
+        return element is Window;
+    }
+
     // An operation's line in the colours of its state, as OSC 9;4 and the taskbar show it.
     private static Style StatusStyle(ItemOperation operation) => operation.State switch
     {
@@ -2421,6 +2435,15 @@ public sealed class SessionMode : IDisposable
                 message.Length > 0 ? CommandLine.Message(message, statusStyle) : new("", ["{◄─┘} File", "{Tab} Sibling", "{Esc} Quit"]),
             ];
         _viewer?.Model.FollowGrowth(); // records still being read show as they come
+
+        // The command menu is the Directory window's (user: when the tree does
+        // not have the focus "the command bar should collapse, it does nothing
+        // but steal precious real state"): shown while the tree or the files
+        // have the focus, or nothing in a window does (a context menu open);
+        // collapsed for a console, the viewer, Info. An item prompt uses its
+        // place whatever has the focus.
+        var focused = _screen.Focus.Focused;
+        _menu.IsVisible = !_consoleHasScreen && (_treeWindow.IsFocusWithin || focused is null || !InWindow(focused));
         _surface.Clear();
         _screen.Render(_surface);
         if (_reading && _promptInput is { } input)

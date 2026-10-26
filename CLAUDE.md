@@ -1710,6 +1710,18 @@ be its own process in pwsh", like the Pwsh MCP server).
   (`docs/design/own-console-tui.png`); through wmux: `x`, a native
   command, Esc, `q`, then at the user's prompt a native program,
   `Write-Host` and `Console.Out` all printed.
+- **The wheel over a console pane** (user: "the mouse scroll event does
+  not travel to the prompt window/execute window"): `ViewportProxy.Wheel`
+  passes it on as a terminal does: a report when the program asked for
+  mouse reports; on its alternate screen without them, Up/Down (xterm's
+  alternate scroll, which Windows Terminal does too); nothing at a prompt
+  on the main screen (scrolling back through a console's output is not
+  built).
+- **The command menu collapses when the Directory window does not have
+  the focus** (user: "it does nothing but steal precious real state"):
+  computed each frame; shown for the tree, the files, or a focus outside
+  every window (a context menu); an item prompt (`PromptBar`) uses the
+  footer whatever has the focus. `docs/design/command-bar-collapsed.png`.
 - Not yet: Unix in the module (.NET's `Console` on Unix reads a duplicate
   of fd 0 made at first use, so PSReadLine would read the real terminal:
   needs its own refresh), Ctrl-C on Unix (no controlling terminal, so no

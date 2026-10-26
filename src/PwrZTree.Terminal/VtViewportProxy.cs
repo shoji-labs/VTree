@@ -425,6 +425,31 @@ public sealed class ViewportProxy
         return Input($"{Csi}<{code};{mouse.Column + 1};{mouse.Row + 1}{final}", program);
     }
 
+    /// <summary>
+    /// The mouse wheel over the program, as a terminal passes it on: a report
+    /// when it asked for mouse reports; on its alternate screen without them,
+    /// Up or Down keys (xterm's alternate scroll, which Windows Terminal does
+    /// too: full-screen programs scroll that way); otherwise nothing. Returns
+    /// whether the program got something.
+    /// </summary>
+    public bool Wheel(MouseInput wheel, IBufferWriter<byte> program)
+    {
+        ArgumentNullException.ThrowIfNull(wheel);
+        ArgumentNullException.ThrowIfNull(program);
+        if (WantsMouse)
+        {
+            return Mouse(wheel, program);
+        }
+
+        if (!AlternateScreen)
+        {
+            return false;
+        }
+
+        Key(new KeyInput(wheel.Action == MouseAction.WheelUp ? KeyCode.Up : KeyCode.Down), program);
+        return true;
+    }
+
     private string Encode(KeyInput key)
     {
         var m = 1 + (key.Modifiers.HasFlag(KeyModifiers.Shift) ? 1 : 0) + (key.Modifiers.HasFlag(KeyModifiers.Alt) ? 2 : 0) + (key.Modifiers.HasFlag(KeyModifiers.Control) ? 4 : 0);
