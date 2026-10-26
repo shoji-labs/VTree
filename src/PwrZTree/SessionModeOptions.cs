@@ -45,9 +45,10 @@ public sealed class SessionModeOptions
     /// <summary>
     /// The process lives on pseudo consoles of its own while the UI runs
     /// (<see cref="Pty.ConsoleTakeover"/>): nothing a command starts, however
-    /// it starts it, can draw on the terminal outside its pane. Windows only
-    /// for now; until it is the default, on when <c>$env:PWRZTREE_OWN_CONSOLE</c>
-    /// is <c>1</c>.
+    /// it starts it, can draw on the terminal outside its pane. The default
+    /// (user, 2026-10-25: "make this the default, it works for the most
+    /// part"); Windows only for now; <c>$env:PWRZTREE_OWN_CONSOLE = 0</c>
+    /// turns it off.
     /// </summary>
-    public bool OwnConsole { get; init; } = Environment.GetEnvironmentVariable("PWRZTREE_OWN_CONSOLE") == "1";
+    public bool OwnConsole { get; init; } = Environment.GetEnvironmentVariable("PWRZTREE_OWN_CONSOLE") != "0";
 }

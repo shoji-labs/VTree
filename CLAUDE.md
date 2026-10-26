@@ -1692,8 +1692,9 @@ be its own process in pwsh", like the Pwsh MCP server).
 - **Test**: `ConsoleTakeoverTests` runs `tools/Test-ConsoleTakeover.ps1`
   under pwsh on a pseudo console (its terminal); passes on Windows and on
   Linux (WSL; `PWRZTREE_ROOT` for a build with `--artifacts-path`).
-- **Module (`SessionModeOptions.OwnConsole`, off by default, on with
-  `$env:PWRZTREE_OWN_CONSOLE = 1`, demo `-OwnConsole`; Windows only for
+- **Module (`SessionModeOptions.OwnConsole`, the default since the user
+  tried it: "make this the default, it works for the most part";
+  `$env:PWRZTREE_OWN_CONSOLE = 0` turns it off; Windows only for
   now)**: the terminal is `StreamTerminalOutput` / `StreamTerminalInput`
   over the takeover (Terminal layer); the process sits on a backstage
   console (drained) until a console needs it; each `DriveConsole` has a
