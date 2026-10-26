@@ -100,6 +100,13 @@ public sealed class PromptBar : Element
     /// <summary>The history window, while it is open.</summary>
     public HistoryWindow? Window { get; private set; }
 
+    /// <summary>
+    /// F2 at a path prompt (ZTW's Browse, spec §1.9): the host shows a tree
+    /// picker starting from the line, and gives the path chosen, or null
+    /// (Esc: the line stays as it was).
+    /// </summary>
+    public Func<string, Task<string?>>? Browse { get; set; }
+
     /// <summary>Ctrl+Ins in the history window: the host puts the text on the clipboard.</summary>
     public event EventHandler<HistoryRetrievedEventArgs>? CopyRequested;
 
@@ -152,6 +159,12 @@ public sealed class PromptBar : Element
         _completion = null; // any other key keeps what was chosen
         if (HistoryStore is { } store && HistoryModes.Count > 0 && HistoryKey(store, key, before))
         {
+            return;
+        }
+
+        if (key.Key == KeyCode.F2 && Browse is { } browse)
+        {
+            _ = BrowseAsync(browse, before);
             return;
         }
 
@@ -210,6 +223,18 @@ public sealed class PromptBar : Element
             default:
                 return false;
         }
+    }
+
+    // The host's tree picker; what it chose replaces the line, and focus comes back here.
+    private async Task BrowseAsync(Func<string, Task<string?>> browse, string before)
+    {
+        var chosen = await browse(Editor.Text);
+        if (chosen is not null)
+        {
+            Put(chosen, before);
+        }
+
+        Screen?.Focus.Focus(this);
     }
 
     private void Put(string text, string before)

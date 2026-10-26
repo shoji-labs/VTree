@@ -118,6 +118,9 @@ public sealed class TreeView : Element
     /// <summary>The model drawn.</summary>
     public TreeModel Model { get; }
 
+    /// <summary>Stops following the model (a view that goes away while its model stays: the browse window's).</summary>
+    public void Detach() => Model.Changed -= OnModelChanged;
+
     /// <summary>The highlighted node (always a visible row).</summary>
     public TreeNode Cursor { get; private set; }
 

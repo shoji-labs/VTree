@@ -1714,7 +1714,8 @@ public sealed class SessionMode : IDisposable
     // completes as an argument of `command`; `describe` gives the note
     // under the line as it is typed (a rename's PowerShell).
     private void Ask(string title, string subject, string label, string initial, string? command, Func<string, Task> run,
-        bool acceptEmpty = false, string? list = null, bool acceptUnchanged = false, Func<string, Task<(string Note, bool IsError)?>>? describe = null)
+        bool acceptEmpty = false, string? list = null, bool acceptUnchanged = false, Func<string, Task<(string Note, bool IsError)?>>? describe = null,
+        bool browse = false)
     {
         if (_prompt is not null)
         {
@@ -1748,13 +1749,17 @@ public sealed class SessionMode : IDisposable
             };
         }
 
-        prompt.Keys = (command is null, historyPath is null) switch
+        prompt.Keys =
+        [
+            "{◄─┘} OK", "{Esc} Cancel",
+            .. historyPath is null ? (string[])["{↑↓} History"] : ["{↑} History", "{F3} Last"],
+            .. browse ? (string[])["{F2} Browse"] : [],
+            .. command is null ? (string[])[] : ["{Tab} Complete"],
+        ];
+        if (browse)
         {
-            (true, true) => ["{◄─┘} OK", "{Esc} Cancel", "{↑↓} History"],
-            (false, true) => ["{◄─┘} OK", "{Esc} Cancel", "{↑↓} History", "{Tab} Complete"],
-            (true, false) => ["{◄─┘} OK", "{Esc} Cancel", "{↑} History", "{F3} Last"],
-            _ => ["{◄─┘} OK", "{Esc} Cancel", "{↑} History", "{F3} Last", "{Tab} Complete"],
-        };
+            prompt.Browse = BrowseAsync;
+        }
 
         var back = _screen.Focus.Focused;
         _prompt = prompt;
@@ -1811,6 +1816,69 @@ public sealed class SessionMode : IDisposable
             Guarded(title, () => run(line));
         };
         prompt.Cancelled += (s, e) => Close();
+    }
+
+    // F2 at a path prompt (ZTW's Browse, spec §1.9): a tree picker over the
+    // logged drives' own trees, starting at the typed path, else where the
+    // last choice on that drive was, else the current directory; F4 goes
+    // back to the current directory. The path chosen, or null (Esc).
+    private readonly Dictionary<string, string> _browsed = new(StringComparer.OrdinalIgnoreCase); // drive → last choice
+
+    private async Task<string?> BrowseAsync(string typed)
+    {
+        var comparison = OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal;
+        var drives = _drives.ToList();
+        var current = View.Cursor.Item.Path;
+        var start = typed.Trim().Length > 0 ? TypedPath.Resolve(_session, typed.Trim()) : null;
+        int DriveOf(string path) => drives.FindIndex(d => path.StartsWith(DriveRoot(d.Drive).TrimEnd('\\', '/'), comparison));
+        var drive = start is not null && DriveOf(start) is var typedOn and >= 0 ? typedOn : Math.Max(0, drives.IndexOf(_active!));
+        start ??= _browsed.TryGetValue(drives[drive].Drive.Name, out var last) ? last : current;
+
+        var window = new BrowseWindow(drives.Select(d => new BrowseDrive(d.Drive.Name + ":", d.Model)).ToList(), drive);
+        var height = Math.Max(8, _size.Height - 6);
+        var width = Math.Max(30, Math.Min(_size.Width - 4, 100));
+        window.Bounds = new Rect(2, Math.Max(0, (_size.Width - width) / 2), Math.Min(height, _size.Height), Math.Min(width, _size.Width));
+        _screen.Add(window);
+        _screen.Focus.Focus(window.Tree);
+
+        // The cursor on a path (its nearest logged ancestor when a step cannot be read).
+        async Task GoAsync(string path)
+        {
+            var tree = window.Tree;
+            var node = await tree.Model.RevealAsync(path, comparison);
+            if (window.Tree == tree)
+            {
+                tree.MoveTo(node);
+            }
+        }
+
+        var chosen = new TaskCompletionSource<string?>();
+        window.Chosen += (s, path) => chosen.TrySetResult(path);
+        window.Cancelled += (s, e) => chosen.TrySetResult(null);
+        window.CurrentRequested += (s, e) =>
+        {
+            if (DriveOf(current) is var on and >= 0 && on == window.Drive)
+            {
+                Guarded("Browse", () => GoAsync(current));
+            }
+        };
+        window.DriveChanged += (s, e) =>
+        {
+            _screen.Focus.Focus(window.Tree);
+            var name = drives[window.Drive].Drive.Name;
+            Guarded("Browse", () => GoAsync(_browsed.TryGetValue(name, out var there) ? there : DriveRoot(drives[window.Drive].Drive)));
+        };
+        Guarded("Browse", () => GoAsync(start));
+
+        var path = await chosen.Task;
+        window.Detach();
+        _screen.Remove(window);
+        if (path is not null)
+        {
+            _browsed[drives[window.Drive].Drive.Name] = path;
+        }
+
+        return path;
     }
 
     // ZTW's confirmation in the command menu's place, awaited on the UI thread.
@@ -1967,7 +2035,7 @@ public sealed class SessionMode : IDisposable
         {
             var renaming = asLine != initial;
             Ask(title, renaming ? $"{subject} as {asLine}" : subject, "to:", string.Empty, move ? "Move-Item -Destination" : "Copy-Item -Destination",
-                to => CopyAsync(title, paths, subject, renaming ? asLine : null, to, move), list: ZtwHistory.Destination);
+                to => CopyAsync(title, paths, subject, renaming ? asLine : null, to, move), list: ZtwHistory.Destination, browse: true);
             return Task.CompletedTask;
         }, list: ZtwHistory.FileRename, acceptUnchanged: true, describe: TranslateNoteAsync);
 

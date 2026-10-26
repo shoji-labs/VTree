@@ -1623,8 +1623,19 @@ so design taking this into consideration".
   failure red and errors orange, kept until the next operation).
 - Demo: `-Bulk 3000 -Tag 'bulk*' -CopyTagged '..\..\dst'` copies 3,000
   one-megabyte items at the start (`docs/design/item-operations-progress.png`).
+- **F2 Browse (built 2026-10-26; `BrowseWindow`, Widgets; spec §1.9)**
+  at Copy/Move's "to:" prompt (`PromptBar.Browse`).
+  - A tree picker in inverted colours over the logged drives' own
+    `TreeModel`s, with a `TreeView` of its own, so logging there logs the
+    real tree.
+  - It starts at the typed path, else the drive's last choice, else the
+    current directory; F4 goes back to the current directory.
+  - Right logs and expands, Left collapses; `<` `>` change drive; `-`
+    (release) is taken out of its keymap.
+  - Enter puts the highlighted path on the line; Esc leaves it as it was.
+  - Not built: Treespec `\`, spell search, bookmarks, and `L` inside it.
 - Not built yet: Delete (`D`), Make dir (`M` in the tree), the tagged
-  move, F2 browse, copying a folder from the tree, the tree badge's
+  move, copying a folder from the tree, the tree badge's
   percent for operations that only count items. Rename (R, Ctrl-R) and
   Copy/Move's "as:" are built (2026-10-26): see "The rename language".
 
