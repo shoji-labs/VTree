@@ -1692,10 +1692,10 @@ be its own process in pwsh", like the Pwsh MCP server).
 - **Test**: `ConsoleTakeoverTests` runs `tools/Test-ConsoleTakeover.ps1`
   under pwsh on a pseudo console (its terminal); passes on Windows and on
   Linux (WSL; `PWRZTREE_ROOT` for a build with `--artifacts-path`).
-- **Module (`SessionModeOptions.OwnConsole`, the default since the user
-  tried it: "make this the default, it works for the most part";
-  `$env:PWRZTREE_OWN_CONSOLE = 0` turns it off; Windows only for
-  now)**: the terminal is `StreamTerminalOutput` / `StreamTerminalInput`
+- **Module (the only way on Windows, user: "make this the default", then
+  "no envvars that fork the logic": no option, no environment variable;
+  other platforms keep the process's console until the Unix takeover is
+  in the module)**: the terminal is `StreamTerminalOutput` / `StreamTerminalInput`
   over the takeover (Terminal layer); the process sits on a backstage
   console (drained) until a console needs it; each `DriveConsole` has a
   `HostedConsole` its pane shows (`PaneSession.Host`); `x` attaches and
@@ -2114,9 +2114,21 @@ User: "please have a proper measure and arrange", "Use WinUI names".
   pipe broke when its window closed) is dropped
   (`StreamTerminalOutput.IsClosed`), so shutting down still closes
   everything.
-- **Design goal (user, 2026-10-25): one write to the real console per
-  frame.** Not there yet: pane output, the progress indicator and the
-  scroll region still write their own transactions.
+- **One write to the real console per frame** (user, 2026-10-25; "this
+  applies only to the real console": bytes to a program's pseudo console
+  are separate). There is no render thread: frames are drawn on the UI
+  thread at `UiThread.Idle`, which ends every batch of work (`Run`, `Pump`,
+  `RunUntil`). The session holds the terminal (`Terminal.HoldFrames`):
+  every transaction (the renderer, a pane's output, the indicator, the
+  scroll region) is recorded, the model updated as usual, and `DrawFrame`
+  ends with `Terminal.Flush`, one write (wrapped in synchronized output when
+  the terminal has it). Queries flush by themselves (their answers depend on
+  it); the older prompt path flushes before PSReadLine draws on the console
+  itself; disposing the terminal sends what is held with its closing frame.
+  The renderer sends nothing for an unchanged surface (it used to send a
+  hidden-and-shown cursor). Measured through wmux with
+  `PWRZTREE_OUTPUT_LOG`: every write from the UI thread, none cursor-only.
+  Two frames can still come 1 ms apart (two batches back to back).
 
 ### PwrZTree owns the input while the prompt is open (built 2026-10-16)
 

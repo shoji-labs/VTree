@@ -442,6 +442,11 @@ public sealed class SurfaceRenderer
         }
 
         var previous = _previous is { } p && p.Height == surface.Height && p.Width == surface.Width ? p : null;
+        if (previous is not null && Enumerable.Range(0, surface.Height).All(r => SameRow(surface, previous, r) && surface.OverlaysOn(r).SequenceEqual(previous.OverlaysOn(r))))
+        {
+            return; // nothing changed: nothing to send, not even the cursor hidden and shown
+        }
+
         using (var tx = _terminal.BeginWrite())
         using (tx.PushPosition())
         using (tx.HideCursor())

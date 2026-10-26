@@ -51,6 +51,8 @@ public sealed partial class Terminal : IDisposable
     private SessionScope? _alternateScreen;
     private IDisposable? _inputLent;
     private bool _disposed;
+    private readonly StringBuilder _pending = new(); // sent transactions not yet written (HoldFrames)
+    private int _holds;
 
     /// <summary>Creates an output-only terminal writing to <paramref name="output"/> (no input, no queries).</summary>
     public Terminal(ITerminalOutput output, TerminalSize size, TerminalCapabilities? capabilities = null)
@@ -372,6 +374,7 @@ public sealed partial class Terminal : IDisposable
 
         try
         {
+            Volatile.Write(ref _holds, 0); // what is held goes out with the closing frame, in its one write
             using var tx = BeginWrite();
             for (var i = _sessionScopes.Count - 1; i >= 0; i--)
             {
@@ -401,16 +404,83 @@ public sealed partial class Terminal : IDisposable
 
     internal void SendFrame(WriteTransaction tx)
     {
-        if (tx.Buffer.Length > 0)
+        _pending.Append(tx.Buffer);
+        _state = tx.State;
+        if (Volatile.Read(ref _holds) == 0)
         {
-            var frame = new StringBuilder(tx.Buffer.Length + 16);
-            if (Capabilities.SynchronizedOutput) { Vt.SynchronizedUpdate(frame, true); }
-            frame.Append(tx.Buffer);
-            if (Capabilities.SynchronizedOutput) { Vt.SynchronizedUpdate(frame, false); }
-            _output.Write(Encoding.UTF8.GetBytes(frame.ToString()));
+            WritePending();
+        }
+    }
+
+    // What the held transactions recorded, as one write to the terminal.
+    private void WritePending()
+    {
+        if (_pending.Length == 0)
+        {
+            return;
         }
 
-        _state = tx.State;
+        var frame = new StringBuilder(_pending.Length + 16);
+        if (Capabilities.SynchronizedOutput) { Vt.SynchronizedUpdate(frame, true); }
+        frame.Append(_pending);
+        if (Capabilities.SynchronizedOutput) { Vt.SynchronizedUpdate(frame, false); }
+        _pending.Clear();
+        _output.Write(Encoding.UTF8.GetBytes(frame.ToString()));
+    }
+
+    /// <summary>
+    /// Holds what transactions send until <see cref="Flush"/> (or until the
+    /// last hold is disposed), so a host's frame reaches the terminal as one
+    /// write however many parts drew it: the UI, a pane's output, the
+    /// progress indicator, a scroll region. The model is updated per
+    /// transaction as usual: it describes the screen once the held bytes are
+    /// sent. Queries flush by themselves.
+    /// </summary>
+    public IDisposable HoldFrames()
+    {
+        ObjectDisposedException.ThrowIf(_disposed, this);
+        Interlocked.Increment(ref _holds);
+        return new FrameHold(this);
+    }
+
+    /// <summary>Sends what is held, in one write. Nothing to send: nothing is written.</summary>
+    public void Flush()
+    {
+        ObjectDisposedException.ThrowIf(_disposed, this);
+        if (_currentFlow.Value is { IsDisposed: false })
+        {
+            throw new InvalidOperationException("Flush inside an open transaction: dispose it first, which sends or holds it.");
+        }
+
+        _gate.Wait();
+        try
+        {
+            WritePending();
+        }
+        finally
+        {
+            _gate.Release();
+        }
+    }
+
+    // Disposing the last hold sends what is held.
+    private sealed class FrameHold(Terminal terminal) : IDisposable
+    {
+        private bool _disposed;
+
+        public void Dispose()
+        {
+            if (_disposed)
+            {
+                return;
+            }
+
+            _disposed = true;
+            if (Interlocked.Decrement(ref terminal._holds) == 0 && !terminal._disposed)
+            {
+                terminal.Flush();
+            }
+        }
     }
 
     internal void EndTransaction(WriteTransaction tx)

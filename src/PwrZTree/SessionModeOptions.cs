@@ -41,14 +41,4 @@ public sealed class SessionModeOptions
 
     /// <summary>Copy the tagged items here at the start, as Ctrl+C then Enter would (for screenshots of an operation's progress).</summary>
     public string? CopyTaggedTo { get; init; }
-
-    /// <summary>
-    /// The process lives on pseudo consoles of its own while the UI runs
-    /// (<see cref="Pty.ConsoleTakeover"/>): nothing a command starts, however
-    /// it starts it, can draw on the terminal outside its pane. The default
-    /// (user, 2026-10-25: "make this the default, it works for the most
-    /// part"); Windows only for now; <c>$env:PWRZTREE_OWN_CONSOLE = 0</c>
-    /// turns it off.
-    /// </summary>
-    public bool OwnConsole { get; init; } = Environment.GetEnvironmentVariable("PWRZTREE_OWN_CONSOLE") != "0";
 }

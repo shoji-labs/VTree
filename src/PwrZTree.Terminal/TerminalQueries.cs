@@ -269,6 +269,8 @@ public sealed partial class Terminal
                 Vt.QueryDeviceAttributes(tx.Buffer); // the fence, always last
             }
 
+            Flush(); // a held frame would keep the questions from the terminal
+
             var finished = await Task.WhenAny(batch.Done, Task.Delay(timeout ?? DefaultQueryTimeout)).ConfigureAwait(false);
             if (finished != batch.Done)
             {

@@ -74,6 +74,7 @@ public sealed class SessionMode : IDisposable
 
     // Session scopes the prompt gives back while it runs (closed LIFO, reopened after).
     private IDisposable? _alternate;
+    private readonly IDisposable _frames; // the terminal held between frames: one write per frame
     private IDisposable _hidden;
     private IDisposable _mouse;
     private bool _hiddenNewest; // the hidden cursor was opened after the mouse
@@ -107,7 +108,7 @@ public sealed class SessionMode : IDisposable
     private bool _consoleHasScreen; // a console prompt of the older kind reads at the bottom (EnterPrompt): no command menu
     private bool _paneMoved; // a pane moved or resized in the last layout (its scroll region follows)
 
-    // The process's own consoles (SessionModeOptions.OwnConsole): the real
+    // The process's own consoles (Windows): the real
     // terminal is reached only through the takeover, and the process is on
     // the backstage console when no eXecute console needs it.
     private readonly ConsoleTakeover? _takeover;
@@ -128,10 +129,11 @@ public sealed class SessionMode : IDisposable
         _session = session;
         _options = options;
 
-        // The terminal: the process's console, or, when the process takes it
-        // over, the takeover's streams (the real terminal is reached only
-        // through them; the process lives on consoles of its own).
-        _takeover = options.OwnConsole && OperatingSystem.IsWindows() ? StartTakeover() : null;
+        // The terminal: on Windows the process takes its console over and the
+        // real terminal is reached only through the takeover's streams (the
+        // process lives on consoles of its own); elsewhere, until the Unix
+        // takeover is in the module, the process's console.
+        _takeover = OperatingSystem.IsWindows() ? StartTakeover() : null;
         ITerminalOutput output = _takeover is { } own ? new StreamTerminalOutput(own.Terminal) : new ConsoleTerminalOutput();
         if (Environment.GetEnvironmentVariable("PWRZTREE_OUTPUT_LOG") is { } outputLog)
         {
@@ -220,6 +222,11 @@ public sealed class SessionMode : IDisposable
         _threadJobs = new ThreadJobs(_space);
         _indicator = new OperationIndicator(_term);
 
+        // One write to the real console per frame (user, 2026-10-25): every
+        // part that draws (the UI, panes, the indicator, the scroll region)
+        // records into the terminal, and DrawFrame sends it all at the end.
+        // Each batch of UI work ends with Idle, so with a frame.
+        _frames = _term.HoldFrames();
         _alternate = _term.UseAlternateScreen();
         _hidden = _term.HideCursor();
         // Drag reporting: the borders between windows are dragged with the
@@ -310,6 +317,7 @@ public sealed class SessionMode : IDisposable
 
         _alternate?.Dispose();
         _alternate = null;
+        _frames.Dispose(); // the closing frames, in one write
         _stop.Cancel();
         _files.Dispose();
         _space.Dispose();
@@ -1894,7 +1902,7 @@ public sealed class SessionMode : IDisposable
         }
     }
 
-    // x when the process has consoles of its own (SessionModeOptions.OwnConsole):
+    // x when the process has consoles of its own (Windows):
     // the console's pane shows its pseudo console, and the process moves onto
     // it to read a line (PSReadLine reads that console: the pane's keys) and
     // to run it (Out-Default, and every program it starts, however started,
@@ -2075,6 +2083,7 @@ public sealed class SessionMode : IDisposable
             tx.MoveTo(row, column);
         }
 
+        _term.Flush(); // PSReadLine draws on the console next: what the UI held goes first
         var prompt = dc.Prompt!;
         string? line;
         int cursorRow, cursorColumn;
@@ -2457,6 +2466,18 @@ public sealed class SessionMode : IDisposable
 
     private void DrawFrame()
     {
+        try
+        {
+            ComposeFrame();
+        }
+        finally
+        {
+            _term.Flush(); // the frame, and whatever was drawn since the last one, in one write
+        }
+    }
+
+    private void ComposeFrame()
+    {
         if (_size.Width < MinimumWidth || _size.Height < MinimumHeight)
         {
             // Too small to lay the windows out: say so, until it grows.
@@ -2549,8 +2570,12 @@ public sealed class SessionMode : IDisposable
             {
                 var (row, column) = (Console.CursorTop - Console.WindowTop, Console.CursorLeft);
                 _renderer.Render(_surface);
-                using var tx = _term.BeginWrite();
-                tx.MoveTo(row, column);
+                using (var tx = _term.BeginWrite())
+                {
+                    tx.MoveTo(row, column);
+                }
+
+                _term.Flush(); // while PSReadLine waits for the lock, not after it may draw again
             }
         }
         else
