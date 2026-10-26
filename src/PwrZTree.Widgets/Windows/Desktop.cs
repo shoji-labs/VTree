@@ -187,33 +187,60 @@ public sealed class Desktop : Element
     }
 
     /// <inheritdoc/>
-    public override void Render(Canvas canvas)
+    protected override Size ArrangeOverride(Size finalSize)
     {
         var bottomBar = BarPosition != TaskBarPosition.Top;
         var top = bottomBar ? 0 : 1;
-        // The footer sits under a line, the windows' bottom border (ZTW's
-        // └──┴──┘): the borders between the windows end on it.
-        var footer = Footer is { IsVisible: true } && FooterRows > 0 ? FooterRows + 1 : 0;
-        var height = Math.Max(0, canvas.Height - 1 - footer);
-        TaskBar.Bounds = new Rect(bottomBar ? canvas.Height - 1 : 0, 0, 1, canvas.Width);
-        Root.Bounds = new Rect(top, 0, height, canvas.Width);
-        if (Footer is not null)
+        // The footer takes the rows it wants (at most FooterRows), under a
+        // line: the windows' bottom border (ZTW's └──┴──┘), where the borders
+        // between the windows end.
+        var footerRows = 0;
+        if (Footer is { IsVisible: true } footer && FooterRows > 0)
         {
-            if (Footer.Parent is null)
+            if (footer.Parent is null)
             {
-                Add(Footer);
+                Add(footer);
             }
 
-            Footer.Bounds = new Rect(top + height + 1, 0, Math.Max(0, footer - 1), canvas.Width);
-            if (footer > 0)
-            {
-                canvas.HorizontalRule(top + height, 0, canvas.Width, FooterRuleStyle);
-            }
+            footer.Measure(new Size(finalSize.Width, FooterRows));
+            footerRows = footer.DesiredSize.Height;
+        }
+        else if (Footer is { Parent: null } hidden)
+        {
+            Add(hidden);
+        }
+
+        var height = Math.Max(0, finalSize.Height - 1 - (footerRows > 0 ? footerRows + 1 : 0));
+        Arrange(TaskBar, new Rect(bottomBar ? finalSize.Height - 1 : 0, 0, 1, finalSize.Width));
+        Arrange(Root, new Rect(top, 0, height, finalSize.Width));
+        _ruleRow = footerRows > 0 ? top + height : -1;
+        if (Footer is not null)
+        {
+            Footer.Arrange(new Rect(top + height + 1, 0, footerRows, finalSize.Width));
         }
 
         foreach (var window in _fullScreen.Keys)
         {
-            window.Bounds = new Rect(0, 0, canvas.Height, canvas.Width);
+            Arrange(window, new Rect(0, 0, finalSize.Height, finalSize.Width));
+        }
+
+        return finalSize;
+
+        static void Arrange(Element child, Rect rect)
+        {
+            child.Measure(new Size(rect.Width, rect.Height));
+            child.Arrange(rect);
+        }
+    }
+
+    private int _ruleRow = -1; // the line above the footer, or -1
+
+    /// <inheritdoc/>
+    public override void Render(Canvas canvas)
+    {
+        if (_ruleRow >= 0)
+        {
+            canvas.HorizontalRule(_ruleRow, 0, canvas.Width, FooterRuleStyle);
         }
 
         TaskBar.Entries.Clear();

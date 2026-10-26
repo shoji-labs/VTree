@@ -22,8 +22,70 @@ public class Element
     /// <summary>A name for diagnostics and tests.</summary>
     public string? Name { get; init; }
 
-    /// <summary>Position and size in the parent's coordinates.</summary>
+    /// <summary>Position and size in the parent's coordinates (set by its parent's <see cref="Arrange"/>, or by the host for a top-level element).</summary>
     public Rect Bounds { get; set; }
+
+    /// <summary>What the last <see cref="Measure"/> found the element wants, at most what was offered (WinUI's <c>DesiredSize</c>).</summary>
+    public Size DesiredSize { get; private set; }
+
+    /// <summary>
+    /// Raised after <see cref="Arrange"/> gave the element another rectangle
+    /// (moved or resized): what draws there outside the element tree (a
+    /// terminal pane's program) follows it before the frame is rendered.
+    /// </summary>
+    public event EventHandler? LayoutUpdated;
+
+    /// <summary>
+    /// The first layout pass (WinUI's <c>Measure</c>): how much of
+    /// <paramref name="availableSize"/> the element wants, kept in
+    /// <see cref="DesiredSize"/>. A container measures its children here.
+    /// </summary>
+    public void Measure(Size availableSize)
+    {
+        var available = new Size(Math.Max(0, availableSize.Width), Math.Max(0, availableSize.Height));
+        var wanted = MeasureOverride(available);
+        DesiredSize = new Size(Math.Clamp(wanted.Width, 0, available.Width), Math.Clamp(wanted.Height, 0, available.Height));
+    }
+
+    /// <summary>
+    /// The second layout pass (WinUI's <c>Arrange</c>): the element takes
+    /// <paramref name="finalRect"/> (in its parent's coordinates) and places
+    /// its children. Nothing is drawn; rendering follows the layout.
+    /// </summary>
+    public void Arrange(Rect finalRect)
+    {
+        Bounds = finalRect;
+        ArrangeOverride(new Size(finalRect.Width, finalRect.Height));
+        // Where it is on screen, not in its parent: a window moved from below
+        // to beside the others leaves its content where it was in the window.
+        var onScreen = ScreenBounds;
+        if (onScreen != _arrangedOnScreen)
+        {
+            _arrangedOnScreen = onScreen;
+            LayoutUpdated?.Invoke(this, EventArgs.Empty);
+        }
+    }
+
+    private Rect _arrangedOnScreen;
+
+    /// <summary>How much of <paramref name="availableSize"/> the element wants; by default all of it.</summary>
+    protected virtual Size MeasureOverride(Size availableSize) => availableSize;
+
+    /// <summary>
+    /// Places the children in <paramref name="finalSize"/> (their rectangles
+    /// are relative to this element) and returns the size used. By default
+    /// each child keeps its rectangle and is laid out within it.
+    /// </summary>
+    protected virtual Size ArrangeOverride(Size finalSize)
+    {
+        foreach (var child in _children)
+        {
+            child.Measure(new Size(child.Bounds.Width, child.Bounds.Height));
+            child.Arrange(child.Bounds);
+        }
+
+        return finalSize;
+    }
 
     /// <summary>Higher draws on top and is hit first; ties go to the later child.</summary>
     public int ZIndex { get; set; }

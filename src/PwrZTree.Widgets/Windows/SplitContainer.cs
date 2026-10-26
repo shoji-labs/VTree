@@ -86,9 +86,20 @@ public sealed class SplitContainer : Element
     }
 
     /// <inheritdoc/>
+    protected override Size ArrangeOverride(Size finalSize)
+    {
+        foreach (var (child, rect) in Place(finalSize.Height, finalSize.Width))
+        {
+            child.Measure(new Size(rect.Width, rect.Height));
+            child.Arrange(rect);
+        }
+
+        return finalSize;
+    }
+
+    /// <inheritdoc/>
     public override void Render(Canvas canvas)
     {
-        Arrange(canvas.Height, canvas.Width);
         for (var i = 0; i < _borders.Count; i++)
         {
             if (_borders[i].TitleBar)
@@ -109,14 +120,16 @@ public sealed class SplitContainer : Element
         }
     }
 
-    // Lays the visible children out along the axis, a border between each two.
-    private void Arrange(int height, int width)
+    // Where each visible child goes along the axis, a border between each two
+    // (kept for Render and for dragging).
+    private List<(Element Child, Rect Rect)> Place(int height, int width)
     {
         var visible = Children.Where(c => c.IsVisible).ToList();
+        var placed = new List<(Element, Rect)>();
         _borders.Clear();
         if (visible.Count == 0)
         {
-            return;
+            return placed;
         }
 
         var total = Orientation == SplitOrientation.Columns ? width : height;
@@ -161,9 +174,9 @@ public sealed class SplitContainer : Element
         for (var i = 0; i < visible.Count; i++)
         {
             var size = Math.Max(0, Math.Min(sizes[i], total - position));
-            visible[i].Bounds = Orientation == SplitOrientation.Columns
+            placed.Add((visible[i], Orientation == SplitOrientation.Columns
                 ? new Rect(0, position, height, size)
-                : new Rect(position, 0, size, width);
+                : new Rect(position, 0, size, width)));
             position += size;
             if (i < visible.Count - 1)
             {
@@ -175,6 +188,8 @@ public sealed class SplitContainer : Element
                 }
             }
         }
+
+        return placed;
     }
 
     // A press on a border takes the mouse (the dispatcher captures it until

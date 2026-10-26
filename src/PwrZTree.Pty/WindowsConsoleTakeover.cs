@@ -37,7 +37,6 @@ internal sealed unsafe class WindowsConsoleTakeover : ConsoleTakeover
     private readonly uint _inputCodePage = GetConsoleCP();
     private readonly uint _outputCodePage = GetConsoleOutputCP();
     private readonly TaskCompletionSource _sized = new(TaskCreationOptions.RunContinuationsAsynchronously);
-    private readonly List<nint> _standard = []; // the handles opened for the console the process is on
     private (int Columns, int Rows) _size;
     private bool _handling;
 
@@ -88,8 +87,8 @@ internal sealed unsafe class WindowsConsoleTakeover : ConsoleTakeover
 
     private protected override void AttachCore(HostedConsole console)
     {
-        var anchor = ((WindowsHostedConsole)console).AnchorId;
-        Move((uint)anchor);
+        var hosted = (WindowsHostedConsole)console;
+        Move((uint)hosted.AnchorId, hosted);
         // The new console starts with the system's code pages: the user's, as on the real console.
         SetConsoleCP(_inputCodePage);
         SetConsoleOutputCP(_outputCodePage);
@@ -100,7 +99,7 @@ internal sealed unsafe class WindowsConsoleTakeover : ConsoleTakeover
         }
     }
 
-    private protected override void DetachCore() => Move((uint)_relay.Id);
+    private protected override void DetachCore() => Move((uint)_relay.Id, null);
 
     protected override void Dispose(bool disposing)
     {
@@ -127,8 +126,8 @@ internal sealed unsafe class WindowsConsoleTakeover : ConsoleTakeover
 
         // The handles opened last are the process's standard handles on the
         // real console now (DetachCore): they stay open. Closing them left
-        // native programs and Console.Out writing nowhere (measured).
-        _standard.Clear();
+        // native programs and Console.Out writing nowhere (measured). A hosted
+        // console's own close with it.
     }
 
     // Ctrl-C and Ctrl-Break on a hosted console are not for this process: the
@@ -147,10 +146,14 @@ internal sealed unsafe class WindowsConsoleTakeover : ConsoleTakeover
 
     private static WindowsConsoleTakeover? s_active; // the one the handler reports to (one takeover per process)
 
-    // Off this console, onto the one `processId` is on, with standard handles
-    // there. A console just made may not have its program attached yet: a
-    // few tries, a moment apart.
-    private void Move(uint processId)
+    // Off this console, onto the one `processId` is on (a hosted console's
+    // anchor, or the relay on the real one), with standard handles there.
+    // A console just made may not have its program attached yet: a few
+    // tries, a moment apart. The handles opened for a hosted console are
+    // closed with it, never at a switch: a read still waiting on one
+    // (PSReadLine on a console left with its prompt open) makes CloseHandle
+    // wait for it, for ever (measured: leaving PwrZTree hung there).
+    private static void Move(uint processId, WindowsHostedConsole? console)
     {
         const int tries = 100;
         var wait = TimeSpan.FromMilliseconds(20);
@@ -173,19 +176,12 @@ internal sealed unsafe class WindowsConsoleTakeover : ConsoleTakeover
             throw new Win32Exception(error, $"Could not attach to the console of process {processId} (error {error}).");
         }
 
-        var previous = _standard.ToList();
-        _standard.Clear();
         var output = OpenConsoleDevice("CONOUT$");
         var input = OpenConsoleDevice("CONIN$");
-        _standard.Add(output);
-        _standard.Add(input);
+        console?.Opened.AddRange([output, input]);
         SetStdHandle(StdOutput, output);
         SetStdHandle(StdError, output);
         SetStdHandle(StdInput, input);
-        foreach (var handle in previous)
-        {
-            CloseHandle(handle); // the old console's, dead since FreeConsole
-        }
     }
 
     // The relay's messages: typed input to TerminalInput, sizes to TerminalSize.
@@ -256,6 +252,10 @@ internal sealed class WindowsHostedConsole : HostedConsole
 
     public int AnchorId => _console.ProcessId;
 
+    // CONOUT$ and CONIN$ handles opened for the process each time it came
+    // here: closed once the console is closed (no read can wait on them then).
+    public List<nint> Opened { get; } = [];
+
     public override Stream Output => _console.Output;
 
     public override Stream Input => _console.Input;
@@ -280,6 +280,17 @@ internal sealed class WindowsHostedConsole : HostedConsole
         {
             _console.Kill();
             _console.Dispose();
+        }
+
+        // Closed on a thread of their own: a read still waiting on one (a
+        // PSReadLine left reading here) keeps CloseHandle waiting even after
+        // the console closed (measured: leaving PwrZTree hung here), and only
+        // that thread may wait.
+        var opened = Opened.ToArray();
+        Opened.Clear();
+        if (opened.Length > 0)
+        {
+            new Thread(() => Array.ForEach(opened, h => CloseHandle(h))) { IsBackground = true, Name = "PwrZTree console handles" }.Start();
         }
     }
 }

@@ -45,6 +45,9 @@ public sealed class CommandMenu : Element
     public Style Key { get; set; } = Style.Colors(Color.BrightYellow, Color.Black);
 
     /// <inheritdoc/>
+    protected override Size MeasureOverride(Size availableSize) => availableSize with { Height = Math.Min(availableSize.Height, Lines.Count) };
+
+    /// <inheritdoc/>
     public override void Render(Canvas canvas)
     {
         canvas.Clear(Text);

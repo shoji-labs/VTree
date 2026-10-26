@@ -78,11 +78,32 @@ public sealed class StreamTerminalOutput(Stream stream) : ITerminalOutput
 {
     private readonly Stream _stream = stream ?? throw new ArgumentNullException(nameof(stream));
 
+    /// <summary>
+    /// The terminal went away (its window closed, the relay ended): frames
+    /// are dropped from then on, there being nowhere to show them, so the
+    /// program can still close what it has open.
+    /// </summary>
+    public bool IsClosed { get; private set; }
+
     /// <inheritdoc/>
     public void Write(ReadOnlySpan<byte> frame)
     {
-        _stream.Write(frame);
-        _stream.Flush();
+        if (IsClosed || !_stream.CanWrite || _stream is System.IO.Pipes.PipeStream { IsConnected: false })
+        {
+            IsClosed = true;
+            return;
+        }
+
+        // The other end can still close between the test and the write.
+        try
+        {
+            _stream.Write(frame);
+            _stream.Flush();
+        }
+        catch (Exception ex) when (ex is IOException or ObjectDisposedException)
+        {
+            IsClosed = true;
+        }
     }
 }
 

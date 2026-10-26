@@ -48,6 +48,7 @@ public sealed class PaneSession : IDisposable
         _proxy = new ViewportProxy(Math.Max(0, area.Row), Math.Max(0, area.Column), Math.Max(1, area.Height), Math.Max(1, area.Width));
         _proxy.Changed += (_, _) => ShowState();
         controller.ProgramInput += OnInput;
+        Pane.LayoutUpdated += (_, _) => FollowBounds(); // moved or resized by the layout: the program follows, before the frame is drawn
         Pane.GotFocus += (_, _) => FocusChanged(true);
         Pane.LostFocus += (_, _) => FocusChanged(false);
     }
@@ -233,7 +234,7 @@ public sealed class PaneSession : IDisposable
     private void WriteNow(byte[] bytes, bool pump)
     {
         Remember(bytes);
-        if (Pane.IsMinimised || !Pane.IsEffectivelyVisible)
+        if (!Drawable)
         {
             _proxy.Output(bytes, new ArrayBufferWriter<byte>(), new ArrayBufferWriter<byte>());
         }
@@ -269,7 +270,7 @@ public sealed class PaneSession : IDisposable
     // The recent stream again, through the proxy: what the pane showed comes back.
     private void Replay()
     {
-        if (_history.Count == 0 || Pane.IsMinimised)
+        if (_history.Count == 0 || !Drawable)
         {
             return;
         }
@@ -378,6 +379,13 @@ public sealed class PaneSession : IDisposable
 
     private Rect Viewport() => Pane.ScreenInterior;
 
+    // Whether the pane can be drawn where the proxy thinks it is: right after
+    // the terminal shrank, its last place may be outside the screen until the
+    // next layout moves it (FollowBounds); its output is followed meanwhile.
+    private bool Drawable =>
+        !Pane.IsMinimised && Pane.IsEffectivelyVisible
+        && _proxy.Top + _proxy.Rows <= _terminal.Size.Height && _proxy.Left + _proxy.Columns <= _terminal.Size.Width;
+
     // The reader thread: each chunk goes to the UI thread, which writes it in
     // a transaction between UI frames.
     private void Read(Stream output)
@@ -397,7 +405,7 @@ public sealed class PaneSession : IDisposable
         var wasAlternate = _proxy.AlternateScreen;
         Remember(chunk);
         var replies = new ArrayBufferWriter<byte>();
-        if (Pane.IsMinimised || !Pane.IsEffectivelyVisible)
+        if (!Drawable)
         {
             _proxy.Output(chunk, new ArrayBufferWriter<byte>(), replies); // followed, not shown
         }
@@ -424,7 +432,7 @@ public sealed class PaneSession : IDisposable
 
     private void ClearPane()
     {
-        if (!Pane.IsMinimised)
+        if (Drawable)
         {
             using var tx = _terminal.BeginWrite();
             tx.ClearPane(_proxy, Pane.IsFocused);
@@ -455,7 +463,7 @@ public sealed class PaneSession : IDisposable
         var program = new ArrayBufferWriter<byte>();
         _proxy.Focus(focused, program);
         ToProgram(program.WrittenSpan);
-        if ((_program is not null || _hosted is not null) && !Pane.IsMinimised)
+        if ((_program is not null || _hosted is not null) && Drawable)
         {
             // Hand the cursor over: on the program's when focused, hidden otherwise.
             using var tx = _terminal.BeginWrite();
@@ -487,7 +495,7 @@ public sealed class PaneSession : IDisposable
             {
                 input.Write(bytes);
             }
-            catch (IOException)
+            catch (Exception ex) when (ex is IOException or ObjectDisposedException)
             {
                 // The program is gone; its exit ends the session.
             }

@@ -40,11 +40,25 @@ public sealed class Screen : Element
     /// <summary>The deepest visible element at a screen cell (topmost first), or null outside the screen.</summary>
     public Element? HitTest(int row, int column) => Dispatcher.HitTest(row, column);
 
-    /// <summary>Draws every visible element, bottom to top, each clipped to its visible bounds.</summary>
+    /// <summary>
+    /// Lays the tree out (WinUI's <c>UpdateLayout</c>): every element
+    /// measured, then arranged, from the root down; nothing is drawn. What
+    /// follows an element's rectangle (<see cref="Element.LayoutUpdated"/>)
+    /// moves here, before the frame. <see cref="Render"/> calls it first.
+    /// </summary>
+    public void UpdateLayout()
+    {
+        UiThread.VerifyAccess();
+        Measure(new Size(Bounds.Width, Bounds.Height));
+        Arrange(Bounds);
+    }
+
+    /// <summary>Lays the tree out (<see cref="UpdateLayout"/>), then draws every visible element, bottom to top, each clipped to its visible bounds.</summary>
     public void Render(Surface surface)
     {
         ArgumentNullException.ThrowIfNull(surface);
         UiThread.VerifyAccess();
+        UpdateLayout();
         Draw(this, surface.Canvas);
         surface.JoinRules(); // borders drawn by different elements meet in junctions
     }

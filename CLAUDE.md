@@ -2090,6 +2090,34 @@ User: "We need to implement window re-size".
   lines are now reduced to plain text (`ForeignText.WithoutEscapes`,
   spacing kept); a test forces Ansi and checks.
 
+### Layout: Measure and Arrange, WinUI's names (built 2026-10-25)
+
+User: "please have a proper measure and arrange", "Use WinUI names".
+- `Element.Measure(Size)` → `MeasureOverride` sets `DesiredSize`;
+  `Element.Arrange(Rect)` → `ArrangeOverride(Size)` places the children.
+  `Screen.UpdateLayout()` runs both from the root, before every render;
+  `Render` only draws. `Desktop` arranges the taskbar, `Root`, the footer
+  (its measured height, at most `FooterRows`) and full-screen windows;
+  `SplitContainer` its tiles; `Window` its content under the title bar.
+- **`LayoutUpdated`** fires when an element's screen rectangle changes.
+  A pane follows its window there (`PaneSession.FollowBounds`: the
+  program's new size, the console's scroll region), never by checking
+  after a frame was drawn: a pane drawn at its old place after a resize
+  wrote past the terminal's edge.
+- **The console's place follows the window's shape** (user: on 32:9 the
+  right half, on 16:9 the bottom half, "dynamic if the size changes"):
+  `SessionMode.ArrangeTiles` puts the consoles beside the Directory window
+  when the window is wider than 2.2:1 in pixels (`CellPixelSize`, else
+  10×20), else under it, each half the screen.
+- A pane writes nothing while it is not `Drawable` (hidden, or bigger than
+  the terminal), and a frame to a terminal that went away (the relay's
+  pipe broke when its window closed) is dropped
+  (`StreamTerminalOutput.IsClosed`), so shutting down still closes
+  everything.
+- **Design goal (user, 2026-10-25): one write to the real console per
+  frame.** Not there yet: pane output, the progress indicator and the
+  scroll region still write their own transactions.
+
 ### PwrZTree owns the input while the prompt is open (built 2026-10-16)
 
 The problem: PSReadLine read the console itself, and the UI thread was

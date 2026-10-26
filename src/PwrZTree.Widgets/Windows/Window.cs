@@ -116,6 +116,16 @@ public sealed class Window : Element
     public void Request(WindowCommand command) => Command?.Invoke(this, new WindowCommandEventArgs(command));
 
     /// <inheritdoc/>
+    protected override Size ArrangeOverride(Size finalSize)
+    {
+        // The title bar is the first row; the content is the rest.
+        var content = new Rect(1, 0, Math.Max(0, finalSize.Height - 1), finalSize.Width);
+        Content.Measure(new Size(content.Width, content.Height));
+        Content.Arrange(content);
+        return finalSize;
+    }
+
+    /// <inheritdoc/>
     public override void Render(Canvas canvas)
     {
         if (canvas.Height == 0 || canvas.Width == 0)
@@ -123,7 +133,6 @@ public sealed class Window : Element
             return;
         }
 
-        Content.Bounds = new Rect(1, 0, Math.Max(0, canvas.Height - 1), canvas.Width);
         var active = IsFocusWithin;
         var bar = active ? ActiveBarStyle : BarStyle;
         canvas.Fill(new Rect(0, 0, 1, canvas.Width), ' ', bar);

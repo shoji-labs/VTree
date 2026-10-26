@@ -57,7 +57,9 @@ public sealed class SessionMode : IDisposable
     private readonly InfoPanel _panel = new() { IsFocusable = true, Framed = false };
     private readonly SplitContainer _treeSlot = new(SplitOrientation.Rows); // holds the active drive's tree view
     private readonly Window _treeWindow;
-    private readonly SplitContainer _root = new(SplitOrientation.Rows);
+    private readonly SplitContainer _root = new(SplitOrientation.Rows); // holds _tiles
+    private readonly SplitContainer _upper = new(SplitOrientation.Columns); // the Directory window and Info
+    private SplitContainer _tiles = new(SplitOrientation.Rows); // _upper, then the program windows: below it, or beside it on a wide screen (ArrangeTiles)
     private readonly CommandMenu _menu = new();
     private readonly Desktop _desktop;
     private readonly FolderPrompts _prompts;
@@ -103,6 +105,7 @@ public sealed class SessionMode : IDisposable
     private ItemOperation? _statusOperation; // the operation _status describes, which colours it
     private PromptBar? _prompt; // an item prompt in the command menu's place
     private bool _consoleHasScreen; // a console prompt of the older kind reads at the bottom (EnterPrompt): no command menu
+    private bool _paneMoved; // a pane moved or resized in the last layout (its scroll region follows)
 
     // The process's own consoles (SessionModeOptions.OwnConsole): the real
     // terminal is reached only through the takeover, and the process is on
@@ -188,10 +191,10 @@ public sealed class SessionMode : IDisposable
         directory.Add(_fileView, Math.Max(4, (_size.Height - 6) * 2 / 5));
         _treeWindow = new Window(directory, "Directory") { TaskTitle = "Directory" };
         var infoWindow = new Window(_panel, "Info") { TaskTitle = "Info" };
-        var upper = new SplitContainer(SplitOrientation.Columns);
-        upper.Add(_treeWindow, 0);
-        upper.Add(infoWindow, 22);
-        _root.Add(upper, 0);
+        _upper.Add(_treeWindow, 0);
+        _upper.Add(infoWindow, 22);
+        _tiles.Add(_upper, 0);
+        _root.Add(_tiles, 0);
         _desktop = _screen.Add(new Desktop(_root)
         {
             Bounds = new Rect(0, 0, _size.Height, _size.Width),
@@ -926,8 +929,9 @@ public sealed class SessionMode : IDisposable
     private (TerminalPane Pane, TerminalPaneController Controller, Window Window) NewPaneWindow(string title, int rows)
     {
         var pane = new TerminalPane { IsFullScreen = true, Title = title };
+        pane.LayoutUpdated += (s, e) => _paneMoved = true;
         var window = new Window(pane, title) { TaskTitle = title };
-        _root.Add(window, rows);
+        _tiles.Add(window, rows == 0 ? 0 : HalfTile()); // half the screen, below or beside (ArrangeTiles)
         _desktop.Track(window);
         var controller = new TerminalPaneController(pane);
         controller.PrefixChanged += (s, e) => _status = controller.IsPrefixPending ? "F12: Esc leave · m minimise · z/f full screen · k kill · F12 send F12" : "";
@@ -1004,6 +1008,12 @@ public sealed class SessionMode : IDisposable
     private void CloseConsole(DriveConsole closing)
     {
         closing.Drive.Consoles.Remove(closing);
+        if (closing.Window is { } window)
+        {
+            _desktop.Forget(window);
+            window.Parent?.Remove(window); // first: the pane loses the focus while its console is still there
+        }
+
         closing.Pane?.Dispose();
         if (closing.Hosted is { } hosted)
         {
@@ -1013,11 +1023,6 @@ public sealed class SessionMode : IDisposable
             }
 
             hosted.Dispose(); // its programs get a hang-up, as when a terminal tab closes
-        }
-        if (closing.Window is { } window)
-        {
-            _desktop.Forget(window);
-            window.Parent?.Remove(window);
         }
 
         closing.Space.Dispose();
@@ -1185,7 +1190,7 @@ public sealed class SessionMode : IDisposable
         var window = new Window(shown, entry.Path) { TaskTitle = "View " + entry.Name };
         _viewer = shown;
         _viewWindow = window;
-        _root.Add(window, 0);
+        _tiles.Add(window, 0);
         _desktop.Track(window);
         _desktop.ToggleFullScreen(window);
         _screen.Focus.Focus(shown);
@@ -2379,6 +2384,55 @@ public sealed class SessionMode : IDisposable
         };
     }
 
+    // Wider than this (in pixels, width over height), the program windows go
+    // beside the others, else below (user: on a 32:9 monitor "it should
+    // display to the right side and have a size of 16/9 (half the screen),
+    // but if the size is 16/9 then display in the bottom half at 8/9, and
+    // this should be dynamic if the size changes"). 16:9 is 1.78, 21:9 is
+    // 2.33, 32:9 is 3.56.
+    private const double WideAspect = 2.2;
+
+    // Cells are taller than wide: the terminal says how much (CSI 16 t); a
+    // terminal that does not, 1:2, as most fonts are.
+    private bool IsWide()
+    {
+        var (cellWidth, cellHeight) = _term.Capabilities.CellPixelSize ?? (1, 2);
+        return (double)_size.Width * cellWidth / Math.Max(1, _size.Height * cellHeight) >= WideAspect;
+    }
+
+    // Half the screen along the tiles' axis: columns beside, rows below.
+    private int HalfTile() => _tiles.Orientation == SplitOrientation.Columns ? _size.Width / 2 : Math.Max(8, (_size.Height - 4) / 2);
+
+    // Each frame: the program windows go beside the Directory window and
+    // Info on a wide screen, below them otherwise, each half the screen;
+    // decided again whenever the shape changes. Not while a window is full
+    // screen: it goes back to the tiles it left.
+    private void ArrangeTiles()
+    {
+        var wide = IsWide();
+        if (wide == (_tiles.Orientation == SplitOrientation.Columns) || _desktop.Children.Any(c => c is Window { IsFullScreen: true }))
+        {
+            return;
+        }
+
+        var focused = _screen.Focus.Focused;
+        var children = _tiles.Children.ToList();
+        _root.Remove(_tiles);
+        _tiles = new SplitContainer(wide ? SplitOrientation.Columns : SplitOrientation.Rows);
+        foreach (var child in children)
+        {
+            child.Parent?.Remove(child);
+            // The Directory window and Info take what is left; each program window half the screen.
+            _tiles.Add(child, child == _upper || child == _viewWindow ? 0 : HalfTile());
+        }
+
+        _root.Add(_tiles, 0);
+        if (focused is not null && focused.Screen is not null)
+        {
+            _screen.Focus.Focus(focused); // moving the windows lost it
+        }
+    }
+
     private static bool InWindow(Element element)
     {
         for (var at = element.Parent; at is not null; at = at.Parent)
@@ -2478,6 +2532,12 @@ public sealed class SessionMode : IDisposable
         // place whatever has the focus.
         var focused = _screen.Focus.Focused;
         _menu.IsVisible = !_consoleHasScreen && (_treeWindow.IsFocusWithin || focused is null || !InWindow(focused));
+        // Layout, then rendering: the tiles are decided (a console below, or
+        // beside on a wide screen), the tree is measured and arranged (a pane
+        // whose window moved or resized follows it there, its program resized
+        // and redrawn: PaneSession on LayoutUpdated), and only then drawn.
+        ArrangeTiles();
+        _screen.UpdateLayout();
         _surface.Clear();
         _screen.Render(_surface);
         if (_reading && _promptInput is { } input)
@@ -2498,16 +2558,10 @@ public sealed class SessionMode : IDisposable
             _renderer.Render(_surface);
         }
 
-        // A dragged border, a minimised or full-screen window: the panes follow their windows.
-        // Every pane follows (no short cut: each call moves its pane).
-        var moved = _editing?.FollowBounds() is true;
-        foreach (var console in AllConsoles())
+        // A pane moved in the layout: the older prompt's scroll region follows it.
+        if (_paneMoved)
         {
-            moved |= console.Pane?.FollowBounds() is true;
-        }
-
-        if (moved)
-        {
+            _paneMoved = false;
             Region();
         }
 
