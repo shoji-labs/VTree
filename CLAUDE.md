@@ -1473,6 +1473,54 @@ What `ViewportProxy` does with the program's output:
 - **OSC 0/2** becomes `Title`; **OSC 9;4** becomes `Progress`/`ProgressPercent`, raising `Changed`; **OSC 8 and 52** pass through;
 - **anything else** (DCS, unknown modes, win32-input-mode, focus mode) is dropped.
 
+### Every sequence, decided (2026-10-25)
+
+User: "we need to inspect each escape and decide if it passes through or
+needs readjustment or nothing"; "basically this is a mini terminal
+emulator". The proxy keeps no copy of the screen, but it **parses as a
+terminal does** (the DEC/ANSI state machine Windows Terminal and xterm
+follow), malformed input included: if it reads one byte differently, its
+cursor drifts from the program's and every later row is misplaced.
+
+| What arrives | Decision |
+|---|---|
+| Printable text | **Pass**, the column tracked with `CellWidth` (wrap at the pane's right edge, pending wrap) |
+| C1 controls as UTF-8 (U+0080–U+009F) | **Drop** (not characters; a terminal might take one for CSI) |
+| BS, HT, CR, LF/VT/FF | **Translate**: the cursor is moved by the proxy, a line feed at the bottom margin passed on so the terminal scrolls the pane |
+| BEL | **Drop**, counted (`Bells`) |
+| other C0 | **Drop** |
+| A C0 control inside ESC or CSI | **Acts**, and the sequence goes on (as in a terminal; dropping it lost line breaks) |
+| ESC 7 / 8, CSI s / u (no DECLRMM) | **Translate**: saved and restored by the proxy |
+| ESC D / E / M (IND, NEL, RI) | **Translate** |
+| ESC c (RIS) | **Translate**: the proxy's state reset, the pane cleared |
+| ESC ( B / 0 / A | **Pass** (G0 character set) |
+| Other ESC sequences, ESC followed by a non-ASCII character | **Drop**: the whole character belongs to the escape (Terminal-Icons' text cut with `…` leaves `ESC …`) |
+| CUP, HVP, CUU/CUD/CUF/CUB, CNL/CPL, CHA, HPA, VPA | **Translate** to absolute positions in the pane |
+| CHT, CBT (`CSI I`, `CSI Z`) | **Translate** (tab stops every 8) |
+| REP (`CSI b`) | **Translate**: the last character printed again by the proxy |
+| ED, EL | **Translate** to ECH limited to the pane; ED 3 (scrollback) dropped |
+| ECH, ICH, DCH | **Pass**, ECH clipped to the pane |
+| IL, DL, SU, SD | **Pass** inside the pane's margins |
+| DECSTBM, DECSLRM (with DECLRMM) | **Translate** to the pane's rows and columns |
+| SGR | **Pass**, and kept so the program's rendition is put back after the UI draws |
+| DECSCUSR (`CSI Ps SP q`) | **Translate**: `CursorShape` |
+| DECSET/DECRST: 1, 6, 7, 25, 69, mouse (9, 1000, 1002, 1003, 1006), 1004, 2004, 47/1047/1049 | **Translate**: kept by the proxy (keys, origin, wrap, cursor, mouse and focus for input, paste, the pane as the alternate screen) |
+| Other modes (win32-input-mode 9001, synchronized output, IRM, LNM...) | **Drop** |
+| DSR 5/6, DA1, DA2, `CSI 18 t` | **Answer** from the viewport (`replies`), never passed on |
+| A CSI with a non-ASCII character in it (`ESC[…`) | **Drop** up to its final byte |
+| Other CSI | **Drop** |
+| OSC 0 / 2 | **Translate**: `Title` |
+| OSC 8 | **Pass** (the hyperlink is the real terminal's job), reopened after the UI draws |
+| OSC 52 | **Pass** (clipboard) |
+| OSC 9;4 | **Translate**: `Progress`, `ProgressPercent` |
+| An OSC cut short (no BEL/ST before the line end) | **Drop at the line end**, which then acts. Windows Terminal lets it swallow every line after it (seen: `dir` showed one row); dropping it shows the rest |
+| Other OSC, DCS, SOS, PM, APC | **Drop** |
+
+Found with a recorded stream (`dir` with Terminal-Icons, its names cut
+by PowerShell's table formatter in the middle of their escapes),
+replayed directly into Windows Terminal and through the proxy: before,
+`ESC …` printed two `�` per row (two columns off).
+
 Input goes through it too (`InputTokens`, `Input`, `Focus`):
 - mouse reports are moved into the viewport, or dropped when outside it or not asked for;
 - cursor keys follow the program's DECCKM;

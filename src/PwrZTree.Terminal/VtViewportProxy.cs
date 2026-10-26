@@ -75,11 +75,18 @@ public sealed class ViewportProxy
         Escape,
         EscapeIntermediate,
         Csi,
+        CsiIgnore, // a malformed control sequence, read to its final byte and dropped
         Osc,
         OscEscape,
         Ignore,
         IgnoreEscape,
     }
+
+    // The rest of a non-ASCII character met inside a sequence: a terminal
+    // reads characters, not bytes, so the whole character is the sequence's
+    // (an ESC before "…" takes all of it), never printed as stray bytes.
+    private int _skipContinuation;
+    private byte[]? _lastPrinted; // the character REP (CSI n b) repeats
 
     /// <summary>The pane's top row on the real terminal (0-based).</summary>
     public int Top { get; private set; }
@@ -519,6 +526,29 @@ public sealed class ViewportProxy
 
     private void Step(byte b)
     {
+        if (_skipContinuation > 0)
+        {
+            if ((b & 0xC0) == 0x80)
+            {
+                _skipContinuation--;
+                return;
+            }
+
+            _skipContinuation = 0; // a broken character: this byte starts something else
+        }
+
+        // A non-ASCII character inside an escape or control sequence (a
+        // formatter cut "ESC[" short with "…"): read as one character, as
+        // Windows Terminal's and xterm's parsers do. After ESC it ends the
+        // escape; in a control sequence it makes it malformed, ignored up to
+        // its final byte.
+        if (b >= 0x80 && _state is State.Escape or State.EscapeIntermediate or State.Csi or State.CsiIgnore)
+        {
+            _skipContinuation = b >= 0xF0 ? 3 : b >= 0xE0 ? 2 : b >= 0xC0 ? 1 : 0;
+            _state = _state is State.Csi or State.CsiIgnore ? State.CsiIgnore : State.Ground;
+            return;
+        }
+
         switch (_state)
         {
             case State.Ground:
@@ -526,6 +556,21 @@ public sealed class ViewportProxy
                 break;
             case State.Escape:
                 EscapeByte(b);
+                break;
+            case State.CsiIgnore:
+                if (b is >= 0x40 and <= 0x7E or 0x18 or 0x1A)
+                {
+                    _state = State.Ground;
+                }
+                else if (b == Esc)
+                {
+                    _state = State.Escape;
+                }
+                else if (b < 0x20)
+                {
+                    Control(b); // C0 controls act inside a sequence too
+                }
+
                 break;
             case State.EscapeIntermediate:
                 if (b is >= 0x20 and <= 0x2F)
@@ -536,6 +581,14 @@ public sealed class ViewportProxy
                 {
                     Designate(_sequence.ToString(), (char)b);
                     _state = State.Ground;
+                }
+                else if (b == Esc)
+                {
+                    _state = State.Escape;
+                }
+                else if (b is < 0x20 and not (0x18 or 0x1A))
+                {
+                    Control(b);
                 }
                 else
                 {
@@ -560,6 +613,10 @@ public sealed class ViewportProxy
                 else if (b >= 0x20)
                 {
                     _sequence.Append((char)b);
+                }
+                else
+                {
+                    Control(b); // C0 controls act inside a sequence and leave it open
                 }
 
                 break;
@@ -697,6 +754,12 @@ public sealed class ViewportProxy
 
     private void EscapeByte(byte b)
     {
+        if (b < 0x20 && b is not (Esc or 0x18 or 0x1A))
+        {
+            Control(b); // C0 controls act after ESC and leave it waiting
+            return;
+        }
+
         _sequence.Clear();
         _state = State.Ground;
         switch ((char)b)
@@ -754,7 +817,14 @@ public sealed class ViewportProxy
 
     private void Print(ReadOnlySpan<byte> character)
     {
-        var width = Rune.DecodeFromUtf8(character, out var rune, out _) == OperationStatus.Done ? CellWidth.Of(rune) : 1;
+        var decoded = Rune.DecodeFromUtf8(character, out var rune, out _) == OperationStatus.Done;
+        if (decoded && rune.Value is >= 0x80 and <= 0x9F)
+        {
+            return; // a C1 control as UTF-8: not a character, and never passed on (a terminal might take it for CSI)
+        }
+
+        _lastPrinted = character.ToArray(); // REP repeats it
+        var width = decoded ? CellWidth.Of(rune) : 1;
         if (width == 0)
         {
             EmitBytes(character); // combining: joins the previous cell
@@ -920,6 +990,35 @@ public sealed class ViewportProxy
                 break;
             case 'X':
                 Emit($"{Csi}{Math.Min(P(0, 1), Columns - _column + 1)}X");
+                break;
+            case 'b':
+                // REP: the last character again, printed here so the wrap
+                // and the cursor are worked out as for any text.
+                if (_lastPrinted is { } repeated)
+                {
+                    for (var i = Math.Min(P(0, 1), Rows * Columns); i > 0; i--)
+                    {
+                        Print(repeated);
+                    }
+                }
+
+                break;
+            case 'I':
+                // CHT: forward to the next tab stops (every 8 columns, as HT).
+                for (var i = P(0, 1); i > 0; i--)
+                {
+                    Control(0x09);
+                }
+
+                break;
+            case 'Z':
+                // CBT: back to the previous tab stops.
+                for (var i = P(0, 1); i > 0 && _column > LeftEdge; i--)
+                {
+                    _column = Math.Max(LeftEdge, ((_column - 2) / 8 * 8) + 1);
+                }
+
+                Moved();
                 break;
             case '@' or 'P':
                 Emit($"{Csi}{P(0, 1)}{final}"); // inside the left/right margins
