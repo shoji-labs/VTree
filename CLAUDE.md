@@ -1600,6 +1600,47 @@ User: "implement the must have" (docs/roadmap-1.0.md).
   console's output** (XOFF) in a ConPTY session, and Ctrl-B is wmux's
   prefix: neither reaches PwrZTree there.
 
+## Nothing escapes the terminal control (requirement and probe, 2026-10-25)
+
+User: Claude Code with its full-screen TUI, started at an eXecute prompt,
+"escapes the terminal, and re-draws on top of us, we cannot allow this,
+every command must go via a proxy pseudo-tty"; "nothing can escape our
+terminal control"; commands must still run in PwrZTree's own runspace
+("the pty should send commands to the same runspace as pwrztree"; "it can
+be its own process in pwsh", like the Pwsh MCP server).
+
+- **Why it escaped**: `claude` is PwrClaude's `Invoke-Claude`, which starts
+  claude with `[Diagnostics.Process]::Start` and inherited handles.
+  `NativeCommandRoute` only catches programs PowerShell's command lookup
+  runs; a child started any other way inherits the **process's console**,
+  the real terminal.
+- **Windows: a child lives in a pseudo console only if its process is
+  attached to one** (or its creator passes the ConPTY attribute). So the
+  whole PwrZTree process must sit on a pseudo console of its own while
+  commands run, and the UI must reach the real terminal another way.
+- **Probe (`tools/Probe-OwnConsole.ps1`, Windows Terminal, measured):**
+  a relay pwsh is started on the real console and copies a named pipe to
+  it; a ConPTY is made around a placeholder (`cmd /k`); the process calls
+  `FreeConsole`, `AttachConsole(placeholder)`, and **points its standard
+  handles at the new console** (`CONOUT$`/`CONIN$` opened with
+  `CreateFileW`, made **inheritable** with `SetHandleInformation`,
+  `SetStdHandle`). Then `Process.Start` with inherited handles, a child
+  pwsh and `Start-Process -NoNewWindow` all wrote into the ConPTY (the
+  child pwsh saw its 80x25), and nothing reached the real terminal except
+  the relay's lines. Back: `FreeConsole`, `AttachConsole(relay)`, standard
+  handles again: the host's `Write-Host`, a native command and
+  `[Console]::Out` all worked.
+- Gotchas found: without repointing the standard handles, children wrote
+  nowhere (stale handles of the old console); without the inherit flag,
+  likewise. pwsh's console host caches the old console's handles, so its
+  own `& native` path fails *while* switched (PwrZTree routes those
+  anyway); after switching back it works. A script block cannot read the
+  ConPTY on a pool thread (no runspace): .NET's `CopyToAsync` does.
+- Not yet decided/built: the relay as the UI's only path to the terminal
+  (frames out, keys and mouse in, window size), which console the process
+  is on when several eXecute consoles run, and Unix (fds 0-2 onto the pty
+  with `dup2`, the UI on a saved descriptor of the real tty).
+
 ## Edit (`E`): `ef` in the session, the editor in a pane (built 2026-10-16)
 
 User: "implement the E command, use `ef` as the cmdlet command for edit that
