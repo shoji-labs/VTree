@@ -22,18 +22,6 @@ public sealed class RecordReader : IDisposable
     /// <summary>Records read before anyone asks for more.</summary>
     public const int FirstDemand = 1000;
 
-    // The reader per kind.
-    private static readonly Dictionary<string, (string Reader, RecordKind Kind)> Readers = new(StringComparer.OrdinalIgnoreCase)
-    {
-        [".json"] = ("Convert-FromJson -LiteralPath $Path", RecordKind.Document),
-        [".jsonl"] = ("Convert-FromJson -LiteralPath $Path", RecordKind.Document),
-        [".ndjson"] = ("Convert-FromJson -LiteralPath $Path", RecordKind.Document),
-        [".geojson"] = ("Convert-FromJson -LiteralPath $Path", RecordKind.Document),
-        [".xml"] = ("Convert-FromXml -LiteralPath $Path", RecordKind.Document),
-        [".csv"] = ("Import-Csv -LiteralPath $Path", RecordKind.Table),
-        [".tsv"] = ("Import-Csv -LiteralPath $Path -Delimiter \"`t\"", RecordKind.Table),
-    };
-
     private readonly object _gate = new();
     private readonly List<PSObject> _records = [];
     private readonly Runspace _runspace;
@@ -64,16 +52,17 @@ public sealed class RecordReader : IDisposable
         _pipeline.BeginInvoke<PSObject, PSObject>(null, output, null, Finished, null);
     }
 
-    /// <summary>The records of <paramref name="file"/>, or null when its kind has no reader (by extension).</summary>
-    public static RecordReader? For(FileInfo file)
+    /// <summary>
+    /// Starts reading the records of <paramref name="path"/> with
+    /// <paramref name="records"/>, PowerShell that writes them given
+    /// <c>$Path</c> (a viewer's <see cref="ViewerEntry.Records"/>).
+    /// </summary>
+    public static RecordReader Start(string records, string path, RecordKind kind)
     {
-        ArgumentNullException.ThrowIfNull(file);
-        return Readers.TryGetValue(file.Extension, out var known) ? new RecordReader(known.Reader, file.FullName, known.Kind) : null;
+        ArgumentNullException.ThrowIfNull(records);
+        ArgumentNullException.ThrowIfNull(path);
+        return new RecordReader(records, path, kind);
     }
-
-    /// <summary>Whether <paramref name="file"/> has records to show, and of which kind.</summary>
-    public static RecordKind? KindOf(FileInfo file) =>
-        Readers.TryGetValue(file?.Extension ?? string.Empty, out var known) ? known.Kind : null;
 
     /// <summary>A document (a tree of objects) or a table (rows of the same columns).</summary>
     public RecordKind Kind { get; }

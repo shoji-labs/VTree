@@ -33,4 +33,9 @@
     <InternalsVisibleTo Include="PwrZTree.Tests" />
   </ItemGroup>
 
+  <ItemGroup>
+    <!-- The module's configuration level, next to the assembly (lib/Configuration). -->
+    <None Include="Configuration\*.psd1" CopyToOutputDirectory="PreserveNewest" />
+  </ItemGroup>
+
 </Project>

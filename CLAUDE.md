@@ -1645,6 +1645,23 @@ directory".
 - Files are read again when their `LastWriteTime` changes (checked when a
   command that uses the topic starts), so editing `Rename.ps1` needs no
   restart.
+- **Built first: `Viewers.psd1` (2026-10-26, `ViewerConfiguration`).** User:
+  "the integration with PwrSqlite needs to be via configuration", and the
+  image viewer to come "needs to be a plugin model". Which viewer opens a
+  file is data; no viewer, reader or module is named in code. The module's
+  level is `src/PwrZTree/Configuration/Viewers.psd1`, built next to the
+  assembly (`lib/Configuration`). Levels: Module, **Plugin** (each imported
+  module's manifest, `PrivateData.PwrZTree.Viewers`: the plug-in model),
+  AllUsers, CurrentUser (Session not yet: `-ConfigPath` is not built). An
+  entry: `Name`, `Extensions`, `Requires` (commands that must exist, else
+  skipped: PwrSqlite not installed means no database viewer), `Test` (with
+  `$Path`), `Show` (`Tree`, `Grid`, `Drive`), `Records` (with `$Path`) or
+  `Mount` (with `$Path`, `$Name`). Read again at every `V`. **A file is
+  checked with the parser before `Import-PowerShellDataFile`**, which fails
+  a file with code in it (`(Get-Date)`, or `$Path` in a double-quoted
+  string) by a terminating error: only constants, arrays and hashtables
+  pass; anything else is a problem in the status line, and that file is
+  skipped.
 
 ## The rename language (design, 2026-10-26)
 
@@ -3053,12 +3070,16 @@ viewer (spec §3.8), on any provider and any size.
     (`IPagedTreeSource.More`, then `TreeModel.RefreshAsync`, which keeps
     what was shown), and the cursor moves to the first new one.
   - **Databases: the same tree over the drive** (`ItemTreeSource`, any
-    provider): `v` on a file PwrSqlite's `Test-SqliteDatabase` recognises
-    mounts it (`Mount-SqliteDatabase`, global, named after the file; the
-    drive already mounted for it is reused; it stays mounted, `L` logs it)
-    and shows Tables / Views / Indexes, a table's rows (1,000 at a time:
-    `Get-ChildItem | Select-Object -First`), a row's columns, without the
-    provider's `PS*` properties. No raw view (`R` does nothing there).
+    provider): a `Drive` viewer (the shipped `Sqlite` entry: PwrSqlite's
+    `Test-SqliteDatabase`, then `Mount-SqliteDatabase`, global, named after
+    the file; a drive already mounted from that file is reused; it stays
+    mounted, `L` logs it) shows Tables / Views / Indexes, a table's rows
+    (1,000 at a time: `Get-ChildItem | Select-Object -First`), a row's
+    columns, without the provider's `PS*` properties.
+  - **The raw viewer is always there** (user: "dont loose the other binary
+    viewers, those should always be available"): every tree and grid has it
+    one key away, `R`, or `A` `W` `H` `D` for that mode at once
+    (`RawRequested`), a database's file too.
   - **CSV and TSV: `GridView`** (Widgets) over `RecordGrid`, a spreadsheet:
     the column names (the first record's properties) in the top row and the
     row numbers on the left **stay while the cells scroll**; columns are
@@ -3074,7 +3095,7 @@ viewer (spec §3.8), on any provider and any size.
   - `r` switches to the raw text and back (each keeps its place); `q` or
     Esc close.
   - Not built: searching in the tree or the grid, sorting or filtering the
-    grid, a raw view of a database.
+    grid.
 - (The user first called PwrSqlite's test `Test-IsSqlite`; PwrSqlite ships
   it as `Test-SqliteDatabase`.)
 - **`Save-TerminalScreenshot.ps1` sends keys only with `-Keys`** (they go
@@ -3220,6 +3241,16 @@ Rules:
   (`PrivateData.PwrZTree`, describing its viewers and commands) or registers
   at import time through a PwrZTree cmdlet; it is discovered like any module
   on `$env:PSModulePath`. Providers need no registration at all.
+- **Viewers are built this way (2026-10-26):** an imported module's
+  `PrivateData.PwrZTree.Viewers` holds entries of the same shape as
+  `Viewers.psd1` (see "Configuration"), merged as the Plugin level, after
+  the module's and before the users'. Today a plug-in can only use the built-in
+  `Show` kinds (Tree, Grid, Drive). **The image viewer (next) adds a kind
+  a plug-in implements**: its entry names a command that, given `$Path` and
+  the viewport (rows, columns, cell pixels, graphics protocols), returns
+  what to draw; to design when it is built. Only imported modules are
+  read: scanning `$env:PSModulePath` at each `V` would be slow. The open
+  question is whether to scan once when the session starts.
 - Plug-ins are cross-platform pwsh 7 modules like the core, and degrade
   cleanly: a viewer that needs graphics falls back to text when the
   terminal cannot draw images.

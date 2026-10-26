@@ -98,6 +98,7 @@ public sealed class SessionMode : IDisposable
     private Element? _otherViewer;
     private Window? _viewWindow;
     private readonly List<IDisposable> _viewed = []; // what the views read: their models, record streams
+    private ViewerConfiguration? _viewers; // which viewer opens which file: Viewers.psd1 at every level
 
     // C, M, R: item operations as thread jobs; their progress on the status
     // line, the tree, the drives' menus and the terminal's indicator.
@@ -1171,32 +1172,34 @@ public sealed class SessionMode : IDisposable
     // V: the viewer (CLAUDE.md, "The viewer"), full screen: any size, any
     // provider. Its search and go-to prompts use PowerShell's history (rule 5).
     // Esc, Q or its red light close it; viewing another file replaces it.
-    // Structured data is a tree (user, 2026-10-26: "all viewers of structured
-    // data like json, xml, sqlite need to use a treeview"): JSON and XML
-    // through their records (RecordTreeSource), a database (PwrSqlite's
-    // Test-SqliteDatabase, mounted with Mount-SqliteDatabase) through its
-    // drive's items (ItemTreeSource). CSV is a grid ("like Excel", the column
-    // names fixed in the top row). R switches to the raw text and back.
+    // Which viewer opens a file is configuration (Viewers.psd1 at every level,
+    // and plug-in modules' manifests: ViewerConfiguration), not code (user,
+    // 2026-10-26: "the integration with PwrSqlite needs to be via
+    // configuration"). Structured data is a tree ("all viewers of structured
+    // data like json, xml, sqlite need to use a treeview"): records
+    // (RecordTreeSource), or a mounted drive's items (ItemTreeSource). A
+    // table is a grid ("like Excel", the column names fixed in the top row).
+    // The raw view (text, Hex, Dump) is always there: shown, or one key away
+    // ("dont loose the other binary viewers"): R, or A W H D.
     private async Task ViewAsync(FileEntry entry)
     {
         CloseViewer();
         var file = (entry.Data as PSObject)?.BaseObject as FileInfo;
-        // The raw view (text, Hex, Dump) is always there: shown, or one key away (user: "dont loose the other binary viewers").
         var (bytes, notice) = await ViewerSources.OpenAsync(_session, _space, entry, _size.Width);
         var raw = NewViewer(new ViewerModel(bytes) { Notice = notice });
         _viewed.Add(raw.Model);
-        if (file is not null && IsDatabase(file) && MountDatabase(file) is { } drive)
+        var viewer = file is null ? null : ViewerFor(file);
+        if (viewer?.Show == ViewerShow.Drive && Mount(file!, viewer) is { } drive)
         {
-            var database = NewDataTree(new ItemTreeSource(_session, _space), ItemTreeSource.RootFor(DriveRoot(drive), file.Name), status: null);
-            raw.CanSwitch = database.CanSwitch = true;
+            var database = NewDataTree(new ItemTreeSource(_session, _space), ItemTreeSource.RootFor(DriveRoot(drive), file!.Name), status: null);
+            raw.CanSwitch = true;
             ShowViewer(database, entry, other: raw);
             _ = raw.Model.OpenAsync();
             await database.Tree.Model.LogAsync(database.Tree.Model.Root);
             return;
         }
 
-        var records = file is null ? null : RecordReader.For(file);
-        if (records is null)
+        if (viewer is not { Records: { } read } || viewer.Show == ViewerShow.Drive)
         {
             ShowViewer(raw, entry, other: null);
             await raw.Model.OpenAsync();
@@ -1204,6 +1207,7 @@ public sealed class SessionMode : IDisposable
         }
 
         raw.CanSwitch = true;
+        var records = RecordReader.Start(read, file!.FullName, viewer.Show == ViewerShow.Grid ? RecordKind.Table : RecordKind.Document);
         if (records.Kind == RecordKind.Table)
         {
             var grid = new RecordGrid(records);
@@ -1316,45 +1320,75 @@ public sealed class SessionMode : IDisposable
         }
     }
 
-    private bool IsDatabase(FileInfo file)
+    // The first viewer of the configuration that takes the file: by its
+    // extension, then its required commands, then its test. Problems reading
+    // the configuration, or running a test, are said; the next entry is tried.
+    private ViewerEntry? ViewerFor(FileInfo file)
     {
-        try
+        // A viewer's test, with $Path; the required commands first (they may autoload).
+        const string Takes = """
+            & {
+                param([string] $Path, [string[]] $Requires, [string] $Test)
+                if (@($Requires | Where-Object { -not (Get-Command $_ -ErrorAction Ignore) }).Count -gt 0) { return $false }
+                if (-not $Test) { return $true }
+                [bool] (& ([scriptblock]::Create($Test)))
+            } @args
+            """;
+        _viewers ??= new ViewerConfiguration(_session);
+        var entries = _viewers.Load();
+        if (_viewers.Problems.Count > 0)
         {
-            return _session.InvokeCommand.InvokeScript(
-                "param($path) if (Get-Command Test-SqliteDatabase -ErrorAction Ignore) { Test-SqliteDatabase -Path $path }", file.FullName)
-                .FirstOrDefault()?.BaseObject is true;
+            Say("Viewers.psd1: " + string.Join(" · ", _viewers.Problems));
         }
-        catch (RuntimeException ex)
+
+        foreach (var viewer in entries.Where(v => v.Takes(file.Extension)))
         {
-            _status = "could not tell whether it is a database: " + ex.Message;
-            return false;
+            try
+            {
+                if (_session.InvokeCommand.InvokeScript(Takes, file.FullName, viewer.Requires.ToArray(), viewer.Test ?? string.Empty)
+                    .FirstOrDefault()?.BaseObject is true)
+                {
+                    return viewer;
+                }
+            }
+            catch (RuntimeException ex)
+            {
+                Say($"viewer {viewer.Name} ({viewer.Path}): {ex.Message}");
+            }
         }
+
+        return null;
     }
 
-    // The drive the database is mounted as (it stays mounted: L logs it like any drive), or null.
-    private PSDriveInfo? MountDatabase(FileInfo file)
+    // The drive a viewer mounts the file as (it stays mounted: L logs it like
+    // any drive), or null: the drive already mounted from that file, else the
+    // viewer's Mount with a free name after the file.
+    private PSDriveInfo? Mount(FileInfo file, ViewerEntry viewer)
     {
-        // The drive already mounted for this file, else one named after it.
-        const string Mount = """
-            param($path)
-            $known = Get-PSDrive -PSProvider PwrSqlite -ErrorAction Ignore | Where-Object Root -eq $path | Select-Object -First 1
-            if ($known) { return $known }
-            $name = [IO.Path]::GetFileNameWithoutExtension($path) -replace '\W', '_'
-            $base = $name
-            for ($n = 2; Get-PSDrive -Name $name -ErrorAction Ignore; $n++) { $name = "$base$n" }
-            Mount-SqliteDatabase -Path $path -Name $name -Scope Global -ErrorAction Stop
+        const string MountScript = """
+            & {
+                param([string] $Path, [string] $Mount)
+                $known = Get-PSDrive -ErrorAction Ignore | Where-Object Root -eq $Path | Select-Object -First 1
+                if ($known) { return $known }
+                $Name = [IO.Path]::GetFileNameWithoutExtension($Path) -replace '\W', '_'
+                $base = $Name
+                for ($n = 2; Get-PSDrive -Name $Name -ErrorAction Ignore; $n++) { $Name = "$base$n" }
+                & ([scriptblock]::Create($Mount))
+            } @args
             """;
         try
         {
-            if (_session.InvokeCommand.InvokeScript(Mount, file.FullName).Select(o => o.BaseObject).OfType<PSDriveInfo>().FirstOrDefault() is { } drive)
+            if (_session.InvokeCommand.InvokeScript(MountScript, file.FullName, viewer.Mount!).Select(o => o.BaseObject).OfType<PSDriveInfo>().FirstOrDefault() is { } drive)
             {
-                _status = $"{file.Name} is a database: mounted as {drive.Name}: (Mount-SqliteDatabase)";
+                _status = $"{file.Name}: mounted as {drive.Name}: (viewer {viewer.Name})";
                 return drive;
             }
+
+            _status = $"viewer {viewer.Name}: its Mount wrote no drive for {file.Name}";
         }
         catch (RuntimeException ex)
         {
-            _status = $"could not mount {file.Name}: {ex.Message}";
+            _status = $"could not mount {file.Name} (viewer {viewer.Name}): {ex.Message}";
         }
 
         return null;

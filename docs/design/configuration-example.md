@@ -12,11 +12,24 @@ language"). Nothing here is built yet; these are the files as they would look.
 │   ├── Options.psd1
 │   └── Rename.ps1
 └── Modules\PwrZTree\
-    └── Configuration\                Module level: ZTreeWin's behaviour, replaced on update
+    └── lib\Configuration\            Module level: ZTreeWin's behaviour, replaced on update
+        ├── Viewers.psd1              (built: what V opens a file with)
         ├── Options.psd1
         ├── Rename.ps1
         ├── Keys.psd1                 (later)
         └── Theme.psd1                (later)
+```
+
+`Viewers.psd1` is the first file that is built. Its module level is
+`src/PwrZTree/Configuration/Viewers.psd1`, built into `lib/Configuration`. For example, a user
+whose CSV files use semicolons replaces one entry in their own level:
+
+```powershell
+@{
+    Viewers = @(
+        @{ Name = 'Csv'; Extensions = '.csv'; Show = 'Grid'; Records = 'Import-Csv -LiteralPath $Path -Delimiter '';''' }
+    )
+}
 ```
 
 On Linux and macOS the user's level is `~/.config/powershell/PwrZTree/`. An AllUsers level

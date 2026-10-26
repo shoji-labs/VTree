@@ -21,8 +21,27 @@ public sealed class DataViewerTests : IDisposable
     private const string Quote = "\"";
 
     private readonly string _dir = Directory.CreateTempSubdirectory("pwrztree-data-").FullName;
+    private readonly Engine _engine = new();
+    private readonly IReadOnlyList<ViewerEntry> _viewers;
 
-    public void Dispose() => Directory.Delete(_dir, recursive: true);
+    // The shipped configuration, read here: on the engine's thread, before any await.
+    public DataViewerTests() => _viewers = new ViewerConfiguration(_engine.Session).Load();
+
+    public void Dispose()
+    {
+        _engine.Dispose();
+        Directory.Delete(_dir, recursive: true);
+    }
+
+    // The shipped configuration's viewer for a file's extension, or null.
+    private ViewerEntry? ViewerFor(FileInfo file) =>
+        _viewers.FirstOrDefault(v => v.Extensions.Contains(file.Extension, StringComparer.OrdinalIgnoreCase));
+
+    private RecordReader Reader(FileInfo file)
+    {
+        var viewer = ViewerFor(file)!;
+        return RecordReader.Start(viewer.Records!, file.FullName, viewer.Show == ViewerShow.Grid ? RecordKind.Table : RecordKind.Document);
+    }
 
     private FileInfo Write(string name, string text)
     {
@@ -43,9 +62,9 @@ public sealed class DataViewerTests : IDisposable
         Assert.True(condition());
     }
 
-    private static async Task<TreeModel> TreeAsync(FileInfo file)
+    private async Task<TreeModel> TreeAsync(FileInfo file)
     {
-        var records = RecordReader.For(file)!;
+        var records = Reader(file);
         Assert.Equal(RecordKind.Document, records.Kind);
         var source = new RecordTreeSource(records, file.Name);
         var model = new TreeModel(source, source.Root, TreeModel.SourceOrder);
@@ -113,7 +132,7 @@ public sealed class DataViewerTests : IDisposable
             json.Append(i == 0 ? "" : ",").Append("{\"Id\":").Append(i).Append('}');
         }
 
-        var records = RecordReader.For(Write("big.json", json.Append(']').ToString()))!;
+        var records = Reader(Write("big.json", json.Append(']').ToString()));
         using var source = new RecordTreeSource(records, "big.json");
         var model = new TreeModel(source, source.Root, TreeModel.SourceOrder);
         await model.LogAsync(model.Root);
@@ -142,7 +161,7 @@ public sealed class DataViewerTests : IDisposable
         var colourColumn = "Colour";
         var red = "red";
         var blue = "blue";
-        using var grid = new RecordGrid(RecordReader.For(Write("a.csv", $"{idColumn},{colourColumn}\n1,{red}\n2,{blue}\n"))!);
+        using var grid = new RecordGrid(Reader(Write("a.csv", $"{idColumn},{colourColumn}\n1,{red}\n2,{blue}\n")));
         Assert.Equal(RecordKind.Table, grid.Records.Kind);
 
         await UntilAsync(() => grid.IsComplete);
@@ -154,13 +173,13 @@ public sealed class DataViewerTests : IDisposable
         Assert.Equal(rows, grid.Count);
         Assert.Equal(blue, grid.Cell(secondRow, colourIndex));
         Assert.Equal(string.Empty, grid.Cell(rows, colourIndex)); // past the end: nothing
-        Assert.Null(RecordReader.For(Write("a.txt", "text")));
+        Assert.Null(ViewerFor(Write("a.txt", "text"))); // text has no viewer of its own: the raw one
     }
 
     [Fact]
     public async Task A_broken_file_shows_its_records_then_why_it_stopped()
     {
-        using var records = RecordReader.For(Write("broken.json", """[{"a":1},{"a":2},{"a":"""))!;
+        using var records = Reader(Write("broken.json", """[{"a":1},{"a":2},{"a":"""));
 
         await UntilAsync(() => records.IsComplete);
 
@@ -172,14 +191,13 @@ public sealed class DataViewerTests : IDisposable
     [Fact]
     public async Task Any_providers_items_are_a_tree_and_an_item_opens_to_its_properties()
     {
-        using var engine = new Engine();
         var folder = "tables";
         var row = "row.txt";
         Directory.CreateDirectory(Path.Combine(_dir, folder));
         Write(Path.Combine(folder, row), AdaName);
-        await engine.OnUiThreadAsync(async () =>
+        await _engine.OnUiThreadAsync(async () =>
         {
-            var source = new ItemTreeSource(engine.Session, new ProviderSpace());
+            var source = new ItemTreeSource(_engine.Session, new ProviderSpace());
             var model = new TreeModel(source, ItemTreeSource.RootFor(_dir, "data"), TreeModel.SourceOrder);
             await model.LogAsync(model.Root);
             var tables = model.Root.Children.Single(c => c.Item.Name == folder);
