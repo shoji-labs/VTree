@@ -530,12 +530,18 @@ public sealed class SessionMode : IDisposable
     }
 
     // Log (ZTW L): a drive's tree. The active one is in the Directory window,
-    // and $PWD follows its cursor (rule 4), unless told not to yet.
-    private LoggedDrive Log(PSDriveInfo drive, string rootPath, bool follow = true)
+    // and $PWD follows its cursor (rule 4), unless told not to yet. Without
+    // `show` (the Browse window logging a drive) it is logged and on the
+    // taskbar, and the Directory window stays where it is.
+    private LoggedDrive Log(PSDriveInfo drive, string rootPath, bool follow = true, bool show = true)
     {
         if (_drives.FirstOrDefault(d => d.Drive.Name == drive.Name) is { } known)
         {
-            Show(known);
+            if (show)
+            {
+                Show(known);
+            }
+
             return known;
         }
 
@@ -565,10 +571,13 @@ public sealed class SessionMode : IDisposable
         };
         controller.ContextRequested += (s, e) => new ContextMenu(controller.MenuFor(e.Node).ToList()).Show(_screen, e.Row, e.Column);
         _drives.Add(logged);
-        Show(logged);
-        if (follow)
+        if (show)
         {
-            Follow(logged);
+            Show(logged);
+            if (follow)
+            {
+                Follow(logged);
+            }
         }
 
         _ui.Post(async () =>
@@ -1886,14 +1895,27 @@ public sealed class SessionMode : IDisposable
     private async Task<string?> BrowseAsync(string typed)
     {
         var comparison = OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal;
-        var drives = _drives.ToList();
+        // Every drive with containers (ZTW: < and > go through the disks), the logged ones too; one not
+        // logged yet is logged when the window first shows it, without moving the Directory window.
+        var drives = _session.InvokeCommand.InvokeScript("Get-PSDrive").Select(o => o.BaseObject).OfType<PSDriveInfo>()
+            .Where(d => typeof(System.Management.Automation.Provider.NavigationCmdletProvider).IsAssignableFrom(d.Provider.ImplementingType)
+                || _drives.Any(l => l.Drive.Name == d.Name))
+            .OrderBy(d => d.Name, StringComparer.OrdinalIgnoreCase)
+            .ToList();
+        if (drives.Count == 0)
+        {
+            return null;
+        }
+
         var current = View.Cursor.Item.Path;
         var start = typed.Trim().Length > 0 ? TypedPath.Resolve(_session, typed.Trim()) : null;
-        int DriveOf(string path) => drives.FindIndex(d => path.StartsWith(DriveRoot(d.Drive).TrimEnd('\\', '/'), comparison));
-        var drive = start is not null && DriveOf(start) is var typedOn and >= 0 ? typedOn : Math.Max(0, drives.IndexOf(_active!));
-        start ??= _browsed.TryGetValue(drives[drive].Drive.Name, out var last) ? last : current;
+        int DriveOf(string path) => drives.FindIndex(d => path.StartsWith(DriveRoot(d).TrimEnd('\\', '/'), comparison));
+        var drive = start is not null && DriveOf(start) is var typedOn and >= 0 ? typedOn : Math.Max(0, drives.FindIndex(d => d.Name == _active!.Drive.Name));
+        start ??= _browsed.TryGetValue(drives[drive].Name, out var last) ? last : current;
 
-        var window = new BrowseWindow(drives.Select(d => new BrowseDrive(d.Drive.Name + ":", d.Model)).ToList(), drive);
+        var window = new BrowseWindow(
+            drives.Select(d => new BrowseDrive(d.Name + ":", () => Log(d, DriveRoot(d), follow: false, show: false).Model)).ToList(),
+            drive);
         var height = Math.Max(8, _size.Height - 6);
         var width = Math.Max(30, Math.Min(_size.Width - 4, 100));
         window.Bounds = new Rect(2, Math.Max(0, (_size.Width - width) / 2), Math.Min(height, _size.Height), Math.Min(width, _size.Width));
@@ -1924,8 +1946,8 @@ public sealed class SessionMode : IDisposable
         window.DriveChanged += (s, e) =>
         {
             _screen.Focus.Focus(window.Tree);
-            var name = drives[window.Drive].Drive.Name;
-            Guarded("Browse", () => GoAsync(_browsed.TryGetValue(name, out var there) ? there : DriveRoot(drives[window.Drive].Drive)));
+            var shown = drives[window.Drive];
+            Guarded("Browse", () => GoAsync(_browsed.TryGetValue(shown.Name, out var there) ? there : DriveRoot(shown)));
         };
         Guarded("Browse", () => GoAsync(start));
 
@@ -1934,7 +1956,7 @@ public sealed class SessionMode : IDisposable
         _screen.Remove(window);
         if (path is not null)
         {
-            _browsed[drives[window.Drive].Drive.Name] = path;
+            _browsed[drives[window.Drive].Name] = path;
         }
 
         return path;

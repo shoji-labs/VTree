@@ -55,17 +55,44 @@ public class BrowseWindowTests
     }
 
     [Fact]
-    public async Task Angle_brackets_change_drive()
+    public async Task Angle_brackets_change_drive_and_open_a_drive_only_when_shown()
     {
-        var (screen, window, _, _) = await OpenAsync();
+        var source = new FakeTreeSource().Dir(FirstDrive, "build").Dir(SecondDrive, "docs");
+        var first = new TreeModel(source, FakeTreeSource.Item(FirstDrive));
+        var opened = new List<string>();
+        TreeModel OpenSecond()
+        {
+            opened.Add(SecondDrive);
+            return new TreeModel(source, FakeTreeSource.Item(SecondDrive));
+        }
+
+        var screen = new Screen(Height, Width, new UiThread());
+        var window = screen.Add(new BrowseWindow([new(FirstDrive, first), new(SecondDrive, OpenSecond)], 0) { Bounds = new Rect(0, 0, Height, Width) });
+        screen.UpdateLayout();
+        screen.Focus.Focus(window.Tree);
         var changed = 0;
         window.DriveChanged += (s, e) => changed++;
+        Assert.Empty(opened);                                         // not logged until shown
 
-        screen.Dispatch(new KeyInput(KeyCode.Character, '>'));
+        screen.Dispatch(new KeyInput(KeyCode.Character, '>', KeyModifiers.Shift)); // > is Shift+. on most keyboards
 
         var second = 1;
         Assert.Equal(second, window.Drive);
         Assert.Equal(SecondDrive, window.Tree.Model.Root.Item.Path);
         Assert.Equal(second, changed);
+        Assert.Equal([SecondDrive], opened);
+        Assert.Same(window.Tree, screen.Focus.Focused);
+    }
+
+    [Fact]
+    public async Task Keys_it_does_not_use_never_reach_the_windows_behind()
+    {
+        var (screen, _, _, _) = await OpenAsync();
+        var behind = 0;
+        screen.KeyPressed += (s, e) => behind++;
+
+        screen.Dispatch(new KeyInput(KeyCode.Character, 'q'));
+
+        Assert.Equal(0, behind);
     }
 }

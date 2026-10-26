@@ -4,8 +4,19 @@ namespace PwrZTree.Widgets;
 
 /// <summary>A drive the browse window can show: its name and its tree.</summary>
 /// <param name="Name">What the title says (<c>C:</c>).</param>
-/// <param name="Model">The drive's tree, the one the Directory window shows.</param>
-public sealed record BrowseDrive(string Name, TreeModel Model);
+/// <param name="Open">
+/// The drive's tree, the one the Directory window shows: asked for when the
+/// window first shows the drive, so a drive not logged yet is logged then
+/// (ZTW: logging done in Browse changes the real tree).
+/// </param>
+public sealed record BrowseDrive(string Name, Func<TreeModel> Open)
+{
+    /// <summary>A drive whose tree is already there.</summary>
+    public BrowseDrive(string name, TreeModel model)
+        : this(name, () => model)
+    {
+    }
+}
 
 /// <summary>
 /// ZTW's Browse window (spec §1.9: F2 at a path prompt): a tree picker in
@@ -93,7 +104,7 @@ public sealed class BrowseWindow : Element
         }
 
         Drive = drive;
-        _tree = Add(new TreeView(Drives[drive].Model) { Colors = Inverted });
+        _tree = Add(new TreeView(Drives[drive].Open()) { Colors = Inverted });
         var controller = new TreeController(_tree);
         controller.Keymap.Remove(new KeyInput(KeyCode.Character, '-')); // the browse window never unlogs
         controller.Keymap.Remove(new KeyInput(KeyCode.Character, '_'));
@@ -171,11 +182,11 @@ public sealed class BrowseWindow : Element
             case KeyCode.F4:
                 CurrentRequested?.Invoke(this, EventArgs.Empty);
                 break;
-            default:
-                return;
         }
 
-        e.Handled = true;
+        // Modal: no key reaches the windows behind (Q there would quit). Arrows,
+        // Enter, Esc and Tab become navigation, which the window handles too.
+        e.Handled = e.Key.Key is not (KeyCode.Up or KeyCode.Down or KeyCode.Left or KeyCode.Right or KeyCode.Escape or KeyCode.Tab);
     }
 
     // Right reads and shows a container's children, then goes in; Left hides them, then goes out.
