@@ -109,4 +109,95 @@ internal static unsafe partial class NativeMethods
     [LibraryImport("kernel32.dll", SetLastError = true)]
     [return: MarshalAs(UnmanagedType.Bool)]
     public static partial bool CloseHandle(nint handle);
+
+    // Taking over the console (ConsoleTakeover, ConsoleRelay).
+    public const uint CreateNewProcessGroup = 0x0000_0200; // the anchor: Ctrl-C is not for it
+    public const int StdInput = -10;
+    public const int StdOutput = -11;
+    public const int StdError = -12;
+    public const uint GenericReadWrite = 0xC000_0000;
+    public const uint ShareReadWrite = 3;
+    public const uint OpenExisting = 3;
+    public const uint HandleFlagInherit = 1;
+    public const uint ControlC = 0;
+    public const uint ControlBreak = 1;
+    public const uint EnableProcessedOutput = 0x0001;
+    public const uint EnableVirtualTerminalProcessing = 0x0004;
+    public const uint EnableExtendedFlags = 0x0080;
+    public const uint EnableVirtualTerminalInput = 0x0200;
+    public const uint Utf8CodePage = 65001;
+
+    [LibraryImport("kernel32.dll", SetLastError = true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    public static partial bool FreeConsole();
+
+    [LibraryImport("kernel32.dll", SetLastError = true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    public static partial bool AttachConsole(uint processId);
+
+    [LibraryImport("kernel32.dll", SetLastError = true)]
+    public static partial nint GetStdHandle(int which);
+
+    [LibraryImport("kernel32.dll", SetLastError = true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    public static partial bool SetStdHandle(int which, nint handle);
+
+    [LibraryImport("kernel32.dll", SetLastError = true)]
+    public static partial nint CreateFileW(char* name, uint access, uint share, nint security, uint disposition, uint flags, nint template);
+
+    [LibraryImport("kernel32.dll", SetLastError = true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    public static partial bool SetHandleInformation(nint handle, uint mask, uint flags);
+
+    [LibraryImport("kernel32.dll", SetLastError = true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    public static partial bool SetConsoleCtrlHandler(nint handler, [MarshalAs(UnmanagedType.Bool)] bool add);
+
+    [LibraryImport("kernel32.dll", SetLastError = true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    public static partial bool GetConsoleMode(nint handle, out uint mode);
+
+    [LibraryImport("kernel32.dll", SetLastError = true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    public static partial bool SetConsoleMode(nint handle, uint mode);
+
+    [LibraryImport("kernel32.dll")]
+    public static partial uint GetConsoleCP();
+
+    [LibraryImport("kernel32.dll")]
+    public static partial uint GetConsoleOutputCP();
+
+    [LibraryImport("kernel32.dll", SetLastError = true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    public static partial bool SetConsoleCP(uint codePage);
+
+    [LibraryImport("kernel32.dll", SetLastError = true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    public static partial bool SetConsoleOutputCP(uint codePage);
+
+    [LibraryImport("kernel32.dll", SetLastError = true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    public static partial bool ReadFile(nint handle, byte* buffer, int count, out int read, nint overlapped);
+
+    [LibraryImport("kernel32.dll", SetLastError = true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    public static partial bool WriteFile(nint handle, byte* buffer, int count, out int written, nint overlapped);
+
+    /// <summary>Opens <c>CONIN$</c> or <c>CONOUT$</c> of the console the process is on, inheritable (its children get it).</summary>
+    public static nint OpenConsoleDevice(string name)
+    {
+        nint handle;
+        fixed (char* path = name)
+        {
+            handle = CreateFileW(path, GenericReadWrite, ShareReadWrite, 0, OpenExisting, 0, 0);
+        }
+
+        if (handle == -1)
+        {
+            throw new System.ComponentModel.Win32Exception(Marshal.GetLastPInvokeError(), $"Could not open {name}.");
+        }
+
+        SetHandleInformation(handle, HandleFlagInherit, HandleFlagInherit);
+        return handle;
+    }
 }

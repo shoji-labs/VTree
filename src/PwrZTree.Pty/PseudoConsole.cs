@@ -35,6 +35,9 @@ public sealed record PtyStartInfo(string FileName, IReadOnlyList<string> Argumen
     /// <c>xterm-256color</c> when neither sets it.
     /// </summary>
     public IReadOnlyDictionary<string, string?> Environment { get; init; } = new Dictionary<string, string?>();
+
+    /// <summary>Windows: a process group of its own, so Ctrl-C typed on the console does not end it (a hosted console's anchor).</summary>
+    internal bool NewProcessGroup { get; init; }
 }
 
 /// <summary>

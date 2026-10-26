@@ -143,4 +143,49 @@ internal static unsafe partial class NativeMethods
 
     [LibraryImport(Libc, SetLastError = true)]
     public static partial int kill(int pid, int signal);
+
+    // Taking over the terminal (UnixConsoleTakeover).
+    public const int HangUpSignal = 1; // SIGHUP
+    public const nint IgnoreSignal = 1; // SIG_IGN
+    public const int TermiosSize = 256; // larger than glibc's (60) and macOS's (72) struct termios
+
+    /// <summary>TIOCNOTTY: let go of the controlling terminal.</summary>
+    public static nuint NoControllingTty => OperatingSystem.IsMacOS() ? 0x20007471u : 0x5422u;
+
+    /// <summary>TIOCSCTTY: make a terminal the controlling one (a session leader only).</summary>
+    public static nuint SetControllingTty => OperatingSystem.IsMacOS() ? 0x20007461u : 0x540Eu;
+
+    /// <summary>TIOCGWINSZ.</summary>
+    public static nuint GetWindowSize => OperatingSystem.IsMacOS() ? 0x40087468u : 0x5413u;
+
+    public static int Request(int fd, nuint request) => Control(fd, request, null);
+
+    public static int GetSize(int fd, WindowSize* size) => Control(fd, GetWindowSize, size);
+
+    [LibraryImport(Libc, SetLastError = true)]
+    public static partial int dup2(int fd, int newFd);
+
+    [LibraryImport(Libc, SetLastError = true)]
+    public static partial int getsid(int pid);
+
+    [LibraryImport(Libc)]
+    public static partial int getpid();
+
+    [LibraryImport(Libc)]
+    public static partial int getpgrp();
+
+    [LibraryImport(Libc, SetLastError = true)]
+    public static partial int tcsetpgrp(int fd, int processGroup);
+
+    [LibraryImport(Libc, SetLastError = true)]
+    public static partial nint signal(int signal, nint handler);
+
+    [LibraryImport(Libc, SetLastError = true)]
+    public static partial int tcgetattr(int fd, byte* termios);
+
+    [LibraryImport(Libc, SetLastError = true)]
+    public static partial int tcsetattr(int fd, int when, byte* termios);
+
+    [LibraryImport(Libc)]
+    public static partial void cfmakeraw(byte* termios);
 }

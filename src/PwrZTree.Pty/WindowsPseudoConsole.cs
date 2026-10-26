@@ -72,7 +72,7 @@ internal sealed unsafe class WindowsPseudoConsole : PseudoConsole
             // CreateProcessW may write into the command line: give it a buffer of our own.
             var commandLine = WindowsCommandLine.For(info.FileName, info.Arguments).ToCharArray();
             var environment = EnvironmentBlock(info.Environment);
-            var flags = ExtendedStartupInfoPresent | (environment is null ? 0 : CreateUnicodeEnvironment);
+            var flags = ExtendedStartupInfoPresent | (environment is null ? 0 : CreateUnicodeEnvironment) | (info.NewProcessGroup ? CreateNewProcessGroup : 0);
             ProcessInformation process;
             fixed (char* command = commandLine)
             fixed (char* env = environment)
