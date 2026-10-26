@@ -2109,6 +2109,21 @@ User: "please have a proper measure and arrange", "Use WinUI names".
   `SessionMode.ArrangeTiles` puts the consoles beside the Directory window
   when the window is wider than 2.2:1 in pixels (`CellPixelSize`, else
   10×20), else under it, each half the screen.
+- **Shown again is laid out anew**: hiding an element forgets where its
+  subtree was arranged, so a minimised window restored to the same tiles
+  still raises `LayoutUpdated`, and its pane clears and replays itself
+  (before, the rows kept what was drawn there while it was minimised).
+- **`exit` at an eXecute prompt closes the console** (user: "when you exit,
+  the prompt/terminal window should also close"), as a terminal tab does;
+  Esc on an empty line still leaves it open with its transcript.
+- **`dir` with Terminal-Icons garbles in a narrow console** (measured,
+  2026-10-25, ConPTY's raw stream): its `Format-TerminalIcons` wraps each
+  name in an OSC 8 link and appends a cursor-left by the path's length,
+  since PowerShell counts the URL as width. When the table is cut to the
+  console's width, PowerShell cuts inside those sequences (`ESC[…`,
+  `ESC]8;;C:\…`), and the screen is wrecked before PwrZTree sees it. Any
+  console that narrow does the same; a pane is just narrower than a
+  full window.
 - A pane writes nothing while it is not `Drawable` (hidden, or bigger than
   the terminal), and a frame to a terminal that went away (the relay's
   pipe broke when its window closed) is dropped

@@ -30,8 +30,9 @@ public class Element
 
     /// <summary>
     /// Raised after <see cref="Arrange"/> gave the element another rectangle
-    /// (moved or resized): what draws there outside the element tree (a
-    /// terminal pane's program) follows it before the frame is rendered.
+    /// (moved or resized), or its first one after it was hidden: what draws
+    /// there outside the element tree (a terminal pane's program) follows it
+    /// before the frame is rendered.
     /// </summary>
     public event EventHandler? LayoutUpdated;
 
@@ -67,6 +68,18 @@ public class Element
     }
 
     private Rect _arrangedOnScreen;
+
+    // What was drawn there while it was hidden (other windows, the command
+    // menu) is gone only once it is drawn again: its next Arrange raises
+    // LayoutUpdated, even in the same rectangle.
+    private static void ForgetArrangement(Element element)
+    {
+        element._arrangedOnScreen = default;
+        foreach (var child in element._children)
+        {
+            ForgetArrangement(child);
+        }
+    }
 
     /// <summary>How much of <paramref name="availableSize"/> the element wants; by default all of it.</summary>
     protected virtual Size MeasureOverride(Size availableSize) => availableSize;
@@ -121,6 +134,7 @@ public class Element
             if (!value)
             {
                 Screen?.Focus.OnSubtreeUnavailable(this);
+                ForgetArrangement(this); // shown again in the same place, it is laid out anew (a minimised window restored)
             }
         }
     }

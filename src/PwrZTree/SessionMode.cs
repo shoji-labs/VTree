@@ -1946,6 +1946,7 @@ public sealed class SessionMode : IDisposable
         _current = dc;
         _screen.Focus.Focus(dc.Pane!.Pane);
         var window = dc.Window!;
+        var exited = false;
         try
         {
             await dc.Ready;
@@ -1986,9 +1987,15 @@ public sealed class SessionMode : IDisposable
                 var read = dc.Space.InvokeAsync(s => prompt.Read(cancel.Token));
                 _lastRead = read;
                 var line = await read;
-                if (prompt.Interrupted || line is null || line.Trim() == "exit")
+                if (prompt.Interrupted || line is null)
                 {
-                    return; // another console took the prompt, Esc on an empty line, or exit
+                    return; // another console took the prompt, or Esc on an empty line: the console stays
+                }
+
+                if (line.Trim() == "exit")
+                {
+                    exited = true; // the console closes, as a terminal tab does (user)
+                    return;
                 }
 
                 dc.CommandState = ProgressState.Indeterminate; // shown unless what runs reports its own (ShowPaneState)
@@ -2019,6 +2026,11 @@ public sealed class SessionMode : IDisposable
             if (_screen.Focus.Focused == dc.Pane?.Pane)
             {
                 _screen.Focus.Focus(_expanded ? _fileView : View);
+            }
+
+            if (exited)
+            {
+                CloseConsole(dc);
             }
         }
     }

@@ -48,7 +48,16 @@ public sealed class PaneSession : IDisposable
         _proxy = new ViewportProxy(Math.Max(0, area.Row), Math.Max(0, area.Column), Math.Max(1, area.Height), Math.Max(1, area.Width));
         _proxy.Changed += (_, _) => ShowState();
         controller.ProgramInput += OnInput;
-        Pane.LayoutUpdated += (_, _) => FollowBounds(); // moved or resized by the layout: the program follows, before the frame is drawn
+        // Laid out anew (moved, resized, or shown again after being hidden):
+        // the pane is cleared and redrawn there, and the program follows,
+        // before the frame is drawn.
+        Pane.LayoutUpdated += (_, _) =>
+        {
+            if (Pane.IsEffectivelyVisible && !Viewport().IsEmpty)
+            {
+                Relayout();
+            }
+        };
         Pane.GotFocus += (_, _) => FocusChanged(true);
         Pane.LostFocus += (_, _) => FocusChanged(false);
     }
