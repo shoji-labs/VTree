@@ -40,6 +40,16 @@ public sealed class PromptLine
 
     private const string ReadScript = """
         $readLine = [Microsoft.PowerShell.PSConsoleReadLine]
+        # The handlers this read replaces, put back exactly afterwards: Emacs mode
+        # (Linux's default) binds Escape as a chord prefix, ChordFirstKey, which no
+        # -Function can set again. $null when PSReadLine's table is not there.
+        $table = $readLine.GetField('_dispatchTable', 'NonPublic,Instance')?.GetValue($readLine.GetField('_singleton', 'NonPublic,Static')?.GetValue($null))
+        $replaced = @{}
+        if ($table) {
+            foreach ($key in @($table.Keys)) {
+                if ($key.ToString() -in 'Escape', 'F24') { $replaced[$key] = $table[$key] }
+            }
+        }
         $escape = Get-PSReadLineKeyHandler -Chord Escape | Select-Object -First 1
         # F24 does nothing: PwrZTree hands it to PSReadLine's key thread after an interrupted read.
         Set-PSReadLineKeyHandler -Chord F24 -BriefDescription 'PwrZTree' -ScriptBlock { }
@@ -66,10 +76,11 @@ public sealed class PromptLine
         }
         finally {
             Remove-PSReadLineKeyHandler -Chord F24
-            if ($escape -and $escape.Function -ne 'CustomAction') {
+            Remove-PSReadLineKeyHandler -Chord Escape
+            if ($table) {
+                foreach ($key in $replaced.Keys) { $table[$key] = $replaced[$key] }
+            } elseif ($escape -and $escape.Function -ne 'CustomAction') {
                 Set-PSReadLineKeyHandler -Chord Escape -Function $escape.Function
-            } else {
-                Remove-PSReadLineKeyHandler -Chord Escape
             }
         }
         """;

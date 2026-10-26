@@ -1787,6 +1787,41 @@ be its own process in pwsh", like the Pwsh MCP server).
   while another is attached goes to the attached one, making it the
   default.
 
+## Linux, tested in WSL Ubuntu (2026-10-25)
+
+User: "use my wsl Ubuntu and test it in wsl". All tests pass there
+(`PWRZTREE_ROOT=<repo> dotnet test PwrZTree.slnx --artifacts-path ~/…`:
+`PWRZTREE_ROOT` is the **repository** root, where `tools/` is, not the
+artifacts folder). The demo through wmux (`wsl -d Ubuntu -- bash <script>`
+running `Show-LiveTree.ps1 -Bin <artifacts>/bin/PwrZTree/debug`):
+- worked as on Windows:
+  - the tree, the file window, the Info panel and the viewer;
+  - at an eXecute prompt: PowerShell and native output, `cls`, vim in the
+    pane with the transcript given back after it, and `exit`, which closes
+    the console;
+  - the terminal back in cooked mode after `q`.
+- **Fixed, found there:**
+  - **Emacs mode (Linux's default) binds Escape as a chord prefix**
+    (`ChordFirstKey`), which `Set-PSReadLineKeyHandler -Function` cannot
+    set again: eXecute failed. `PromptLine` saves the Escape and F24 entries
+    of PSReadLine's `_dispatchTable` and puts them back exactly.
+  - **`InvokeScript(SessionState, ScriptBlock, args)` dot-sources**: a
+    script's variables landed in the caller's scope. The demo's
+    `[string] $View` turned the list view the lookup assigned to `$view`
+    into text, so every item showed raw properties (on Windows too). Every
+    such script now runs as `& { param(...) ... } @args`.
+  - On Unix, `exit` left the console window open; it closes now, as on
+    Windows.
+- **Environment, not PwrZTree:**
+  - under `wsl -- …`, `/run/user/<uid>` (`XDG_RUNTIME_DIR`) does not exist,
+    and every .NET named mutex fails, PSReadLine's history mutex included.
+    For tests, point `XDG_RUNTIME_DIR` at a private temp folder.
+  - the user's login shell in WSL is pwsh, so `wsl -- <command>` runs
+    through it with the profile loaded (its "commits behind" lines appear
+    before the demo).
+  - quoting through `wsl -- bash -c '…'` from PowerShell breaks on `|` and
+    `$`: write a script file and run `wsl -d Ubuntu -- bash <file>`.
+
 ## Edit (`E`): `ef` in the session, the editor in a pane (built 2026-10-16)
 
 User: "implement the E command, use `ef` as the cmdlet command for edit that

@@ -1727,7 +1727,8 @@ public sealed class SessionMode : IDisposable
                 var directory = folder ?? s.Path.CurrentFileSystemLocation.ProviderPath; // not a file: where the console is, as eXecute
                 using var route = NativeCommandRoute.Into(s, (program, arguments) => exitCode = paneSession.Run(program, arguments, directory));
                 // A file as the system names it: ef hands it to a program (vim), which knows no PowerShell drives.
-                s.InvokeCommand.InvokeScript(s, ScriptBlock.Create("param($file) ef $file"), file ?? entry.Path);
+                // In a scope of its own: InvokeScript with a session state dot-sources.
+                s.InvokeCommand.InvokeScript(s, ScriptBlock.Create("& { param($file) ef $file } @args"), file ?? entry.Path);
                 return route.Launches == 0 ? $"ef opened {entry.Name} without a console program"
                     : exitCode == 0 ? $"edited {entry.Name}"
                     : $"the editor ended with exit code {exitCode} ({entry.Name})";
@@ -1899,6 +1900,10 @@ public sealed class SessionMode : IDisposable
             }
 
             _renderer.Invalidate();
+            if (dc.Exited)
+            {
+                CloseConsole(dc);
+            }
         }
     }
 
@@ -2168,6 +2173,7 @@ public sealed class SessionMode : IDisposable
         paneSession.Place(cursorRow, cursorColumn);
         if (line is null || line.Trim() == "exit")
         {
+            dc.Exited = line is not null;
             return false;
         }
 
@@ -2651,6 +2657,8 @@ public sealed class SessionMode : IDisposable
         public Window? Window { get; set; }
 
         public bool Prompting { get; set; } // its prompt loop runs: reading a line, or running one
+
+        public bool Exited { get; set; } // `exit` was typed at its prompt: it closes, as a terminal tab does
 
         public PromptLine? Prompt { get; set; } // the line it runs, for Ctrl-C
 

@@ -27,8 +27,7 @@ public sealed class ThreadJobs
 
     // $PSCmdlet exists only when the block runs as an advanced function, so it is called with &.
     private const string RegisterScript = """
-        param($Job)
-        & { [CmdletBinding()] param($Job) $PSCmdlet.JobRepository.Add($Job) } $Job
+        & { [CmdletBinding()] param($Job) $PSCmdlet.JobRepository.Add($Job) } @args
         """;
 
     private readonly ProviderSpace _space;

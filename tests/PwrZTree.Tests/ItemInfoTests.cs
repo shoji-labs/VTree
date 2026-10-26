@@ -45,6 +45,22 @@ public sealed class ItemInfoTests : IDisposable
     });
 
     [Fact]
+    public Task The_lookup_leaves_the_callers_variables_alone() => _engine.OnUiThreadAsync(() =>
+    {
+        // A typed variable of the caller's with a name the lookup uses (the demo's [string] $View).
+        var callersText = "the callers text";
+        _engine.Run($"[string] $view = '{callersText}'");
+
+        var info = Info($"Get-Item -LiteralPath '{Path.Combine(_dir, "sub")}'");
+
+        Assert.IsType<FormatListInfo>(info);
+        Assert.Equal(callersText, _engine.Session.PSVariable.GetValue("view"));
+        var lookupsOwnVariable = "data";
+        Assert.Null(_engine.Session.PSVariable.Get(lookupsOwnVariable));
+        return Task.CompletedTask;
+    });
+
+    [Fact]
     public Task A_file_gets_its_own_entry_of_the_view() => _engine.OnUiThreadAsync(() =>
     {
         var info = Info($"Get-Item -LiteralPath '{Path.Combine(_dir, "sub", "notes.txt")}'");

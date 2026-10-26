@@ -14,13 +14,18 @@ namespace PwrZTree;
 /// </remarks>
 public sealed class ListViews
 {
+    // In a scope of its own: InvokeScript with a session state dot-sources,
+    // and a typed $view of the caller's ([string] $View in the demo) turned the
+    // control into text, so no type had a list view.
     private const string LookupScript = """
-        param([string] $TypeName)
-        foreach ($data in Get-FormatData -TypeName $TypeName -PowerShellVersion $PSVersionTable.PSVersion -ErrorAction Ignore) {
-            foreach ($view in $data.FormatViewDefinition) {
-                if ($view.Control -is [System.Management.Automation.ListControl]) { $view.Control; return }
+        & {
+            param([string] $TypeName)
+            foreach ($data in Get-FormatData -TypeName $TypeName -PowerShellVersion $PSVersionTable.PSVersion -ErrorAction Ignore) {
+                foreach ($view in $data.FormatViewDefinition) {
+                    if ($view.Control -is [System.Management.Automation.ListControl]) { $view.Control; return }
+                }
             }
-        }
+        } @args
         """;
 
     private readonly SessionState _session;

@@ -29,31 +29,35 @@ namespace PwrZTree;
 /// </remarks>
 public sealed class FolderPrompts
 {
+    // In a scope of its own: InvokeScript with a session state dot-sources,
+    // which left $Path, $text, $out... in the user's scope.
     private const string RenderScript = """
-        param($Path)
-        $commands = $ExecutionContext.InvokeCommand
-        $hook = $commands.LocationChangedAction
-        $exitCode = $global:LASTEXITCODE
-        $commands.LocationChangedAction = $null
-        try {
-            Push-Location -LiteralPath $Path
+        & {
+            param($Path)
+            $commands = $ExecutionContext.InvokeCommand
+            $hook = $commands.LocationChangedAction
+            $exitCode = $global:LASTEXITCODE
+            $commands.LocationChangedAction = $null
             try {
-                $text = foreach ($out in (prompt 6>&1)) {
-                    if ($out -is [System.Management.Automation.InformationRecord] -and
-                        $out.MessageData -is [System.Management.Automation.HostInformationMessage]) {
-                        $out.MessageData.Message
-                        if (-not $out.MessageData.NoNewLine) { "`n" }
+                Push-Location -LiteralPath $Path
+                try {
+                    $text = foreach ($out in (prompt 6>&1)) {
+                        if ($out -is [System.Management.Automation.InformationRecord] -and
+                            $out.MessageData -is [System.Management.Automation.HostInformationMessage]) {
+                            $out.MessageData.Message
+                            if (-not $out.MessageData.NoNewLine) { "`n" }
+                        }
+                        else { "$out" }
                     }
-                    else { "$out" }
+                    -join $text
                 }
-                -join $text
+                finally { Pop-Location }
             }
-            finally { Pop-Location }
-        }
-        finally {
-            $commands.LocationChangedAction = $hook
-            $global:LASTEXITCODE = $exitCode
-        }
+            finally {
+                $commands.LocationChangedAction = $hook
+                $global:LASTEXITCODE = $exitCode
+            }
+        } @args
         """;
 
     private readonly SessionState _session;
