@@ -3,6 +3,41 @@ using System.Management.Automation;
 namespace PwrZTree;
 
 /// <summary>
+/// One operation as a thread job: the cmdlet's script, the items it acts on,
+/// and what else it needs. <see cref="Operations"/> starts it.
+/// </summary>
+/// <param name="Name">The cmdlet's name, for the job's label (<c>Copy-Item</c>).</param>
+/// <param name="Script">The job's script; its parameters are <see cref="JobArguments"/>, by position.</param>
+/// <param name="Paths">The items it acts on.</param>
+internal sealed record OperationJob(string Name, string Script, IReadOnlyList<string> Paths)
+{
+    /// <summary>Where it puts the items (Copy, Move), or null.</summary>
+    public string? Destination { get; init; }
+
+    /// <summary>The items' new names (Rename; Copy's and Move's "as:"), or null.</summary>
+    public IReadOnlyList<string>? NewNames { get; init; }
+
+    /// <summary>It changes the items' own containers (Move, Rename, Delete): they are busy, and refreshed at the end.</summary>
+    public bool TouchesSources { get; init; }
+
+    /// <summary>The script's arguments when they are not the usual (paths, then destination or new names).</summary>
+    public object?[]? Arguments { get; init; }
+
+    /// <summary>The job's name when it is not the usual.</summary>
+    public string? Label { get; init; }
+
+    /// <summary>What the script is given.</summary>
+    public object?[] JobArguments => Arguments ?? (Destination is not null ? [Paths.ToArray(), Destination, NewNames?.ToArray()]
+        : NewNames is not null ? [Paths.ToArray(), NewNames.ToArray()]
+        : [Paths.ToArray()]);
+
+    /// <summary>The job's name (<c>Get-Job</c>).</summary>
+    public string JobLabel => Label ?? (Destination is not null ? $"{Name} → {Destination}"
+        : NewNames is not null ? $"{Name} {string.Join(", ", Paths)} → {string.Join(", ", NewNames)}"
+        : $"{Name} {string.Join(", ", Paths)}");
+}
+
+/// <summary>
 /// The item operations behind ZTW's command letters, each the real provider
 /// cmdlet run as a thread job ("Command letters are real PowerShell
 /// cmdlets", "Background work" in CLAUDE.md): <c>Copy-Item</c>,
@@ -53,6 +88,82 @@ public sealed class Operations
         Remove-Item -LiteralPath $Path -Recurse
         """;
 
+    // D, Del, Ctrl+D (spec FN-03, FC-04, DN-04): each item removed alone,
+    // never with -Recurse. What is checked again here, on the drive, before
+    // anything goes: the item is still there; it is a file or folder (other
+    // providers are not built yet: a registry key would take its values, an
+    // Env: or Variable: item would go from this job's runspace); it is not a
+    // link (refused: a junction's removal may ask, and nothing may go through
+    // one); a folder is still empty (one with anything in it, even hidden, is
+    // left and said: Alt-P prunes). -Force only when the user said yes to
+    // removing read-only, hidden and system items. -Confirm:$false: PwrZTree's
+    // own prompts are the confirmation.
+    private const string DeleteScript = """
+        param([string[]] $Path, [bool] $Force)
+        foreach ($one in $Path) {
+            if (-not (Test-Path -LiteralPath $one)) {
+                Write-Error "$one is not an item here (gone, or a registry value): not deleted"
+                continue
+            }
+            $item = Get-Item -LiteralPath $one -Force
+            if ($item.PSProvider.Name -ne 'FileSystem') {
+                Write-Error "$one is not a file or folder: not deleted (other drives are not built yet)"
+                continue
+            }
+            if ($item.LinkType) {
+                Write-Error "$one is a link ($($item.LinkType)): not deleted"
+                continue
+            }
+            if ($item.PSIsContainer -and @(Get-ChildItem -LiteralPath $one -Force | Select-Object -First 1).Count -gt 0) {
+                Write-Error "$one is not empty: not deleted (Alt+P prunes a branch)"
+                continue
+            }
+            Remove-Item -LiteralPath $one -Force:$Force -Confirm:$false
+        }
+        """;
+
+    // Alt-P (spec DA-11): a branch removed from the bottom up, item by item,
+    // only through the folders PwrZTree has logged ($Containers, deepest first,
+    // $Top last). Never -Recurse: a folder that still holds anything (an
+    // unlogged subfolder, a hidden item without -Force, a link, an item that
+    // failed) stays, and so do the folders above it. Links are never entered
+    // or removed. Every folder must be inside $Top, and $Top must be a folder
+    // of a file system drive, not a link, not a drive's root. $KeepTop keeps
+    // $Top and its own items (only what is below goes); $EmptyOnly removes
+    // only folders that are already empty.
+    private const string PruneScript = """
+        param([string[]] $Containers, [string] $Top, [bool] $KeepTop, [bool] $EmptyOnly, [bool] $Force)
+        if (-not (Split-Path -LiteralPath $Top -Parent)) { throw "$Top is a drive's root: not pruned" }
+        $topItem = Get-Item -LiteralPath $Top -Force -ErrorAction Stop
+        if ($topItem.PSProvider.Name -ne 'FileSystem') { throw "$Top is not a folder: not pruned (other drives are not built yet)" }
+        if (-not $topItem.PSIsContainer) { throw "$Top is not a folder: not pruned" }
+        if ($topItem.LinkType) { throw "$Top is a link ($($topItem.LinkType)): not pruned" }
+        $topPath = $topItem.PSPath.TrimEnd('\', '/')
+        foreach ($folder in $Containers) {
+            if (-not (Test-Path -LiteralPath $folder)) { continue }
+            $item = Get-Item -LiteralPath $folder -Force
+            $here = $item.PSPath.TrimEnd('\', '/')
+            $inside = $here -eq $topPath -or $here.StartsWith($topPath + '\') -or $here.StartsWith($topPath + '/')
+            if (-not $inside) { Write-Error "$folder is not inside ${Top}, left alone"; continue }
+            if ($item.LinkType) { Write-Warning "$folder is a link: left alone"; continue }
+            $isTop = $here -eq $topPath
+            if (-not $EmptyOnly -and -not ($isTop -and $KeepTop)) {
+                foreach ($child in @(Get-ChildItem -LiteralPath $folder -Force:$Force)) {
+                    if ($child.PSIsContainer) { continue }                       # a folder goes as itself, if it was logged and is empty
+                    if ($child.LinkType) { Write-Warning "$($child.PSPath) is a link: left alone"; continue }
+                    Remove-Item -LiteralPath $child.PSPath -Force:$Force -Confirm:$false
+                }
+            }
+            if ($isTop -and $KeepTop) { continue }
+            if (@(Get-ChildItem -LiteralPath $folder -Force | Select-Object -First 1).Count -eq 0) {
+                Remove-Item -LiteralPath $folder -Force:$Force -Confirm:$false
+            }
+            elseif (-not $EmptyOnly) {
+                Write-Warning "$folder still holds items (unlogged, hidden, links, or failed): kept"
+            }
+        }
+        """;
+
     private readonly SessionState _session;
     private readonly ThreadJobs _jobs;
     private readonly LiveTree? _live;
@@ -71,11 +182,11 @@ public sealed class Operations
     /// (Copy's "as:"), each under its own name there.
     /// </summary>
     public Task<Job> CopyAsync(IReadOnlyList<string> paths, string destination, IReadOnlyList<string>? newNames = null, CancellationToken cancellationToken = default) =>
-        StartAsync("Copy-Item", CopyScript, paths, destination, touchesSources: false, cancellationToken, newNames);
+        StartAsync(new OperationJob("Copy-Item", CopyScript, paths) { Destination = destination, NewNames = newNames }, cancellationToken);
 
     /// <summary>Moves items to <paramref name="destination"/>: <c>Move-Item -PassThru</c>, each under its new name if given; their old containers change too.</summary>
     public Task<Job> MoveAsync(IReadOnlyList<string> paths, string destination, IReadOnlyList<string>? newNames = null, CancellationToken cancellationToken = default) =>
-        StartAsync("Move-Item", MoveScript, paths, destination, touchesSources: true, cancellationToken, newNames);
+        StartAsync(new OperationJob("Move-Item", MoveScript, paths) { Destination = destination, NewNames = newNames, TouchesSources = true }, cancellationToken);
 
     /// <summary>Renames items in their containers, each to its name: <c>Rename-Item -PassThru</c>, in one job.</summary>
     public Task<Job> RenameAsync(IReadOnlyList<string> paths, IReadOnlyList<string> newNames, CancellationToken cancellationToken = default)
@@ -87,7 +198,7 @@ public sealed class Operations
             throw new ArgumentException("Every item needs a new name.", nameof(newNames));
         }
 
-        return StartAsync("Rename-Item", RenameScript, paths, null, touchesSources: true, cancellationToken, newNames);
+        return StartAsync(new OperationJob("Rename-Item", RenameScript, paths) { NewNames = newNames, TouchesSources = true }, cancellationToken);
     }
 
     /// <summary>Renames an item in its container: <c>Rename-Item -PassThru</c>.</summary>
@@ -96,44 +207,66 @@ public sealed class Operations
 
     /// <summary>Deletes items (recursively): <c>Remove-Item -Recurse</c>, which has no <c>-PassThru</c>, so their containers are refreshed when it ends.</summary>
     public Task<Job> RemoveAsync(IReadOnlyList<string> paths, CancellationToken cancellationToken = default) =>
-        StartAsync("Remove-Item", RemoveScript, paths, null, touchesSources: true, cancellationToken);
+        StartAsync(new OperationJob("Remove-Item", RemoveScript, paths) { TouchesSources = true }, cancellationToken);
 
-    private async Task<Job> StartAsync(
-        string name,
-        string script,
-        IReadOnlyList<string> paths,
-        string? destination,
-        bool touchesSources,
-        CancellationToken cancellationToken,
-        IReadOnlyList<string>? newNames = null)
+    /// <summary>
+    /// Deletes items one by one, never recursively: a container only when it
+    /// is empty (checked again on the drive); <paramref name="force"/> removes
+    /// read-only, hidden and system items too.
+    /// </summary>
+    public Task<Job> DeleteAsync(IReadOnlyList<string> paths, bool force, CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(paths);
+        return StartAsync(new OperationJob("Delete", DeleteScript, paths)
+        {
+            TouchesSources = true,
+            Arguments = [paths.ToArray(), force],
+            Label = $"Remove-Item {string.Join(", ", paths)}",
+        }, cancellationToken);
+    }
+
+    /// <summary>
+    /// Prunes the branch at <paramref name="top"/>: <paramref name="containers"/>
+    /// are its logged folders (it included), removed from the deepest up, item
+    /// by item; anything not logged keeps its folder. <paramref name="keepTop"/>
+    /// keeps the folder itself and its own items; <paramref name="emptyOnly"/>
+    /// removes only folders already empty.
+    /// </summary>
+    public Task<Job> PruneAsync(string top, IReadOnlyList<string> containers, bool keepTop, bool emptyOnly, bool force, CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(top);
+        ArgumentNullException.ThrowIfNull(containers);
+        return StartAsync(new OperationJob("Prune", PruneScript, [top])
+        {
+            TouchesSources = true,
+            Arguments = [containers.ToArray(), top, keepTop, emptyOnly, force],
+            Label = $"Prune {top}",
+        }, cancellationToken);
+    }
+
+    private async Task<Job> StartAsync(OperationJob operation, CancellationToken cancellationToken)
+    {
+        var paths = operation.Paths;
         if (paths.Count == 0)
         {
-            throw new ArgumentException("No items to act on.", nameof(paths));
+            throw new ArgumentException("No items to act on.", nameof(operation));
         }
 
         // On the user's thread: what the job needs from the user's session.
+        var destination = operation.Destination;
         var drives = paths.Append(destination).OfType<string>()
             .Select(p => DriveSpec.Of(_session, p)).OfType<DriveSpec>()
             .DistinctBy(d => d.Name, StringComparer.OrdinalIgnoreCase)
             .ToList();
         // Busy from the start, refreshed at the end: where it writes, and where it takes from.
-        var busy = touchesSources ? ParentsOf(paths) : [];
+        var busy = operation.TouchesSources ? ParentsOf(paths) : [];
         if (destination is not null && ContainerOf(destination) is { } target)
         {
             busy.Add(target);
         }
-        var names = newNames?.ToArray();
-        object?[] arguments = destination is not null ? [paths.ToArray(), destination, names]
-            : names is not null ? [paths.ToArray(), names]
-            : [paths.ToArray()];
-        var label = destination is not null ? $"{name} → {destination}"
-            : names is not null ? $"{name} {string.Join(", ", paths)} → {string.Join(", ", names)}"
-            : $"{name} {string.Join(", ", paths)}";
 
         // No ConfigureAwait(false): registering needs the user's thread again.
-        var job = await _jobs.StartAsync(label, script, arguments, drives, cancellationToken);
+        var job = await _jobs.StartAsync(operation.JobLabel, operation.Script, operation.JobArguments, drives, cancellationToken);
         ThreadJobs.Register(_session, job);
         _live?.Follow(job, busy);
         return job;

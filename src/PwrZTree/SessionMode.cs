@@ -1457,7 +1457,47 @@ public sealed class SessionMode : IDisposable
     // are ZTW's Compare and Make (not built yet); R renames the folder.
     private bool ItemCommand(KeyInput key)
     {
-        if (key.Key != KeyCode.Character || (key.Modifiers & KeyModifiers.Alt) != 0)
+        // D and Del delete (the item; in the tree the folder, when empty),
+        // Ctrl+D and Ctrl+Del the tagged items, Alt+P prunes the tree's folder.
+        var control = (key.Modifiers & KeyModifiers.Control) != 0;
+        var alt = (key.Modifiers & KeyModifiers.Alt) != 0;
+        var isD = key.Key == KeyCode.Character && char.ToLowerInvariant(key.Character) == 'd' && !alt;
+        if (isD || (key.Key == KeyCode.Delete && !alt))
+        {
+            if (control)
+            {
+                Guarded("Delete", DeleteTaggedAsync);
+            }
+            else if (_expanded)
+            {
+                if (_fileView.Current is { } entry)
+                {
+                    Guarded("Delete", () => DeleteItemAsync(entry.Path, entry.Name, entry.Data));
+                }
+            }
+            else
+            {
+                Guarded("Delete", () => DeleteFolderAsync(View.Cursor));
+            }
+
+            return true;
+        }
+
+        if (key.Key == KeyCode.Character && char.ToLowerInvariant(key.Character) == 'p' && alt && !control)
+        {
+            if (_expanded)
+            {
+                _status = "Alt+P prunes a folder's branch: go back to the tree (Esc) first";
+            }
+            else
+            {
+                Guarded("Prune", () => PruneAsync(View.Cursor));
+            }
+
+            return true;
+        }
+
+        if (key.Key != KeyCode.Character || alt)
         {
             return false;
         }
@@ -1594,11 +1634,16 @@ public sealed class SessionMode : IDisposable
                 SetSpec(spec);
                 return true;
             case 'f' when !alt:
-                Ask("FILESPEC", _files.Spec.IsAll ? "everything" : _files.Spec.Text, "list:", _files.Spec.IsAll ? string.Empty : _files.Spec.Text, command: null, line =>
+                Ask(new ItemPrompt("FILESPEC", _files.Spec.IsAll ? "everything" : _files.Spec.Text, "list:", line =>
                 {
                     SetSpec(line.Length == 0 ? FileSpec.All : FileSpec.Parse(line)); // empty: everything again (ZTW)
                     return Task.CompletedTask;
-                }, acceptEmpty: true, list: ZtwHistory.FileSpec);
+                })
+                {
+                    Initial = _files.Spec.IsAll ? string.Empty : _files.Spec.Text,
+                    AcceptEmpty = true,
+                    List = ZtwHistory.FileSpec,
+                });
                 return true;
             case 's' when alt:
                 ShowSortMenu();
@@ -1813,20 +1858,43 @@ public sealed class SessionMode : IDisposable
     // A rename of several items keeps their names: ZTW's *.*
     private const string AllNames = "*.*";
 
+    // A prompt in the command menu's place (Ask): what it shows and what it does with the line.
+    private sealed record ItemPrompt(string Title, string Subject, string Label, Func<string, Task> Run)
+    {
+        // The line it starts with (a rename: the name).
+        public string Initial { get; init; } = string.Empty;
+
+        // Tab completes the line as an argument of this command (Copy-Item -Destination), or none.
+        public string? Command { get; init; }
+
+        // An empty line is a line (the filespec: everything); an unchanged one too (Copy's "as:").
+        public bool AcceptEmpty { get; init; }
+
+        public bool AcceptUnchanged { get; init; }
+
+        // Its history: a ZTW list's code in PwrZTree's file; "": none; null: PowerShell's.
+        public string? List { get; init; }
+
+        // The note under the line as it is typed (a rename's PowerShell).
+        public Func<string, Task<(string Note, bool IsError)?>>? Describe { get; init; }
+
+        // A path prompt: F2 Browse and F11 bookmarks.
+        public bool Browse { get; init; }
+    }
+
     // ZTW's prompt in the command menu's place: what is acted on, then the
-    // line, until Enter or Esc. Its history (Up/Down) is the ZTW list `list`
-    // of PwrZTree's own file ($PwrZTreeHistoryPath, ZTW.HST: user,
-    // 2026-10-26), or with none PowerShell's (eXecute-like lines). Tab
-    // completes as an argument of `command`; `describe` gives the note
-    // under the line as it is typed (a rename's PowerShell).
-    private void Ask(string title, string subject, string label, string initial, string? command, Func<string, Task> run,
-        bool acceptEmpty = false, string? list = null, bool acceptUnchanged = false, Func<string, Task<(string Note, bool IsError)?>>? describe = null,
-        bool browse = false)
+    // line, until Enter or Esc. Its history (Up/Down) is a ZTW list of
+    // PwrZTree's own file ($PwrZTreeHistoryPath, ZTW.HST: user, 2026-10-26),
+    // or PowerShell's (eXecute-like lines). The prompt bar, or null when one
+    // is already open.
+    private PromptBar? Ask(ItemPrompt ask)
     {
         if (_prompt is not null)
         {
-            return;
+            return null;
         }
+
+        var (title, subject, label, initial, command, list, describe) = (ask.Title, ask.Subject, ask.Label, ask.Initial, ask.Command, ask.List, ask.Describe);
 
         // A list's code: PwrZTree's history file; "": no history; null: PowerShell's.
         string? seededFrom = null;
@@ -1859,10 +1927,10 @@ public sealed class SessionMode : IDisposable
         [
             "{◄─┘} OK", "{Esc} Cancel",
             .. historyPath is null ? (string[])["{↑↓} History"] : ["{↑} History", "{F3} Last"],
-            .. browse ? (string[])["{F2} Browse"] : [],
+            .. ask.Browse ? (string[])["{F2} Browse"] : [],
             .. command is null ? (string[])[] : ["{Tab} Complete"],
         ];
-        if (browse)
+        if (ask.Browse)
         {
             prompt.Browse = BrowseAsync;
             prompt.Bookmarks = PickBookmarkAsync;
@@ -1905,7 +1973,7 @@ public sealed class SessionMode : IDisposable
         {
             Close();
             var line = e.Text.Trim();
-            if ((!acceptEmpty && line.Length == 0) || (!acceptUnchanged && line == initial))
+            if ((!ask.AcceptEmpty && line.Length == 0) || (!ask.AcceptUnchanged && line == initial))
             {
                 _status = $"{title.ToLowerInvariant()}: nothing to do";
                 return;
@@ -1921,9 +1989,10 @@ public sealed class SessionMode : IDisposable
                 _status = $"not in history: {why}";
             }
 
-            Guarded(title, () => run(line));
+            Guarded(title, () => ask.Run(line));
         };
         prompt.Cancelled += (s, e) => Close();
+        return prompt;
     }
 
     // F2 at a path prompt (ZTW's Browse, spec §1.9): a tree picker over the
@@ -2155,10 +2224,12 @@ public sealed class SessionMode : IDisposable
     }
 
     // ZTW's confirmation in the command menu's place, awaited on the UI thread.
-    private Task<ConfirmChoice> ConfirmAsync(string title, string subject, string label, string target, string question, bool offerAll)
+    private Task<ConfirmChoice> ConfirmAsync(string title, string subject, string label, string target, string question, bool offerAll) =>
+        ConfirmAsync(new ConfirmBar(title, subject, label, target, question, offerAll));
+
+    private Task<ConfirmChoice> ConfirmAsync(ConfirmBar bar)
     {
         var answered = new TaskCompletionSource<ConfirmChoice>();
-        var bar = new ConfirmBar(title, subject, label, target, question, offerAll);
         var back = _screen.Focus.Focused;
         _desktop.Footer = bar;
         _screen.Focus.Focus(bar);
@@ -2223,7 +2294,7 @@ public sealed class SessionMode : IDisposable
         catch (RuntimeException ex) when (Innermost(ex) is RenameSequenceException sequence)
         {
             var done = new TaskCompletionSource<IReadOnlyList<RenamedItem>?>();
-            Ask(title, subject, "Enter new sequence number:", string.Empty, null, async number =>
+            var asked = Ask(new ItemPrompt(title, subject, "Enter new sequence number:", async number =>
             {
                 if (!long.TryParse(number, NumberStyles.Integer, CultureInfo.CurrentCulture, out var value) || value < 0)
                 {
@@ -2234,10 +2305,14 @@ public sealed class SessionMode : IDisposable
 
                 restarts[sequence.Index] = value;
                 done.TrySetResult(await NewNamesAsync(title, subject, paths, line, restarts));
-            }, acceptUnchanged: true, list: string.Empty);
-            if (_prompt is not null)
+            })
             {
-                _prompt.Cancelled += (s, e) => done.TrySetResult(null); // Esc: the rest is cancelled
+                AcceptUnchanged = true,
+                List = string.Empty,
+            });
+            if (asked is not null)
+            {
+                asked.Cancelled += (s, e) => done.TrySetResult(null); // Esc: the rest is cancelled
             }
 
             return await done.Task;
@@ -2255,7 +2330,12 @@ public sealed class SessionMode : IDisposable
     // PowerShell's history as the command it is (`source` | New-ItemName |
     // Rename-Item), so it can be repeated at a prompt.
     private void AskRename(string title, string subject, List<string> paths, string initial, string list, string source) =>
-        Ask(title, subject, "to:", initial, null, line => RenameAsync(title, subject, paths, line, source), list: list, describe: TranslateNoteAsync);
+        Ask(new ItemPrompt(title, subject, "to:", line => RenameAsync(title, subject, paths, line, source))
+        {
+            Initial = initial,
+            List = list,
+            Describe = TranslateNoteAsync,
+        });
 
     private async Task RenameAsync(string title, string subject, List<string> paths, string line, string source)
     {
@@ -2301,16 +2381,339 @@ public sealed class SessionMode : IDisposable
         Track(new ItemOperation(job, "Rename", chosen.Count == 1 ? chosen[0].Name : subject, target, chosen.Count), drive, destination: null);
     }
 
+    // D, Ctrl+D, Alt+P (spec FN-03, FC-04, DN-04, DA-11). Careful by design
+    // (user: "be super careful"): files and folders only (other providers
+    // are not built yet); every confirmation's default is No; read-only,
+    // hidden and system items need a second yes; links are never deleted or
+    // gone through; nothing at a drive's root is pruned; and the job checks
+    // everything again on the drive before it removes anything (Operations).
+    // The Recycle Bin (F4) is not built: what is deleted is gone.
+
+    // A file system item's read-only, hidden and system attributes, or null when it has none of them.
+    private static string? Protection(object? data) =>
+        (data as PSObject)?.BaseObject is FileSystemInfo info
+        && (info.Attributes & (FileAttributes.ReadOnly | FileAttributes.Hidden | FileAttributes.System)) is var flags and not 0
+            ? flags.ToString().ToLowerInvariant()
+            : null;
+
+    private string ParentOf(string path) => _session.Path.ParseParent(path, string.Empty);
+
+    // D, Del in the file window: the item under the cursor.
+    private async Task DeleteItemAsync(string path, string name, object? data)
+    {
+        if ((data as PSObject)?.BaseObject is not FileSystemInfo info)
+        {
+            _status = $"D deletes files and folders: {name} is not one (other drives are not built yet)";
+            return;
+        }
+
+        if (info.LinkTarget is not null)
+        {
+            _status = $"{name} is a link (to {info.LinkTarget}): not deleted";
+            return;
+        }
+
+        if (await ConfirmAsync("DELETE:", name, "in:", ParentOf(path), "Delete this item?", offerAll: false) != ConfirmChoice.Yes)
+        {
+            _status = "delete: nothing deleted";
+            return;
+        }
+
+        var force = false;
+        if (Protection(data) is { } protection)
+        {
+            if (await ConfirmAsync("DELETE:", name, "is:", protection, "Delete it anyway?", offerAll: false) != ConfirmChoice.Yes)
+            {
+                _status = $"delete: {name} kept";
+                return;
+            }
+
+            force = true;
+        }
+
+        await StartDeleteAsync([path], force, name);
+    }
+
+    // D, Del in the tree: the folder, when it is empty (ZTW: Alt+P prunes a branch).
+    private async Task DeleteFolderAsync(TreeNode node)
+    {
+        var name = node.Item.Name;
+        if (node.Parent is null)
+        {
+            _status = "D deletes a folder: a drive's root is not one to delete";
+            return;
+        }
+
+        if ((node.Item.Data as PSObject)?.BaseObject is not DirectoryInfo folder)
+        {
+            _status = $"D deletes folders: {name} is not one (other drives are not built yet)";
+            return;
+        }
+
+        if (folder.LinkTarget is not null)
+        {
+            _status = $"{name} is a link (to {folder.LinkTarget}): not deleted";
+            return;
+        }
+
+        if (node.State == NodeState.Logged && node.Children.Count > 0)
+        {
+            _status = $"{name} has folders in it: not deleted (Alt+P prunes the branch)";
+            return;
+        }
+
+        if (_files.Scope == FileScope.Folder && _files.Container == node.Item.Path && _files.TotalCount > 0)
+        {
+            _status = $"{name} holds {_files.TotalCount:N0} items: not deleted (Alt+P prunes it)";
+            return;
+        }
+
+        if (await ConfirmAsync("DELETE folder:", name, "in:", ParentOf(node.Item.Path), "Delete this folder?", offerAll: false) != ConfirmChoice.Yes)
+        {
+            _status = "delete: nothing deleted";
+            return;
+        }
+
+        var force = false;
+        if (Protection(node.Item.Data) is { } protection)
+        {
+            if (await ConfirmAsync("DELETE folder:", name, "is:", protection, "Delete it anyway?", offerAll: false) != ConfirmChoice.Yes)
+            {
+                _status = $"delete: {name} kept";
+                return;
+            }
+
+            force = true;
+        }
+
+        await StartDeleteAsync([node.Item.Path], force, name);
+    }
+
+    // Ctrl+D, Ctrl+Del: the tagged items. ZTW asks first whether to ask for
+    // each one (Yes by default here); a protected one always asks. Esc at
+    // any question deletes nothing at all.
+    private async Task DeleteTaggedAsync()
+    {
+        var tagged = _tags.ToList();
+        if (tagged.Count == 0)
+        {
+            _status = "Ctrl+D deletes the tagged items: none are tagged";
+            return;
+        }
+
+        var others = tagged.Count(o => o.BaseObject is not FileSystemInfo);
+        if (others > 0)
+        {
+            _status = $"Ctrl+D deletes files and folders: {others:N0} tagged item{(others == 1 ? " is" : "s are")} not (untag {(others == 1 ? "it" : "them")} first)";
+            return;
+        }
+
+        var subject = TaggedSubject(tagged.Count);
+        var each = await ConfirmAsync(new ConfirmBar("DELETE:", subject, "if No:", "all of them are deleted, without asking", "Ask before each item?", offerAll: false) { Default = ConfirmChoice.Yes });
+        if (each == ConfirmChoice.Cancel)
+        {
+            _status = "delete: nothing deleted";
+            return;
+        }
+
+        var plain = new List<string>();
+        var forced = new List<string>();
+        var all = each == ConfirmChoice.No;
+        var allProtected = false;
+        foreach (var item in tagged)
+        {
+            var info = (FileSystemInfo)item.BaseObject;
+            var path = item.Properties["PSPath"]?.Value as string ?? info.FullName;
+            if (!all)
+            {
+                var answer = await ConfirmAsync("DELETING:", info.Name, "in:", info is FileInfo file ? file.DirectoryName ?? string.Empty : (info as DirectoryInfo)?.Parent?.FullName ?? string.Empty, "Delete this item?", offerAll: true);
+                if (answer == ConfirmChoice.Cancel)
+                {
+                    _status = "delete: cancelled, nothing deleted";
+                    return;
+                }
+
+                all |= answer == ConfirmChoice.All;
+                if (answer == ConfirmChoice.No)
+                {
+                    continue;
+                }
+            }
+
+            if (Protection(item) is { } protection)
+            {
+                if (!allProtected)
+                {
+                    var anyway = await ConfirmAsync("DELETING:", info.Name, "is:", protection, "Delete it anyway?", offerAll: true);
+                    if (anyway == ConfirmChoice.Cancel)
+                    {
+                        _status = "delete: cancelled, nothing deleted";
+                        return;
+                    }
+
+                    if (anyway == ConfirmChoice.No)
+                    {
+                        continue;
+                    }
+
+                    allProtected |= anyway == ConfirmChoice.All;
+                }
+
+                forced.Add(path);
+            }
+            else
+            {
+                plain.Add(path);
+            }
+        }
+
+        if (plain.Count + forced.Count == 0)
+        {
+            _status = "delete: nothing deleted";
+            return;
+        }
+
+        if (plain.Count > 0)
+        {
+            await StartDeleteAsync(plain, force: false, TaggedSubject(plain.Count));
+        }
+
+        if (forced.Count > 0)
+        {
+            await StartDeleteAsync(forced, force: true, TaggedSubject(forced.Count) + " (read-only, hidden or system)");
+        }
+    }
+
+    private async Task StartDeleteAsync(List<string> paths, bool force, string subject)
+    {
+        var drive = _active!;
+        var job = await new Operations(_session, _threadJobs, drive.Live).DeleteAsync(paths, force);
+        Track(new ItemOperation(job, "Delete", subject, string.Empty, paths.Count), drive, destination: null);
+    }
+
+    // Alt+P (spec DA-11): the cursor's folder's branch, through what is
+    // logged: a warning when part of it was never read (that part, and the
+    // folders above it, stay), then options (F2 force, F5 keep the folder
+    // and its own items, F6 empty folders only) and the word PRUNE typed.
+    private async Task PruneAsync(TreeNode node)
+    {
+        var name = node.Item.Name;
+        if (node.Parent is null)
+        {
+            _status = "Alt+P prunes a folder: not a drive's root";
+            return;
+        }
+
+        if ((node.Item.Data as PSObject)?.BaseObject is not DirectoryInfo folder)
+        {
+            _status = $"Alt+P prunes folders: {name} is not one (other drives are not built yet)";
+            return;
+        }
+
+        if (folder.LinkTarget is not null)
+        {
+            _status = $"{name} is a link (to {folder.LinkTarget}): not pruned";
+            return;
+        }
+
+        if (node.State != NodeState.Logged)
+        {
+            _status = $"{name} was never read: log it first (+, or * for the branch), then Alt+P";
+            return;
+        }
+
+        // The logged folders of the branch only: a link, or a folder never
+        // read, is left out whole (nothing in it is touched, so it and the
+        // folders above it stay).
+        var containers = new List<TreeNode>();
+        var unread = 0;
+        var links = 0;
+        void Walk(TreeNode at)
+        {
+            if (at != node && (at.Item.Data as PSObject)?.BaseObject is DirectoryInfo { LinkTarget: not null })
+            {
+                links++;
+                return;
+            }
+
+            if (at.State != NodeState.Logged)
+            {
+                unread++;
+                return;
+            }
+
+            containers.Add(at);
+            foreach (var child in at.Children)
+            {
+                Walk(child);
+            }
+        }
+
+        Walk(node);
+        if (unread + links > 0)
+        {
+            var left = string.Join(", ", new[] { unread > 0 ? $"{unread:N0} never read" : null, links > 0 ? $"{links:N0} links" : null }.OfType<string>());
+            var go = await ConfirmAsync("PRUNE:", name, "note:", $"{left}: what they hold, and the folders above them, stay", "Continue?", offerAll: false);
+            if (go != ConfirmChoice.Yes)
+            {
+                _status = "prune: nothing deleted";
+                return;
+            }
+        }
+
+        var (force, keepTop, emptyOnly) = (false, false, false);
+        string Options() =>
+            $"{name}   F2 force: {(force ? "yes" : "no")}   F5 keep the folder: {(keepTop ? "yes" : "no")}   F6 empty folders only: {(emptyOnly ? "yes" : "no")}";
+        var deepestFirst = containers.OrderByDescending(n => n.Depth).Select(n => n.Item.Path).ToList();
+        var prompt = Ask(new ItemPrompt("PRUNE", Options(), "type PRUNE:", async word =>
+        {
+            if (!string.Equals(word, "PRUNE", StringComparison.OrdinalIgnoreCase))
+            {
+                _status = "prune: the word typed was not PRUNE, nothing deleted";
+                return;
+            }
+
+            var drive = _active!;
+            var job = await new Operations(_session, _threadJobs, drive.Live).PruneAsync(node.Item.Path, deepestFirst, keepTop, emptyOnly, force);
+            Track(new ItemOperation(job, "Prune", name, string.Empty, deepestFirst.Count), drive, destination: null);
+        })
+        {
+            List = string.Empty, // PRUNE is never kept in a history
+        });
+        if (prompt is null)
+        {
+            return;
+        }
+
+        prompt.Keys = ["{◄─┘} Prune", "{Esc} Cancel", "{F2} Force (read-only, hidden, system)", "{F5} Keep the folder", "{F6} Empty folders only"];
+        prompt.Toggles = new Dictionary<KeyCode, Action>
+        {
+            [KeyCode.F2] = () => { force = !force; prompt.Subject = Options(); },
+            [KeyCode.F5] = () => { keepTop = !keepTop; prompt.Subject = Options(); },
+            [KeyCode.F6] = () => { emptyOnly = !emptyOnly; prompt.Subject = Options(); },
+        };
+    }
+
     // C, M, Ctrl-C: ZTW's "as:" (a rename line: the items' names in the
     // destination; unchanged, they keep theirs), then "to:" (the destination).
     private void AskCopy(string title, string subject, List<string> paths, string initial, bool move) =>
-        Ask(title, subject, "as:", initial, null, asLine =>
+        Ask(new ItemPrompt(title, subject, "as:", asLine =>
         {
             var renaming = asLine != initial;
-            Ask(title, renaming ? $"{subject} as {asLine}" : subject, "to:", string.Empty, move ? "Move-Item -Destination" : "Copy-Item -Destination",
-                to => CopyAsync(title, paths, subject, renaming ? asLine : null, to, move), list: ZtwHistory.Destination, browse: true);
+            Ask(new ItemPrompt(title, renaming ? $"{subject} as {asLine}" : subject, "to:", to => CopyAsync(title, paths, subject, renaming ? asLine : null, to, move))
+            {
+                Command = move ? "Move-Item -Destination" : "Copy-Item -Destination",
+                List = ZtwHistory.Destination,
+                Browse = true,
+            });
             return Task.CompletedTask;
-        }, list: ZtwHistory.FileRename, acceptUnchanged: true, describe: TranslateNoteAsync);
+        })
+        {
+            Initial = initial,
+            List = ZtwHistory.FileRename,
+            AcceptUnchanged = true,
+            Describe = TranslateNoteAsync,
+        });
 
     // Copy-Item or Move-Item to what was typed (relative to $PWD, any drive), under the names "as:" gave.
     private async Task CopyAsync(string title, List<string> paths, string subject, string? asLine, string typed, bool move)

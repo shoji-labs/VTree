@@ -45,8 +45,14 @@ public sealed class PromptBar : Element
     /// <summary>What is being done (<c>COPY item:</c>), in the title column.</summary>
     public string Title { get; }
 
-    /// <summary>What it is done to (the item's name, <c>3 tagged items</c>).</summary>
-    public string Subject { get; }
+    /// <summary>What it is done to (the item's name, <c>3 tagged items</c>); the host may change it (Prune shows its options there).</summary>
+    public string Subject { get; set; }
+
+    /// <summary>
+    /// Keys the host gives a meaning (Prune's F2, F5, F6 options), pressed
+    /// without modifiers; they are not typed into the line.
+    /// </summary>
+    public IReadOnlyDictionary<KeyCode, Action>? Toggles { get; set; }
 
     /// <summary>The line being read.</summary>
     public LineEditor Editor { get; }
@@ -152,6 +158,12 @@ public sealed class PromptBar : Element
         e.Handled = true; // modal: no key reaches the windows' commands while the prompt reads
         var key = e.Key;
         var before = Editor.Text;
+        if (key.Modifiers == KeyModifiers.None && Toggles is { } toggles && toggles.TryGetValue(key.Key, out var toggle))
+        {
+            toggle();
+            return;
+        }
+
         if (key.Key == KeyCode.Tab)
         {
             Step((key.Modifiers & KeyModifiers.Shift) != 0 ? -1 : 1);

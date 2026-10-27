@@ -1674,7 +1674,44 @@ so design taking this into consideration".
     (release) is taken out of its keymap.
   - Enter puts the highlighted path on the line; Esc leaves it as it was.
   - Not built: Treespec `\`, spell search, bookmarks, and `L` inside it.
-- Not built yet: Delete (`D`), Make dir (`M` in the tree), the tagged
+- **Delete and Prune (built 2026-10-26, untested by design: the user
+  said "be super careful ... I will do the testing myself, you do not test
+  it"; nothing in the suite runs them).**
+  - **Keys:** `D` / Del delete the file window's item, or the tree's
+    folder when empty; Ctrl+D / Ctrl+Del the tagged items; Alt+P prunes the
+    tree's folder.
+  - **Confirmations** (`ConfirmBar`; every default is No):
+    - Delete asks "Delete this item?".
+    - Tagged items: first "Ask before each item?" (default Yes; No deletes
+      them all without asking), then each with All / No / Yes; Esc at any
+      question deletes nothing at all.
+    - Read-only, hidden and system items need a second yes.
+    - Prune: a warning when part of the branch was never read, or has
+      links (that part, and the folders above it, stay); then the word
+      `PRUNE` typed (never kept in a history), with F2 force, F5 keep the
+      folder and its own items, F6 empty folders only as option keys
+      (`PromptBar.Toggles`).
+  - **Limits on purpose:**
+    - Files and folders only: another provider's items are refused, in
+      the UI and again in the job. A registry key would take its values,
+      and Env:/Variable: items would go from the job's runspace.
+    - Links (symbolic, junction: `LinkTarget`, `LinkType` in the job) are
+      never deleted, entered or pruned.
+    - Nothing at a drive's root.
+    - Prune needs its folder logged, and works bottom-up only through
+      logged folders: a folder never read is left out whole.
+    - No Recycle Bin (F4): what is deleted is gone.
+  - **The jobs check again on the drive** before removing anything
+    (`Operations.DeleteScript`, `PruneScript`): the item is still there
+    and is a file or folder, not a link; a folder is still empty (else
+    "Alt+P prunes"); every pruned folder is inside the branch. They never
+    use `-Recurse`, and `-Confirm:$false` only because PwrZTree's prompts
+    are the confirmation.
+  - Deleted items stay in `$Tagged` until untagged.
+  - `Operations.StartAsync` takes an `OperationJob` record and
+    `SessionMode.Ask` an `ItemPrompt` (user: too many parameters is an
+    anti-pattern).
+- Not built yet: Make dir (`M` in the tree), the tagged
   move, copying a folder from the tree, the tree badge's
   percent for operations that only count items. Rename (R, Ctrl-R) and
   Copy/Move's "as:" are built (2026-10-26): see "The rename language".
