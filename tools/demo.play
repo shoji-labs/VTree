@@ -175,25 +175,33 @@ wait 3.5
 say Alt+F6: themes, each previewed as you move to it
 Alt+F6
 expect XTreeGold
-wait 1.5
+wait 2.5
+# Each theme stays a while, so it can be seen (Dark, Light, the colour-blind
+# ones, the ANSI ones), then back up to Dark, which is kept.
 Down
-wait 1.5
+wait 3
 Down
-wait 1.5
-Down*3
-wait 1.5
-Up*4
-wait 1
-Enter
-wait 2
-say ... and macOS or Windows title bars
-Alt+F6
-expect macOS windows
-wait 1
-Down*7
+wait 3
+Down
+wait 3
+Down
+wait 3
+Down
+wait 3
+Down
+wait 3
+Up*5
 wait 1.5
 Enter
 wait 3
+say ... and macOS or Windows title bars
+Alt+F6
+expect macOS windows
+wait 1.5
+Down*7
+wait 3
+Enter
+wait 4
 
 # Quit (it asks first).
 say q quits, and the prompt is where the UI was
