@@ -175,7 +175,13 @@ $first = New-Object PwrZTreeDemo.Win+RECT
 $canvasWidth = $first.Right - $first.Left; $canvasHeight = $first.Bottom - $first.Top
 $desktop = [Drawing.Color]::FromArgb(0x1E, 0x1E, 0x1E)
 $resize = Join-Path $signals 'resize'
+$zoomSignal = Join-Path $signals 'zoom'
+$zooms = [Collections.Generic.List[object]]::new()   # when the play said what to magnify (rectangles in cells, or off)
 while ([PwrZTreeDemo.Win]::IsWindow($h) -and $clock.Elapsed.TotalSeconds -lt $MaxSeconds) {
+    if (Test-Path $zoomSignal) {
+        $zooms.Add([pscustomobject]@{ Time = $clock.Elapsed.TotalSeconds; Text = (Get-Content $zoomSignal -Raw).Trim() })
+        Remove-Item -LiteralPath $zoomSignal
+    }
     if (Test-Path $resize) {
         $fraction = [double]::Parse((Get-Content $resize -Raw), [Globalization.CultureInfo]::InvariantCulture)
         Remove-Item -LiteralPath $resize
@@ -214,6 +220,48 @@ while ([PwrZTreeDemo.Win]::IsWindow($h) -and $clock.Elapsed.TotalSeconds -lt $Ma
     if ($next -gt 0) { Start-Sleep -Milliseconds $next }
 }
 Write-Verbose "Captured $index frames in $([int]$clock.Elapsed.TotalSeconds) s."
+
+# Magnify what the play pointed at ('zoom'): each frame while a zoom holds is
+# the area (widened to the screen's shape, at most $MaxZoom times), easing in
+# and out over $ZoomEase seconds. The frames are the screen's real pixels, so
+# the area is redrawn from them, not from a scaled-down copy.
+$MaxZoom = 2.5
+$ZoomEase = 0.6
+$frameFiles = Get-ChildItem $frames -Filter *.png | Sort-Object Name
+function Get-ZoomTarget([string] $text, [int] $frameWidth, [int] $frameHeight) {
+    $row, $column, $rows, $columns, $screenRows, $screenColumns = $text -split ' ' | ForEach-Object { [double]$_ }
+    $cellWidth = $frameWidth / $screenColumns; $cellHeight = $frameHeight / $screenRows
+    # The area and a cell around it.
+    $x = ($column - 1) * $cellWidth; $y = ($row - 1) * $cellHeight
+    $w = ($columns + 2) * $cellWidth; $hh = ($rows + 2) * $cellHeight
+    $aspect = $frameWidth / $frameHeight
+    if ($w / $hh -lt $aspect) { $grow = $hh * $aspect; $x -= ($grow - $w) / 2; $w = $grow } else { $grow = $w / $aspect; $y -= ($grow - $hh) / 2; $hh = $grow }
+    if ($w -lt $frameWidth / $MaxZoom) { $grow = $frameWidth / $MaxZoom; $x -= ($grow - $w) / 2; $y -= ($grow / $aspect - $hh) / 2; $w = $grow; $hh = $grow / $aspect }
+    $w = [Math]::Min($w, $frameWidth); $hh = [Math]::Min($hh, $frameHeight)
+    $x = [Math]::Clamp($x, 0, $frameWidth - $w); $y = [Math]::Clamp($y, 0, $frameHeight - $hh)
+    [Drawing.RectangleF]::new($x, $y, $w, $hh)
+}
+for ($i = 0; $i -lt $frameFiles.Count -and $zooms.Count -gt 0; $i++) {
+    $t = $times[$i]
+    $at = -1
+    for ($z = 0; $z -lt $zooms.Count; $z++) { if ($zooms[$z].Time -le $t) { $at = $z } }
+    if ($at -lt 0 -or $zooms[$at].Text -eq 'off') { continue }
+    $start = $zooms[$at].Time
+    $end = if ($at + 1 -lt $zooms.Count) { $zooms[$at + 1].Time } else { [double]::MaxValue }
+    $p = [Math]::Min(1, [Math]::Min(($t - $start) / $ZoomEase, ($end - $t) / $ZoomEase))
+    $f = $p * $p * (3 - 2 * $p)   # smoothstep: eases in and out
+    if ($f -le 0) { continue }
+    $source = [Drawing.Image]::FromStream([IO.MemoryStream]::new([IO.File]::ReadAllBytes($frameFiles[$i].FullName)))
+    $target = Get-ZoomTarget $zooms[$at].Text $source.Width $source.Height
+    $area = [Drawing.RectangleF]::new($target.X * $f, $target.Y * $f, $source.Width + ($target.Width - $source.Width) * $f, $source.Height + ($target.Height - $source.Height) * $f)
+    $zoomed = [Drawing.Bitmap]::new($source.Width, $source.Height)
+    $g = [Drawing.Graphics]::FromImage($zoomed)
+    $g.InterpolationMode = [Drawing.Drawing2D.InterpolationMode]::HighQualityBicubic
+    $g.DrawImage($source, [Drawing.RectangleF]::new(0, 0, $source.Width, $source.Height), $area, [Drawing.GraphicsUnit]::Pixel)
+    $g.Dispose(); $source.Dispose()
+    $zoomed.Save($frameFiles[$i].FullName, [Drawing.Imaging.ImageFormat]::Png); $zoomed.Dispose()
+}
+Write-Verbose "Zoomed on $(@($zooms | Where-Object Text -ne 'off').Count) areas."
 
 # Leave out the frames before PwrZTree draws (no XTreeGold blue in the middle
 # of the window yet) and the plain console after it quits (frames equal to

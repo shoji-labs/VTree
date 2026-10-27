@@ -574,6 +574,98 @@ public sealed class SessionMode : IDisposable
         return false;
     }
 
+    // PlayScript's zoom: the recorder is told which rectangle to magnify
+    // ("row column height width screenRows screenColumns", in cells), or "off".
+    private async Task<bool> ZoomAsync(string target)
+    {
+        if (_options.PlaySignals is not { } folder)
+        {
+            return true; // nobody records: nothing to tell
+        }
+
+        string? text = target.Equals("off", StringComparison.OrdinalIgnoreCase)
+            ? "off"
+            : await _ui.InvokeAsync(() => ZoomRectOf(target) is { } r ? FormattableString.Invariant($"{r.Row} {r.Column} {r.Height} {r.Width} {_size.Height} {_size.Width}") : null);
+        if (text is null)
+        {
+            return false;
+        }
+
+        await File.WriteAllTextAsync(Path.Combine(folder, "zoom"), text, _stop.Token);
+        return true;
+    }
+
+    // A zoom target's rectangle on screen: a window by title (/title its title
+    // bar, /status its last two rows, /top N its first N rows), or the footer,
+    // taskbar, files, tree; a+b is the rectangle around both (two things that
+    // should be seen together: $Tagged.Count at the prompt and the panel's count).
+    private Rect? ZoomRectOf(string target)
+    {
+        Rect? around = null;
+        foreach (var one in target.Split('+', StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries))
+        {
+            if (ZoomRectOfOne(one) is not { } rect)
+            {
+                return null;
+            }
+
+            around = around is { } sofar ? Around(sofar, rect) : rect;
+        }
+
+        return around;
+    }
+
+    private static Rect Around(Rect a, Rect b)
+    {
+        var (row, column) = (Math.Min(a.Row, b.Row), Math.Min(a.Column, b.Column));
+        return new Rect(row, column, Math.Max(a.Bottom, b.Bottom) - row, Math.Max(a.Right, b.Right) - column);
+    }
+
+    // "View/status/left 100": the area, then each part in turn narrows it.
+    private Rect? ZoomRectOfOne(string target)
+    {
+        var parts = target.Split('/', StringSplitOptions.TrimEntries);
+        var name = parts[0];
+        var area = name.ToLowerInvariant() switch
+        {
+            "footer" => _desktop.Footer is { IsVisible: true } footer ? footer.ScreenBounds : (Rect?)null,
+            "taskbar" => _desktop.TaskBar.ScreenBounds,
+            "files" => _fileView.IsVisible ? _fileView.ScreenBounds : null,
+            "tree" => View.IsVisible ? View.ScreenBounds : null,
+            _ => DragTarget(name) is Window window ? window.ScreenBounds : null,
+        };
+        return area is { } at ? parts.Skip(1).Aggregate(at, PartOf) : null;
+    }
+
+    // A part of an area: title (its first row), status (its last two rows),
+    // top N (its first N rows), left N (its first N columns: where the text
+    // of a full-width line is; a full-width area could not be magnified).
+    private static Rect PartOf(Rect at, string part)
+    {
+        if (CountAfter(part, "top ") is { } rows)
+        {
+            return at with { Height = Math.Min(rows, at.Height) };
+        }
+
+        if (CountAfter(part, "left ") is { } columns)
+        {
+            return at with { Width = Math.Min(columns, at.Width) };
+        }
+
+        return part.ToLowerInvariant() switch
+        {
+            "title" => at with { Height = 1 },
+            "status" => at with { Row = at.Row + Math.Max(0, at.Height - 2), Height = Math.Min(2, at.Height) },
+            _ => at,
+        };
+    }
+
+    // "top 4" → 4 after "top ", else null.
+    private static int? CountAfter(string part, string word) =>
+        part.StartsWith(word, StringComparison.OrdinalIgnoreCase) && int.TryParse(part.AsSpan(word.Length), NumberStyles.None, CultureInfo.InvariantCulture, out var count)
+            ? count
+            : null;
+
     // PlayScript's select: the file window's cursor to the item of that name.
     private bool SelectItem(string name)
     {
@@ -674,6 +766,13 @@ public sealed class SessionMode : IDisposable
             if (step.Signal is { } signal && _options.PlaySignals is { } folder)
             {
                 await File.WriteAllTextAsync(Path.Combine(folder, signal.Name), signal.Text, _stop.Token);
+            }
+
+            if (step.Zoom is { } zoom && !await ZoomAsync(zoom))
+            {
+                PlayFailure = $"play stopped: nothing on screen is '{zoom}' to zoom on";
+                _ui.Post(_ui.Exit);
+                return;
             }
 
             if (step.Select is { } name && !await _ui.InvokeAsync(() => SelectItem(name)))

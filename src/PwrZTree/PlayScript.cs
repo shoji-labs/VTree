@@ -11,7 +11,8 @@ namespace PwrZTree;
 /// <param name="Signal">A file to write in <see cref="SessionModeOptions.PlaySignals"/> (its name, then its text), for whoever records the play, or null.</param>
 /// <param name="Drag">A window's border dragged by the mouse: the window (its title, or <c>Files</c>) and how many cells, or null.</param>
 /// <param name="Select">An item of the file window to move the cursor to, by name, or null.</param>
-public sealed record PlayStep(IReadOnlyList<KeyInput> Keys, TimeSpan Pause, string? Caption, string? Expect = null, (string Name, string Text)? Signal = null, (string Target, int Cells)? Drag = null, string? Select = null);
+/// <param name="Zoom">What the recorder magnifies from now on (see <see cref="PlayScript"/>'s <c>zoom</c>), <c>off</c>, or null.</param>
+public sealed record PlayStep(IReadOnlyList<KeyInput> Keys, TimeSpan Pause, string? Caption, string? Expect = null, (string Name, string Text)? Signal = null, (string Target, int Cells)? Drag = null, string? Select = null, string? Zoom = null);
 
 /// <summary>
 /// Keys played into a session as if typed (<see cref="SessionModeOptions.Play"/>),
@@ -35,6 +36,11 @@ public sealed record PlayStep(IReadOnlyList<KeyInput> Keys, TimeSpan Pause, stri
 /// the border beside it when windows are side by side, its title bar when stacked.</item>
 /// <item><c>select people.json</c>: the file window's cursor to that item, by name (a
 /// script that counts rows breaks when a file is added or missing).</item>
+/// <item><c>zoom eXecute/title</c>: the recorder magnifies that part of the screen until the
+/// next <c>zoom</c> (<c>zoom off</c>: the whole screen). A window by its title, or with
+/// <c>/title</c> its title bar, with <c>/status</c> its last two rows; also <c>footer</c>
+/// (the command menu and status line), <c>taskbar</c>, <c>files</c>, <c>tree</c>. PwrZTree
+/// knows where each is: it writes the rectangle, in cells, as the <c>zoom</c> signal.</item>
 /// </list>
 /// Every step but a <c>wait</c> is followed by <see cref="StepPace"/>.
 /// A letter with Ctrl or Alt is sent in lower case, as a terminal sends it.
@@ -90,6 +96,8 @@ public static class PlayScript
                 return new PlayStep([], StepPace, null, Drag: drag);
             case "select" when rest.Length > 0:
                 return new PlayStep([], StepPace, null, Select: rest);
+            case "zoom" when rest.Length > 0:
+                return new PlayStep([], TimeSpan.Zero, null, Zoom: rest);
         }
 
         var times = 1;

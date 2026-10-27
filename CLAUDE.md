@@ -1943,6 +1943,19 @@ showing the PSDrives, the registry and the environment.
   the real mouse path (`SessionMode.DragAsync`, `BorderOf`). The recorder
   can still resize the terminal's window (`signal resize`), but the demo
   does not.
+- **Zoom on what matters** (user: "magnify the screenshots in the areas of
+  interest ... determine the rects of interest"): `zoom <target>` in the
+  play; PwrZTree knows where each element is, so it writes the rectangle
+  (cells, and the screen's size) as the `zoom` signal, and the recorder
+  notes the time. Targets: a window by title, with parts that chain
+  (`/title`, `/status`, `/top N`, `/left N`), `footer`, `taskbar`, `files`,
+  `tree`, and `a+b` for the rectangle around both. Afterwards the recorder
+  redraws those frames from the full-resolution capture: the area widened
+  to the screen's shape, at most 2.5x, easing in and out over 0.6 s. A
+  full-width area cannot be magnified at that shape, hence `/left N` for
+  where a line's text is. The demo zooms on the JSON tree, the log's size,
+  the copy's progress and the taskbar, the title bars' lights, `$Tagged.Count`
+  with the panel's count, Claude's title, `Get-Job`.
 - **Recorded full screen** (user): `wt --fullscreen`, no tabs or title bar;
   the recorder's thread is per-monitor DPI aware (`SetThreadDpiAwarenessContext`),
   or rectangles and PrintWindow come out scaled down and soft. Frames are

@@ -31,7 +31,11 @@ Right
 Down
 Right
 Down*3
-wait 2
+wait 1
+zoom View/top 16/left 90
+wait 3.5
+zoom off
+wait 0.8
 Escape
 select people.csv
 say CSV as a spreadsheet, the header fixed
@@ -51,7 +55,11 @@ f
 expect Search for
 type ERROR
 Enter
-wait 2.5
+wait 1
+zoom View/status/left 100
+wait 3.5
+zoom off
+wait 0.8
 Escape
 
 # Tagging, then a copy that runs as a PowerShell job.
@@ -71,18 +79,36 @@ wait 0.5
 type dst
 wait 0.5
 Enter
-wait 1
+wait 0.5
+zoom footer/left 90
+wait 3.5
+zoom taskbar/left 70
+wait 2.5
+zoom off
+wait 0.8
 Escape
-wait 4
+wait 1
 
 # eXecute: a real prompt inside.
 say x opens a real pwsh prompt inside: PSReadLine, history, completion
 x
 expect eXecute Demo
-wait 3
+wait 1
+# The focus moved: the Directory window's lights go grey, the console's light up.
+zoom Directory/title
+wait 2.5
+zoom eXecute/title
+wait 2.5
+zoom off
+wait 0.5
 type $Tagged.Count
 Enter
-wait 1.5
+wait 1
+# The prompt's $Tagged and the panel's Tagged count are the same thing.
+zoom Info/top 15+eXecute/top 4/left 30
+wait 3.5
+zoom off
+wait 0.8
 
 # Any program runs in the console's window: Claude Code first.
 say Any program runs inside: Claude Code, its title on the window
@@ -97,7 +123,12 @@ expect Claude Code v
 wait 2
 type /rename PwrZTree demo
 Enter
+wait 1.5
+# The program's title (OSC 0/2) is its window's.
+zoom eXecute/title
 wait 3
+zoom off
+wait 0.8
 type what is 2 + 2?
 Enter
 wait 15
@@ -125,7 +156,11 @@ wait 2
 say The copy is a job: Get-Job lists it at this prompt too
 type Get-Job | Format-Table Id, Name, State, PSJobTypeName
 Enter
-wait 3
+wait 1
+zoom eXecute/top 14/left 80
+wait 3.5
+zoom off
+wait 0.8
 
 # The borders between windows are dragged with the mouse (windows tile; they
 # are resized, not moved). Pressing outside the console hands the keyboard
