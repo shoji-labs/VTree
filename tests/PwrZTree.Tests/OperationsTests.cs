@@ -75,6 +75,20 @@ public sealed class OperationsTests : IDisposable
     });
 
     [Fact]
+    public Task Make_folder_makes_every_level_and_the_tree_shows_it() => _engine.OnUiThreadAsync(async () =>
+    {
+        var (model, operations, _) = await LoggedTreeAsync();
+        var levels = "new" + Path.DirectorySeparatorChar + "inner";
+
+        var job = await operations.MakeFolderAsync(At("dst"), levels);
+
+        await UntilAsync(() => Ended(job), "the job to end");
+        Assert.Equal(JobState.Completed, job.JobStateInfo.State);
+        Assert.True(Directory.Exists(At("dst/new/inner")));
+        await UntilAsync(() => model.Find(At("dst/new")) is not null, "the new folder in the tree");
+    });
+
+    [Fact]
     public Task The_tree_follows_a_job_while_it_runs_not_only_when_it_ends() => _engine.OnUiThreadAsync(async () =>
     {
         var (model, _, live) = await LoggedTreeAsync();

@@ -141,6 +141,18 @@ public sealed class RenameLanguageTests : IDisposable
     }
 
     [Fact]
+    public void A_new_folders_name_takes_colon_pairs_over_an_empty_name()
+    {
+        // Make (M) gives a level with colon pairs to the language over a blank item.
+        var blank = new PSObject(new PSObject());
+        blank.Properties.Add(new PSNoteProperty("Name", string.Empty));
+
+        var made = new RenamePlan("Backup :yyyy-mm-dd:", [blank]) { Date = ManualClock }.Compute(_engine.Session)[0].NewName;
+
+        Assert.Equal("Backup 2005-12-31", made);
+    }
+
+    [Fact]
     public void A_place_the_items_directory()
     {
         var folder = Path.GetFileName(_dir);

@@ -92,7 +92,8 @@ public sealed class ItemOperation
     /// </summary>
     public string Describe()
     {
-        var what = $"{Verb} {Subject} → {Target}";
+        var towards = Target.Length > 0 ? " → " + Target : string.Empty; // Delete and Prune have none
+        var what = $"{Verb} {Subject}{towards}";
         if (IsRunning)
         {
             if (Latest() is not { } record)
@@ -116,14 +117,20 @@ public sealed class ItemOperation
             ProgressState.Error when Job.JobStateInfo.State == JobState.Stopped => $"{what}: stopped",
             ProgressState.Error => $"{what} failed: {firstError}",
             ProgressState.Warning => $"{what}: {Job.Error.Count.ToString(CultureInfo.CurrentCulture)} error(s), the first: {firstError}",
-            _ => $"{Past(Verb)} {Subject} → {Target}",
+            _ => $"{Past(Verb)} {Subject}{towards}",
         };
     }
 
     // One cell of eighths and the number: "▅ 62%".
     private static string Bar(int percent) => $"{Eighths[percent * (Eighths.Length - 1) / 100]} {percent.ToString(CultureInfo.CurrentCulture)}%";
 
-    private static string Past(string verb) => verb.EndsWith('e') ? verb + "d" : verb == "Copy" ? "Copied" : verb + "ed";
+    private static string Past(string verb) => verb switch
+    {
+        "Copy" => "Copied",
+        "Make" => "Made",
+        _ when verb.EndsWith('e') => verb + "d",
+        _ => verb + "ed",
+    };
 
     // The latest progress record still in progress (a completion record says nothing about the work left).
     private ProgressRecord? Latest()

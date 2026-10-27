@@ -1712,8 +1712,18 @@ so design taking this into consideration".
   - `Operations.StartAsync` takes an `OperationJob` record and
     `SessionMode.Ask` an `ItemPrompt` (user: too many parameters is an
     anti-pattern).
-- Not built yet: Make dir (`M` in the tree), the tagged
-  move, copying a folder from the tree, the tree badge's
+- **Make dir and the tagged move (built 2026-10-26):**
+  - `M` in the tree asks for a name in the cursor's folder, with ZTW's
+    directory-name list (`dn`) as history: `\` or `/` make levels
+    (`New-Item -ItemType Directory` makes the missing ones, as a thread job:
+    `Operations.MakeFolderAsync`); colon pairs give dates, worked out as a
+    rename line over an empty name (`Backup :yyyy-mm-dd:`); F4 goes to the
+    new folder once the job ends.
+  - Alt+M moves the tagged items (ZTW's Ctrl-M is Enter on the wire),
+    through Copy's prompts ("as:", then "to:" with F2 and F11).
+  - `ItemOperation` says Made, and nothing after the name for Delete and
+    Prune.
+- Not built yet: copying a folder from the tree, the tree badge's
   percent for operations that only count items. Rename (R, Ctrl-R) and
   Copy/Move's "as:" are built (2026-10-26): see "The rename language".
 

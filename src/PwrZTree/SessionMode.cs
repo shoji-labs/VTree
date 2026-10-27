@@ -1483,6 +1483,22 @@ public sealed class SessionMode : IDisposable
             return true;
         }
 
+        // Alt+M: move the tagged items (ZTW's Ctrl-M is Enter on the wire).
+        if (key.Key == KeyCode.Character && char.ToLowerInvariant(key.Character) == 'm' && alt && !control)
+        {
+            var tagged = _tags.Select(o => o.Properties["PSPath"]?.Value as string).OfType<string>().ToList();
+            if (tagged.Count == 0)
+            {
+                _status = "Alt+M moves the tagged items: none are tagged";
+            }
+            else
+            {
+                AskCopy("MOVE", TaggedSubject(tagged.Count), tagged, AllNames, move: true);
+            }
+
+            return true;
+        }
+
         if (key.Key == KeyCode.Character && char.ToLowerInvariant(key.Character) == 'p' && alt && !control)
         {
             if (_expanded)
@@ -1539,8 +1555,11 @@ public sealed class SessionMode : IDisposable
             case 'm' when item is not null:
                 AskCopy("MOVE item", item.Name, [item.Path], item.Name, move: true);
                 return true;
-            case 'c' or 'm':
-                _status = $"{char.ToUpperInvariant(letter)} {(letter == 'c' ? "copies" : "moves")} an item: Enter opens the folder's items, then {char.ToUpperInvariant(letter)}";
+            case 'm' when !_expanded:
+                AskMakeFolder(View.Cursor); // in the tree, ZTW's M is Make
+                return true;
+            case 'c':
+                _status = "C copies an item: Enter opens the folder's items, then C (in the tree C is Compare: not built yet)";
                 return true;
             case 'r':
                 if (item is null && View.Cursor == _active!.Model.Root)
@@ -1828,7 +1847,8 @@ public sealed class SessionMode : IDisposable
             [
                 ("C / M / R", "Copy, move, rename the item"), ("E / V / O", "Edit, view, open the item"),
                 ("T / U / I / Space", "Tag, untag, flip the item"), ("Ctrl+T / Ctrl+U / Alt+I", "Tag, untag, flip every item listed"),
-                ("Ctrl+C", "Copy the tagged items"), ("F / Ctrl+F", "Filespec / everything or the last one"),
+                ("Ctrl+C / Ctrl+R / Alt+M", "Copy, rename, move the tagged items"), ("D / Del, Ctrl+D", "Delete the item, the tagged items"),
+                ("F / Ctrl+F", "Filespec / everything or the last one"),
                 ("Alt+S", "Sort"), ("Alt+F", "Display format"), ("B / S / G", "Branch, Showall, Global (Ctrl: tagged only)"),
                 ("x / X", "eXecute: the drive's console / another"), ("F12", "Back to the window running a program"),
                 ("F3 / Alt+F3", "Read the list again / and untag it"),
@@ -1838,7 +1858,8 @@ public sealed class SessionMode : IDisposable
             [
                 ("Arrows, PgUp/PgDn, Home/End", "Move"), ("Tab / Shift+Tab", "Next, previous sibling"),
                 ("+ / * / -", "Log, log the branch, release"), ("Enter", "The folder's items"),
-                ("L", "Log a drive"), ("R / O", "Rename, open the folder"),
+                ("L", "Log a drive"), ("R / O / M", "Rename, open the folder, make a folder in it"),
+                ("D / Del, Alt+P", "Delete the folder (empty), prune the branch"), ("Alt+M", "Move the tagged items"),
                 ("T / U / I / Space", "Tag, untag, flip the folder's items"), ("Ctrl+T / Ctrl+U", "Tag, untag the drive"),
                 ("Ctrl+F7 / F8 / F9", "Tag, untag, flip the branch"), ("Ctrl+C", "Copy the tagged items"),
                 ("F / Ctrl+F", "Filespec / everything or the last one"), ("Alt+S", "Sort"),
@@ -2692,6 +2713,90 @@ public sealed class SessionMode : IDisposable
             [KeyCode.F5] = () => { keepTop = !keepTop; prompt.Subject = Options(); },
             [KeyCode.F6] = () => { emptyOnly = !emptyOnly; prompt.Subject = Options(); },
         };
+    }
+
+    // M in the tree (spec DN-11): a folder in the cursor's folder. \ or /
+    // make levels (a\b\c); colon pairs give dates as in a rename
+    // (Backup :yyyy-mm-dd:); F4 goes to the new folder once it is made. The
+    // history is ZTW's directory-name list (dn), as for a folder's rename.
+    private void AskMakeFolder(TreeNode node)
+    {
+        if (IsList(_active!))
+        {
+            _status = $"M makes a folder: {DriveLabel(_active!.Drive)} has none";
+            return;
+        }
+
+        var goThere = false;
+        string Subject() => $"{node.Item.Name}   F4 go to it after: {(goThere ? "yes" : "no")}";
+        var prompt = Ask(new ItemPrompt("MAKE folder in", Subject(), "name:", name => MakeFolderAsync(node.Item.Path, name, goThere))
+        {
+            List = ZtwHistory.DirectoryRename,
+        });
+        if (prompt is null)
+        {
+            return;
+        }
+
+        prompt.Keys = ["{◄─┘} Make", "{Esc} Cancel", "{↑} History", "{\\} A level", "{F4} Go to it after"];
+        prompt.Toggles = new Dictionary<KeyCode, Action>
+        {
+            [KeyCode.F4] = () => { goThere = !goThere; prompt.Subject = Subject(); },
+        };
+    }
+
+    private async Task MakeFolderAsync(string parent, string line, bool goThere)
+    {
+        if (await FolderNameAsync(line) is not { } name)
+        {
+            return;
+        }
+
+        var drive = _active!;
+        var job = await new Operations(_session, _threadJobs, drive.Live).MakeFolderAsync(parent, name);
+        Track(new ItemOperation(job, "Make", name, parent), drive, destination: parent);
+        if (goThere)
+        {
+            var made = _session.Path.Combine(parent, name);
+            job.StateChanged += (s, e) =>
+            {
+                if (e.JobStateInfo.State == JobState.Completed)
+                {
+                    _ui.Post(() => Guarded("Make", () => GoToFolderAsync(made)));
+                }
+            };
+        }
+    }
+
+    // A make line's levels, each with its colon pairs worked out as a
+    // rename line over an empty name (Backup :yyyy-mm-dd: → Backup 2026-10-26),
+    // in the global space; levels without them are as typed. Null: invalid, said.
+    private async Task<string?> FolderNameAsync(string line)
+    {
+        if (!System.Text.RegularExpressions.Regex.IsMatch(line, @":[^:\\/]+:"))
+        {
+            return line;
+        }
+
+        const string Names = """
+            param([string] $Line)
+            $blank = [System.Management.Automation.PSObject]::new([pscustomobject]@{ Name = '' })
+            $levels = foreach ($level in $Line -split '([\\/])') {
+                if ($level -match ':[^:]+:') { [PwrZTree.RenamePlan]::new($level, [System.Management.Automation.PSObject[]] @($blank)).Compute($ExecutionContext.SessionState)[0].NewName }
+                else { $level }
+            }
+            -join $levels
+            """;
+        try
+        {
+            var result = await _space.InvokeAsync(Names, new Dictionary<string, object?> { ["Line"] = line }, null, CancellationToken.None);
+            return result.Count > 0 && result[0]?.BaseObject is string name && name.Trim().Length > 0 ? name : null;
+        }
+        catch (RuntimeException ex)
+        {
+            _status = $"make: {Innermost(ex).Message}";
+            return null;
+        }
     }
 
     // C, M, Ctrl-C: ZTW's "as:" (a rename line: the items' names in the

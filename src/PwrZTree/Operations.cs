@@ -164,6 +164,13 @@ public sealed class Operations
         }
         """;
 
+    // M in the tree (spec DN-11): the new container(s) under $Parent; a name
+    // with \ or / makes every level (New-Item makes the ones missing).
+    private const string MakeScript = """
+        param([string] $Parent, [string] $Name)
+        New-Item -ItemType Directory -Path (Join-Path -Path $Parent -ChildPath $Name) -ErrorAction Stop
+        """;
+
     private readonly SessionState _session;
     private readonly ThreadJobs _jobs;
     private readonly LiveTree? _live;
@@ -241,6 +248,19 @@ public sealed class Operations
             TouchesSources = true,
             Arguments = [containers.ToArray(), top, keepTop, emptyOnly, force],
             Label = $"Prune {top}",
+        }, cancellationToken);
+    }
+
+    /// <summary>Makes the folder <paramref name="name"/> (levels separated by <c>\</c> or <c>/</c>) in <paramref name="parent"/>: <c>New-Item -ItemType Directory</c>.</summary>
+    public Task<Job> MakeFolderAsync(string parent, string name, CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(parent);
+        ArgumentException.ThrowIfNullOrWhiteSpace(name);
+        return StartAsync(new OperationJob("New-Item", MakeScript, [parent])
+        {
+            Destination = parent, // busy while it runs, read again at the end
+            Arguments = [parent, name],
+            Label = $"New-Item -ItemType Directory {parent} {name}",
         }, cancellationToken);
     }
 

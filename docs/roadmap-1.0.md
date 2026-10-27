@@ -65,8 +65,9 @@ terminal's indicator.
       folders only; no Recycle Bin.
 - [x] PwrZTree's own prompts keep ZTW's history lists (`ZTW.HST`), with
       the history window (marks, filters, Tab between lists).
-- [ ] **Make dir** (`M` in the tree), with ZTW's prompt (spec 02 IL-03).
-- [ ] A key for the tagged move (Ctrl-M is Enter on the wire).
+- [x] **Make dir** (`M` in the tree): levels with `\` or `/`, colon pairs
+      for dates, F4 goes to it after.
+- [x] The tagged move: **Alt-M** (Ctrl-M is Enter on the wire).
 - [ ] New date (`N`), attributes, where the provider has them.
 
 ## Should have
