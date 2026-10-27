@@ -102,6 +102,12 @@ public sealed class SessionMode : IDisposable
     private readonly List<IDisposable> _viewed = []; // what the views read: their models, record streams
     private ViewerConfiguration? _viewers; // which viewer opens which file: Viewers.psd1 at every level
 
+    // F11, [ ], Alt+Left/Right: ZTW's bookmarks (spec §1.3.5), the session's
+    // last 10 folders, newest first; _bookmarkAt is where [ and ] are in it.
+    private const int BookmarkCount = 10;
+    private readonly MemoryHistoryStore _bookmarks = new();
+    private int? _bookmarkAt;
+
     // C, M, R: item operations as thread jobs; their progress on the status
     // line, the tree, the drives' menus and the terminal's indicator.
     private readonly List<ItemOperation> _operations = [];
@@ -647,6 +653,12 @@ public sealed class SessionMode : IDisposable
         if (!on && _active is not null && IsList(_active))
         {
             return; // a list drive has no tree to go back to
+        }
+
+        // ZTW's bookmarks: a folder is remembered on entering or leaving its Normal or Branch file window.
+        if (_active is not null && _files.Scope is FileScope.Folder or FileScope.Branch)
+        {
+            Bookmark(View.Cursor.Item.Path);
         }
 
         _expanded = on;
@@ -1530,6 +1542,32 @@ public sealed class SessionMode : IDisposable
             return true;
         }
 
+        if (key.Key == KeyCode.F11)
+        {
+            Guarded("Bookmarks", async () =>
+            {
+                if (await PickBookmarkAsync(string.Empty) is { } path)
+                {
+                    await GoToFolderAsync(path);
+                }
+            });
+            return true;
+        }
+
+        if (key.Key == KeyCode.F9 && !control && !alt)
+        {
+            Guarded("Menu", ShowMenuAsync);
+            return true;
+        }
+
+        // [ and Alt+Left: an older bookmark; ] and Alt+Right: a newer one. The list keeps its order.
+        if (key is { Key: KeyCode.Character, Character: '[' or ']' } or { Key: KeyCode.Left or KeyCode.Right, Modifiers: KeyModifiers.Alt })
+        {
+            var older = key.Key == KeyCode.Left || key.Character == '[';
+            Guarded("Bookmarks", () => StepBookmarkAsync(older));
+            return true;
+        }
+
         if (key.Key == KeyCode.F3 && !control)
         {
             var oneLevel = (key.Modifiers & KeyModifiers.Shift) != 0;
@@ -1827,6 +1865,8 @@ public sealed class SessionMode : IDisposable
         if (browse)
         {
             prompt.Browse = BrowseAsync;
+            prompt.Bookmarks = PickBookmarkAsync;
+            prompt.Keys = [.. prompt.Keys, "{F11} Bookmarks"];
         }
 
         var back = _screen.Focus.Focused;
@@ -1960,6 +2000,158 @@ public sealed class SessionMode : IDisposable
         }
 
         return path;
+    }
+
+    // A folder in the bookmarks: first, the oldest of the last 10 dropped.
+    private void Bookmark(string path)
+    {
+        _bookmarks.Add(string.Empty, path);
+        _bookmarks.Trim(BookmarkCount);
+        _bookmarkAt = null;
+    }
+
+    // [ and ]: the next older or newer bookmark, without reordering them; at
+    // either end they stop (ZTW's "bookmarks wrap" option is off by default).
+    private async Task StepBookmarkAsync(bool older)
+    {
+        var items = _bookmarks.Items;
+        if (items.Count == 0)
+        {
+            _status = "no bookmarks yet: a folder is one once its items have been shown (Enter)";
+            return;
+        }
+
+        var at = _bookmarkAt ?? (items[0] == View.Cursor.Item.Path ? 0 : -1);
+        var next = at + (older ? 1 : -1);
+        if (next < 0 || next >= items.Count)
+        {
+            _status = older ? "no older bookmark" : "no newer bookmark";
+            return;
+        }
+
+        _bookmarkAt = next;
+        await GoToFolderAsync(items[next]);
+        _bookmarkAt = next; // going there is not a visit that reorders them
+        _status = $"bookmark {next + 1} of {items.Count}: {items[next]}";
+    }
+
+    // F11 (and at a path prompt): the bookmarks, newest at the bottom; Enter
+    // picks one, Del forgets it. The folder picked, or null.
+    private async Task<string?> PickBookmarkAsync(string typed)
+    {
+        if (_bookmarks.Items.Count == 0)
+        {
+            _status = "no bookmarks yet: a folder is one once its items have been shown (Enter)";
+            return null;
+        }
+
+        var window = new HistoryWindow(_bookmarks, [new HistoryMode("Bookmarks", string.Empty)], 0, atNewest: true) { Plain = true, Title = "Bookmarks" };
+        var height = Math.Min(HistoryWindow.HeightFor(_bookmarks.Items.Count), Math.Max(HistoryWindow.HeightFor(1), _size.Height - 6));
+        var width = Math.Max(30, Math.Min(_size.Width - 8, 90));
+        window.Bounds = new Rect(2, Math.Max(0, (_size.Width - width) / 2), height, Math.Min(width, _size.Width));
+        var back = _screen.Focus.Focused;
+        _screen.Add(window);
+        _screen.Focus.Focus(window);
+        var chosen = new TaskCompletionSource<string?>();
+        window.Retrieved += (s, e) => chosen.TrySetResult(e.Text);
+        window.Cancelled += (s, e) => chosen.TrySetResult(null);
+        var path = await chosen.Task;
+        _screen.Remove(window);
+        if (back is not null && back.Screen is not null)
+        {
+            _screen.Focus.Focus(back);
+        }
+
+        return path;
+    }
+
+    // The tree's cursor on a folder of a logged drive (its drive shown), as far as it can be read.
+    private async Task GoToFolderAsync(string path)
+    {
+        var comparison = OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal;
+        if (_drives.FirstOrDefault(d => path.StartsWith(DriveRoot(d.Drive).TrimEnd('\\', '/'), comparison)) is not { } drive)
+        {
+            _status = $"{path}: its drive is not logged (L)";
+            return;
+        }
+
+        if (drive != _active)
+        {
+            Show(drive);
+        }
+
+        var node = await drive.Model.RevealAsync(path, comparison);
+        drive.View.MoveTo(node);
+    }
+
+    // F9: the Application Menu (spec §3.5), Menu.psd1 at every level. A
+    // command runs in an idle console of the drive, typed as a line (it is
+    // seen, and goes into PowerShell's history), with $Item, $Path and
+    // $Directory set there for the item under the cursor.
+    private async Task ShowMenuAsync()
+    {
+        var problems = new List<string>();
+        var items = ApplicationMenu.Load(_session, problems);
+        if (problems.Count > 0)
+        {
+            Say("Menu.psd1: " + string.Join(" · ", problems));
+        }
+
+        if (items.Count == 0)
+        {
+            _status = "the menu is empty: add commands to Menu.psd1 next to your profile";
+            return;
+        }
+
+        var model = new TreeModel(new ApplicationMenuSource(items), ApplicationMenuSource.Root("Application Menu"), TreeModel.SourceOrder);
+        var window = new MenuTreeWindow(model, "Application Menu");
+        var height = Math.Max(8, _size.Height - 6);
+        var width = Math.Max(30, Math.Min(_size.Width - 8, 100));
+        window.Bounds = new Rect(2, Math.Max(0, (_size.Width - width) / 2), Math.Min(height, _size.Height), Math.Min(width, _size.Width));
+        var back = _screen.Focus.Focused;
+        _screen.Add(window);
+        _screen.Focus.Focus(window.Tree);
+        await model.LogAsync(model.Root);
+        if (model.Root.Children.Count > 0)
+        {
+            window.Tree.MoveTo(model.Root.Children[0]);
+        }
+
+        var chosen = new TaskCompletionSource<ApplicationMenuItem?>();
+        window.Chosen += (s, e) => chosen.TrySetResult(e.Node.Item.Data as ApplicationMenuItem);
+        window.Cancelled += (s, e) => chosen.TrySetResult(null);
+        var item = await chosen.Task;
+        window.Tree.Detach();
+        _screen.Remove(window);
+        if (back is not null && back.Screen is not null)
+        {
+            _screen.Focus.Focus(back);
+        }
+
+        if (item?.Script is { } script)
+        {
+            RunMenuItem(item.Name, script);
+        }
+    }
+
+    private void RunMenuItem(string name, string script)
+    {
+        // The item under the cursor: the file window's, else the tree's folder.
+        var (data, path, directory) = _expanded && _fileView.Current is { } entry
+            ? (entry.Data, entry.Path, _session.Path.ParseParent(entry.Path, string.Empty))
+            : (View.Cursor.Item.Data, View.Cursor.Item.Path, View.Cursor.Item.Path);
+        var console = IdleConsoleFor(_active!);
+        console.Space.Post(session =>
+        {
+            session.PSVariable.Set("Item", data);
+            session.PSVariable.Set("Path", path);
+            session.PSVariable.Set("Directory", directory);
+        });
+        var line = script.ReplaceLineEndings("; "); // one line, as typed
+        console.TypedAhead.AddRange(line.Select(c => new KeyInput(KeyCode.Character, c)));
+        console.TypedAhead.Add(new KeyInput(KeyCode.Enter));
+        _status = $"menu: {name}";
+        Guarded("Menu", () => ExecuteAsync(console));
     }
 
     // ZTW's confirmation in the command menu's place, awaited on the UI thread.

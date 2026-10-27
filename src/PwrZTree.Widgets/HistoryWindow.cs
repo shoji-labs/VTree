@@ -28,6 +28,43 @@ public interface IHistoryStore
     bool SetMark(string list, string text, char? mark);
 }
 
+/// <summary>A list kept in memory (the session's bookmarks): one list, newest first, no marks.</summary>
+public sealed class MemoryHistoryStore : IHistoryStore
+{
+    private readonly List<string> _items = [];
+
+    /// <summary>The entries, newest first.</summary>
+    public IReadOnlyList<string> Items => _items;
+
+    /// <inheritdoc/>
+    public IReadOnlyList<HistoryItem> Read(string list) => _items.Select(i => new HistoryItem(i)).ToList();
+
+    /// <inheritdoc/>
+    public void Add(string list, string text)
+    {
+        _items.Remove(text);
+        _items.Insert(0, text);
+    }
+
+    /// <inheritdoc/>
+    public bool Remove(string list, string text) => _items.Remove(text);
+
+    /// <inheritdoc/>
+    public bool SetMark(string list, string text, char? mark) => false;
+
+    /// <summary>Keeps the newest <paramref name="count"/>.</summary>
+    public void Trim(int count)
+    {
+        if (_items.Count > count)
+        {
+            _items.RemoveRange(count, _items.Count - count);
+        }
+    }
+
+    /// <summary>Forgets every entry.</summary>
+    public void Clear() => _items.Clear();
+}
+
 /// <summary>Which entries the window shows (Left/Right).</summary>
 public enum HistoryFilter
 {
@@ -115,6 +152,15 @@ public sealed class HistoryWindow : Element
     /// <summary>The prompt's lists.</summary>
     public IReadOnlyList<HistoryMode> Modes { get; }
 
+    /// <summary>
+    /// A plain list (ZTW's F11 bookmarks): Up/Down, Enter and Del only; no
+    /// marks, filters, sorting or lists to switch.
+    /// </summary>
+    public bool Plain { get; init; }
+
+    /// <summary>The title on the top border, or null.</summary>
+    public string? Title { get; init; }
+
     /// <summary>The list shown.</summary>
     public int Mode { get; private set; }
 
@@ -178,6 +224,12 @@ public sealed class HistoryWindow : Element
             canvas.Write(row, width - 1, "│", Text);
         }
 
+        if (Title is { Length: > 0 } title)
+        {
+            var shown = TextCells.Truncate($" {title} ", width - 2);
+            canvas.Write(0, Math.Max(1, (width - TextCells.Width(shown)) / 2), shown, Text);
+        }
+
         canvas.Write(rule, 0, "├" + new string('─', width - 2) + "┤", Text);
         canvas.Write(height - 1, 0, "└" + new string('─', width - 2) + "┘", Text);
 
@@ -196,6 +248,12 @@ public sealed class HistoryWindow : Element
             canvas.Write(1 + i, 1, mark, Top + i == Cursor ? Highlight : Text);
             canvas.Fill(new Rect(1 + i, 2, 1, width - 3), ' ', style);
             canvas.Write(1 + i, 3, TextCells.Truncate(item.Text, Math.Max(0, width - 5)), style);
+        }
+
+        if (Plain)
+        {
+            Line(canvas, rule + 1, ["{↑↓ PgUp PgDn Home End} Navigate", "{◄─┘} Go", "{Del} Delete", "{Esc} Cancel"]);
+            return;
         }
 
         var modes = Modes.Count > 1 ? $"{{Tab}} List ({Modes[Mode].Name})" : $"List ({Modes[Mode].Name})";
@@ -248,6 +306,12 @@ public sealed class HistoryWindow : Element
         var alt = (key.Modifiers & KeyModifiers.Alt) != 0;
         var control = (key.Modifiers & KeyModifiers.Control) != 0;
         var current = Current;
+        if (Plain && key.Key is not (KeyCode.Up or KeyCode.Down or KeyCode.PageUp or KeyCode.PageDown or KeyCode.Home or KeyCode.End
+            or KeyCode.Enter or KeyCode.Escape or KeyCode.Delete))
+        {
+            return; // a plain list: no marks, filters, sorts or lists
+        }
+
         switch (key.Key)
         {
             case KeyCode.Up:

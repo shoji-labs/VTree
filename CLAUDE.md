@@ -516,6 +516,33 @@ Right, Next, Previous, Accept, **Back**), routed as `Navigate`:
   neighbours on both sides), and inside the tree the last column is
   reserved for the badge (`TreeView.BadgeColumns`): names, details and the
   bar stop before it, names cut with `…` by `TextCells.Truncate`.
+- **Bookmarks (built 2026-10-26; spec §1.3.5):**
+  - The session's last 10 folders (`MemoryHistoryStore`, newest first). A
+    folder is added on entering or leaving its Normal or Branch file window
+    (`Expand`).
+  - `[` or Alt+Left goes to an older one, `]` or Alt+Right to a newer one,
+    without reordering them; they stop at either end (ZTW's wrap option is
+    off by default). The drive is shown if it is another.
+  - F11 shows them (`HistoryWindow` with `Plain`: Up/Down, Enter, Del;
+    newest at the bottom), in the windows and at Copy/Move's "to:"
+    (`PromptBar.Bookmarks`), where the folder goes on the line.
+  - Not built: Ctrl-[ (it is Esc on the wire) and Ctrl-] (clear the list).
+- **F9 Application Menu (built 2026-10-26; spec §3.5):**
+  - `Menu.psd1` at every configuration level (`ApplicationMenu`, through
+    `ConfigurationFiles`, which `Viewers.psd1` now uses too), and plug-ins'
+    `PrivateData.PwrZTree.Menu`. The top items merge by name.
+  - It is a tree of folders (`Items`) and commands (`Script`: one
+    PowerShell line; `Description` is shown beside it, else the script),
+    in `MenuTreeWindow`: Enter runs or opens, Right/Left open/close, a
+    letter goes to the next item starting with it, Esc closes.
+  - **A command runs in an idle console of the drive, typed as a line**
+    (seen, and in PowerShell's history), with `$Item`, `$Path`,
+    `$Directory` set there for the item under the cursor, and `$Tagged`.
+  - The module's level is a starter menu: open in the file browser, Git
+    status/log/diff, list or hash the tagged items, size of the folder.
+  - Not built: ZTW's in-menu editing (Alt-A/C/D/E/M/R/U: edit `Menu.psd1`
+    instead), ZTW's `#ZT…` directives (PowerShell does those), Alt-X
+    (detached), importing ZTW.ZAM.
 - **F5 / F6 (built 2026-10-26, `TreeCommand.ToggleGrandchildren` /
   `ToggleChildren`):** hide or show the cursor's logged grandchildren /
   children without releasing them (`·` marks a hidden level). F5 turns

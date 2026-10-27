@@ -107,6 +107,9 @@ public sealed class PromptBar : Element
     /// </summary>
     public Func<string, Task<string?>>? Browse { get; set; }
 
+    /// <summary>F11 at a path prompt (ZTW's bookmarks, spec §1.3.5): the host shows the list and gives the folder chosen, or null.</summary>
+    public Func<string, Task<string?>>? Bookmarks { get; set; }
+
     /// <summary>Ctrl+Ins in the history window: the host puts the text on the clipboard.</summary>
     public event EventHandler<HistoryRetrievedEventArgs>? CopyRequested;
 
@@ -162,9 +165,9 @@ public sealed class PromptBar : Element
             return;
         }
 
-        if (key.Key == KeyCode.F2 && Browse is { } browse)
+        if ((key.Key == KeyCode.F2 ? Browse : key.Key == KeyCode.F11 ? Bookmarks : null) is { } pick)
         {
-            _ = BrowseAsync(browse, before);
+            _ = PickAsync(pick, before);
             return;
         }
 
@@ -225,10 +228,10 @@ public sealed class PromptBar : Element
         }
     }
 
-    // The host's tree picker; what it chose replaces the line, and focus comes back here.
-    private async Task BrowseAsync(Func<string, Task<string?>> browse, string before)
+    // The host's picker (Browse, bookmarks); what it chose replaces the line, and focus comes back here.
+    private async Task PickAsync(Func<string, Task<string?>> pick, string before)
     {
-        var chosen = await browse(Editor.Text);
+        var chosen = await pick(Editor.Text);
         if (chosen is not null)
         {
             Put(chosen, before);
