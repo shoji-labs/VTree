@@ -44,4 +44,7 @@ public sealed class SessionModeOptions
 
     /// <summary>Keys played into the session once it has started, as if typed (<see cref="PlayScript"/>; for a recorded demo).</summary>
     public IReadOnlyList<string> Play { get; init; } = [];
+
+    /// <summary>With <see cref="Play"/>: the folder where its <c>signal</c> steps write their files, or null (they do nothing).</summary>
+    public string? PlaySignals { get; init; }
 }

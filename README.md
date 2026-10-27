@@ -5,9 +5,13 @@ built into the pwsh console.
 
 ![PwrZTree: the tree, the viewer, a copy job, a prompt inside, the registry, Env: and themes](docs/design/demo.gif)
 
-The demo is recorded by `tools\Record-Demo.ps1`, which plays `tools\demo.play`
-into PwrZTree (no keys are sent to the desktop), so it can be made again
-after any change.
+The same build on Linux (WSL):
+
+![PwrZTree on Linux: the tree, the file window, Unix modes, the viewer and themes](docs/design/demo-linux.gif)
+
+The demos are recorded by `tools\Record-Demo.ps1` (`-Linux` for the second),
+which plays `tools\demo.play` or `tools\demo-linux.play` into PwrZTree (no
+keys are sent to the desktop), so they can be made again after any change.
 
 PwrZTree is not a program you start from PowerShell. It is a way of using
 the PowerShell prompt itself: press a hotkey, or type `ztw`, and the

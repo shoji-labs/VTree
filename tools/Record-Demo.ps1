@@ -31,9 +31,17 @@ param(
     [int]$Bulk = 1500,
     # Stops recording after this long, whatever happens.
     [int]$MaxSeconds = 240,
-    [string]$Title = 'PwrZTree demo'
+    [string]$Title = 'PwrZTree demo',
+    # Also a full-colour MP4 here (H.264, for sharing; the GIF has 128 colours).
+    [string]$Mp4,
+    # Keeps the generated scripts and frames (and the stage) to look into a failed run.
+    [switch]$KeepWork,
+    # Records PwrZTree on Linux instead: the window runs it in WSL (Ubuntu, as root, so
+    # no user name shows), playing -PlayFile (default: tools\demo-linux.play).
+    [switch]$Linux
 )
 
+if ($Linux -and -not $PSBoundParameters.ContainsKey('PlayFile')) { $PlayFile = Join-Path $PSScriptRoot 'demo-linux.play' }
 if (-not (Get-Command ffmpeg -CommandType Application -ErrorAction SilentlyContinue)) { throw 'ffmpeg is not on PATH (winget install Gyan.FFmpeg).' }
 if (-not (Test-Path (Join-Path $Bin 'PwrZTree.dll'))) { throw "No build in '$Bin': dotnet build PwrZTree.slnx --artifacts-path `$env:TEMP\pwrztree-artifacts" }
 
@@ -42,6 +50,8 @@ $native = @(
     '[DllImport("user32.dll")] public static extern bool GetWindowRect(IntPtr h, out RECT r);'
     '[DllImport("user32.dll")] public static extern bool IsWindow(IntPtr h);'
     '[DllImport("user32.dll")] public static extern bool PrintWindow(IntPtr h, IntPtr hdc, uint flags);'
+    '[DllImport("user32.dll")] public static extern bool ShowWindow(IntPtr h, int command);'
+    '[DllImport("user32.dll")] public static extern bool SetWindowPos(IntPtr h, IntPtr after, int x, int y, int cx, int cy, uint flags);'
     'public struct RECT { public int Left, Top, Right, Bottom; }'
 ) -join "`n"
 Add-Type -Namespace PwrZTreeDemo -Name Win -MemberDefinition $native
@@ -56,11 +66,41 @@ if (Test-Path $stage) { Remove-Item $stage -Recurse -Force }
 $sandbox = Join-Path $stage 'sandbox'
 $demoHome = New-Item -ItemType Directory (Join-Path $stage 'home')
 $demoKey = 'HKCU:\Software\PwrZTreeDemo'
+# -Linux: the same build (one portable assembly) runs in WSL, from the stage.
+$linuxStage = '/mnt/' + $stage.Substring(0, 1).ToLowerInvariant() + ($stage.Substring(2) -replace '\\', '/')
+Copy-Item $Bin (Join-Path $stage 'module') -Recurse
+Copy-Item (Join-Path $PSScriptRoot 'Show-LiveTree.ps1') $stage
+Copy-Item $PlayFile (Join-Path $stage 'demo.play')
+@"
+# PwrZTree on Linux (WSL), started from the demo's console. Under wsl -e there
+# is no /run/user/<uid>, where .NET's named mutexes live: a folder of its own.
+`$env:XDG_RUNTIME_DIR = (New-Item -ItemType Directory "/tmp/pwrztree-demo-run-`$PID" -Force).FullName
+`$global:PwrZTreeHistoryPath = "/tmp/pwrztree-demo-`$PID.HST"
+& '$linuxStage/Show-LiveTree.ps1' -Bin '$linuxStage/module' -Sandbox "/tmp/pwrztree-demo-`$PID" -NoConsoleProfile -PlayFile '$linuxStage/demo.play'
+"@ | Set-Content (Join-Path $stage 'linux.ps1')
+$signals = New-Item -ItemType Directory (Join-Path $work 'signals')   # the play's 'signal' steps (resize the window)
 $launch = Join-Path $work 'launch.ps1'
 $inner = Join-Path $work 'inner.ps1'
 $pwsh = (Get-Process -Id $PID).Path
 $git = (Get-Command git -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1).Source
-$path = @((Split-Path $pwsh), "$env:SystemRoot\System32", $env:SystemRoot, "$env:SystemRoot\System32\WindowsPowerShell\v1.0") + @(if ($git) { Split-Path $git })
+$vim = Get-ChildItem "$env:ProgramFiles\Vim" -Recurse -Filter vim.exe -ErrorAction SilentlyContinue | Select-Object -First 1
+$claude = (Get-Command claude -CommandType Application -ErrorAction SilentlyContinue | Where-Object Extension -eq '.cmd' | Select-Object -First 1).Source
+$claudeExe = if ($claude) { Join-Path (Split-Path $claude) 'node_modules\@anthropic-ai\claude-code\bin\claude.exe' }
+$demoBin = New-Item -ItemType Directory (Join-Path $demoHome 'bin')
+$path = @($demoBin.FullName, (Split-Path $pwsh), "$env:SystemRoot\System32", $env:SystemRoot, "$env:SystemRoot\System32\WindowsPowerShell\v1.0") + @(if ($git) { Split-Path $git }) + @(if ($vim) { $vim.DirectoryName })
+if ($claudeExe -and (Test-Path $claudeExe)) {
+    # Claude Code signed in as whoever records: only its own process gets their
+    # profile folders back (its sign-in and settings are there); the demo's
+    # environment is put back when it exits, before Env: is shown.
+    @"
+`$names = 'USERPROFILE', 'HOME', 'APPDATA', 'LOCALAPPDATA'
+`$saved = @{}; foreach (`$name in `$names) { `$saved[`$name] = [Environment]::GetEnvironmentVariable(`$name) }
+`$env:USERPROFILE = `$env:HOME = '$env:USERPROFILE'; `$env:APPDATA = '$env:APPDATA'; `$env:LOCALAPPDATA = '$env:LOCALAPPDATA'
+try { & '$claudeExe' @args }
+finally { foreach (`$name in `$names) { [Environment]::SetEnvironmentVariable(`$name, `$saved[`$name]) } }
+"@ | Set-Content (Join-Path $demoBin 'claude.ps1')
+}
+else { Write-Warning 'Claude Code is not installed: the demo''s claude step will stop the play.' }
 @"
 # The demo's environment: only what pwsh needs, plus a few to look at.
 `$keep = 'ComSpec', 'PATHEXT', 'OS', 'PROCESSOR_ARCHITECTURE', 'NUMBER_OF_PROCESSORS', 'SystemDrive', 'SystemRoot', 'windir', 'ProgramFiles', 'ProgramFiles(x86)', 'ProgramData', 'CommonProgramFiles', 'PUBLIC', 'ALLUSERSPROFILE'
@@ -103,11 +143,12 @@ Set-ItemProperty '$demoKey\Editor\Settings' -Name WordWrap -Value 1 -Type DWord
 Set-ItemProperty '$demoKey\Plugins\Git' -Name Enabled -Value 1 -Type DWord
 Set-ItemProperty '$demoKey\Theme' -Name Name -Value 'XTreeGold'
 New-PSDrive -Name Reg -PSProvider Registry -Root '$demoKey' -Scope Global | Out-Null
-try { & '$(Join-Path $PSScriptRoot 'Show-LiveTree.ps1')' -Bin '$Bin' -Sandbox '$sandbox' -NoConsoleProfile -Bulk $Bulk -PlayFile '$((Resolve-Path $PlayFile).Path)' }
+try { & '$(Join-Path $PSScriptRoot 'Show-LiveTree.ps1')' -Bin '$Bin' -Sandbox '$sandbox' -NoConsoleProfile -Bulk $Bulk -PlayFile '$((Resolve-Path $PlayFile).Path)' -PlaySignals '$signals' }
 finally { Remove-PSDrive Reg -ErrorAction SilentlyContinue; Remove-Item '$demoKey' -Recurse -Force }
 "@ | Set-Content $inner
 
-Start-Process wt.exe -ArgumentList @('-w', 'new', '--maximized', 'new-tab', '--title', "`"$Title`"", '--suppressApplicationTitle', 'pwsh', '-NoProfile', '-File', $launch)
+$program = if ($Linux) { @('wsl', '-d', 'Ubuntu', '-u', 'root', '-e', 'pwsh', '-NoProfile', '-File', "$linuxStage/linux.ps1") } else { @('pwsh', '-NoProfile', '-File', $launch) }
+Start-Process wt.exe -ArgumentList (@('-w', 'new', '--maximized', 'new-tab', '--title', "`"$Title`"", '--suppressApplicationTitle') + $program)
 $h = [IntPtr]::Zero
 for ($i = 0; $i -lt 160 -and $h -eq [IntPtr]::Zero; $i++) {
     Start-Sleep -Milliseconds 250
@@ -121,18 +162,38 @@ $clock = [Diagnostics.Stopwatch]::StartNew()
 $interval = 1000 / $Fps
 $index = 0
 $times = [Collections.Generic.List[double]]::new()
+# Every frame is the maximised window's size: a smaller window (the play's
+# 'signal resize 0.6') is drawn in its corner, on a dark desktop.
+$first = New-Object PwrZTreeDemo.Win+RECT
+[PwrZTreeDemo.Win]::GetWindowRect($h, [ref]$first) | Out-Null
+$canvasWidth = $first.Right - $first.Left; $canvasHeight = $first.Bottom - $first.Top
+$desktop = [Drawing.Color]::FromArgb(0x1E, 0x1E, 0x1E)
+$resize = Join-Path $signals 'resize'
 while ([PwrZTreeDemo.Win]::IsWindow($h) -and $clock.Elapsed.TotalSeconds -lt $MaxSeconds) {
+    if (Test-Path $resize) {
+        $fraction = [double]::Parse((Get-Content $resize -Raw), [Globalization.CultureInfo]::InvariantCulture)
+        Remove-Item -LiteralPath $resize
+        if ($fraction -ge 1) { [PwrZTreeDemo.Win]::ShowWindow($h, 3) | Out-Null }   # SW_MAXIMIZE
+        else {
+            [PwrZTreeDemo.Win]::ShowWindow($h, 9) | Out-Null                       # SW_RESTORE
+            [PwrZTreeDemo.Win]::SetWindowPos($h, [IntPtr]::Zero, $first.Left, $first.Top, [int]($canvasWidth * $fraction), [int]($canvasHeight * $fraction), 0x0004) | Out-Null   # SWP_NOZORDER
+        }
+    }
     $r = New-Object PwrZTreeDemo.Win+RECT
     [PwrZTreeDemo.Win]::GetWindowRect($h, [ref]$r) | Out-Null
     $w = $r.Right - $r.Left; $hgt = $r.Bottom - $r.Top
     if ($w -gt 0 -and $hgt -gt 0) {
-        $full = [Drawing.Bitmap]::new($w, $hgt)
+        $full = [Drawing.Bitmap]::new($canvasWidth, $canvasHeight)
         $g = [Drawing.Graphics]::FromImage($full)
-        $hdc = $g.GetHdc()
+        $g.Clear($desktop)
+        $window = [Drawing.Bitmap]::new($w, $hgt)
+        $wg = [Drawing.Graphics]::FromImage($window)
+        $hdc = $wg.GetHdc()
         $printed = [PwrZTreeDemo.Win]::PrintWindow($h, $hdc, 2)   # PW_RENDERFULLCONTENT
-        $g.ReleaseHdc($hdc); $g.Dispose()
+        $wg.ReleaseHdc($hdc); $wg.Dispose()
+        $g.DrawImageUnscaled($window, 0, 0); $g.Dispose(); $window.Dispose()
         if ($printed) {
-            $height = [int]($hgt * $Width / $w)
+            $height = [int]($canvasHeight * $Width / $canvasWidth) -band -2   # even, for the MP4
             $small = [Drawing.Bitmap]::new($Width, $height)
             $s = [Drawing.Graphics]::FromImage($small)
             $s.InterpolationMode = [Drawing.Drawing2D.InterpolationMode]::HighQualityBicubic
@@ -172,11 +233,16 @@ $lines = for ($i = $first; $i -le $last; $i++) {
 }
 ($lines + "file '$($files[$last].FullName -replace "'", "'\''")'") | Set-Content $list -Encoding utf8NoBOM
 
+# A full-colour MP4 from the same frames (for sharing), then the GIF.
+if ($Mp4) {
+    ffmpeg -hide_banner -loglevel error -y -f concat -safe 0 -i $list -vf "fps=30,format=yuv420p" -c:v libx264 -preset slow -crf 18 -tune animation -movflags +faststart $Mp4
+    if ($LASTEXITCODE -ne 0) { throw "ffmpeg failed making the MP4 ($LASTEXITCODE); the frames are in $frames" }
+}
 $filter = "fps=$Fps,split[a][b];[a]palettegen=max_colors=128:stats_mode=diff[p];[b][p]paletteuse=dither=none:diff_mode=rectangle"
 ffmpeg -hide_banner -loglevel error -y -f concat -safe 0 -i $list -vf $filter -loop 0 $Out
 if ($LASTEXITCODE -ne 0) { throw "ffmpeg failed ($LASTEXITCODE); the frames are in $frames" }
 $size = (Get-Item $Out).Length
 Write-Verbose "Wrote '$Out': $($last - $first + 1) frames, $([math]::Round($size / 1MB, 1)) MB."
-Remove-Item $work, $stage -Recurse -Force -ErrorAction SilentlyContinue
+if ($KeepWork) { Write-Verbose "Kept '$work' and '$stage'." } else { Remove-Item $work, $stage -Recurse -Force -ErrorAction SilentlyContinue }
 if (Test-Path $demoKey) { Remove-Item $demoKey -Recurse -Force }
 Get-Item $Out

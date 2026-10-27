@@ -8,7 +8,8 @@ namespace PwrZTree;
 /// <param name="Pause">How long to wait after the step.</param>
 /// <param name="Caption">Text for the status line (a demo's caption), or null.</param>
 /// <param name="Expect">Text that must be on screen before the play goes on (<see cref="PlayScript.ExpectTimeout"/>), or null.</param>
-public sealed record PlayStep(IReadOnlyList<KeyInput> Keys, TimeSpan Pause, string? Caption, string? Expect = null);
+/// <param name="Signal">A file to write in <see cref="SessionModeOptions.PlaySignals"/> (its name, then its text), for whoever records the play, or null.</param>
+public sealed record PlayStep(IReadOnlyList<KeyInput> Keys, TimeSpan Pause, string? Caption, string? Expect = null, (string Name, string Text)? Signal = null);
 
 /// <summary>
 /// Keys played into a session as if typed (<see cref="SessionModeOptions.Play"/>),
@@ -20,10 +21,13 @@ public sealed record PlayStep(IReadOnlyList<KeyInput> Keys, TimeSpan Pause, stri
 /// <item><c>type *.log</c>: the text, one character at a time;</item>
 /// <item><c>wait 1.5</c>: seconds of nothing;</item>
 /// <item><c>say Tag files, then copy them</c>: a caption on the status line;</item>
-/// <item><c>expect to:</c>: waits until the text is on screen. If it never comes, the
+/// <item><c>expect to:</c>: waits until the text is on screen (<c>expect a|b</c>: either). If it never comes, the
 /// play stops and the session ends: keys meant for a prompt that did not open
 /// would otherwise run as commands (a demo once typed <c>dst</c> into the tree,
 /// and <c>O</c> opened a file on the desktop).</item>
+/// <item><c>signal resize 0.6</c>: writes the file <c>resize</c>, holding <c>0.6</c>, in
+/// <see cref="SessionModeOptions.PlaySignals"/>: the recorder acts on it (it resizes the
+/// terminal's window, which nothing inside the terminal can do).</item>
 /// </list>
 /// Every step but a <c>wait</c> is followed by <see cref="StepPace"/>.
 /// A letter with Ctrl or Alt is sent in lower case, as a terminal sends it.
@@ -73,6 +77,8 @@ public static class PlayScript
                 return new PlayStep([], StepPace, rest);
             case "expect" when rest.Length > 0:
                 return new PlayStep([], TimeSpan.Zero, null, rest);
+            case "signal" when rest.Length > 0:
+                return new PlayStep([], StepPace, null, Signal: SignalOf(rest));
         }
 
         var times = 1;
@@ -84,6 +90,13 @@ public static class PlayScript
 
         var key = Key(line) ?? throw new FormatException($"Play: '{line}' is not a key, 'type text', 'wait seconds' or 'say text'.");
         return new PlayStep([.. Enumerable.Repeat(key, times)], StepPace, null);
+    }
+
+    // "resize 0.6": the file's name, then what it holds.
+    private static (string Name, string Text) SignalOf(string rest)
+    {
+        var space = rest.IndexOf(' ', StringComparison.Ordinal);
+        return space < 0 ? (rest, string.Empty) : (rest[..space], rest[(space + 1)..]);
     }
 
     // A letter as a terminal sends it: lower case with Ctrl or Alt (an upper-case one matched no command).

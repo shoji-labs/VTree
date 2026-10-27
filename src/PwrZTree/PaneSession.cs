@@ -303,6 +303,14 @@ public sealed class PaneSession : IDisposable
         Remember(System.Text.Encoding.UTF8.GetBytes(text));
     }
 
+    /// <summary>The words of the pane's latest output (about the last <paramref name="bytes"/>), for finding text in it.</summary>
+    public string RecentText(int bytes = 16 * 1024)
+    {
+        var start = Math.Max(0, _history.Count - bytes);
+        var tail = System.Text.Encoding.UTF8.GetString(_history.GetRange(start, _history.Count - start).ToArray());
+        return ForeignText.ScreenWords(tail);
+    }
+
     /// <summary>The cursor moved without the pane (0-based terminal coordinates): output continues there.</summary>
     public void Place(int terminalRow, int terminalColumn) => _proxy.Place(terminalRow, terminalColumn);
 

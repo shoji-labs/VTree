@@ -1902,6 +1902,30 @@ showing the PSDrives, the registry and the environment.
   a timer in the demo process keeps taking it out.
 - Menus have type-ahead (`ContextMenu`: a letter selects the next item
   starting with it), which also makes `L`'s drive list scriptable.
+- **The console part** (user: "more impactful"): Claude Code (`/rename`,
+  which retitles the window; "what is 2 + 2?"; `/exit`), vim on the
+  200,000-line log, `Get-Job` (it lists the copy: **each console now gets
+  the session's jobs**, `SessionMode.ShareJob`, since a console is a
+  runspace with a job list of its own). Claude runs through a `claude.ps1`
+  on the demo's PATH that gives only its process the recorder's profile
+  folders (its sign-in), and puts the demo's environment back after.
+  Claude asks to trust a folder it has not seen: `expect trust|Claude Code v`
+  then Enter covers both cases.
+- **`expect` also reads the console panes** (`PaneSession.RecentText`,
+  `ForeignText.ScreenWords`): ConPTY writes runs of spaces as cursor-forward
+  (`CSI n C`), so stripping escapes joined words ("Claude Codev2"); they
+  become spaces, and moves become line breaks.
+- **Window resizing**: `signal resize 0.6` writes a file the recorder
+  watches (`SessionModeOptions.PlaySignals`); it restores and sizes the
+  Windows Terminal window, or maximises it at 1. Frames stay the maximised
+  size, a smaller window drawn on a dark desktop.
+- **Linux is a separate recording** (user: "you cannot call linux from the
+  windows demo"): `Record-Demo.ps1 -Linux` opens the window on `wsl -u root
+  -e pwsh` (root, so no user name shows), running the same build from the
+  stage with `tools\demo-linux.play`: `docs/design/demo-linux.gif`.
+- `-Mp4` writes a full-colour MP4 from the same frames, for sharing (the
+  GIF has 128 colours). Gotcha: a variable named `$bin` is the `-Bin`
+  parameter (PowerShell names ignore case); it emptied the build path.
 
 ## The rename language (design, 2026-10-26)
 

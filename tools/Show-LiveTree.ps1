@@ -67,7 +67,9 @@ param(
     [int]$Bulk = 0,
     # Keys played into the session as if typed, one step a line (PwrZTree.PlayScript: keys, 'type text',
     # 'wait seconds', 'say caption'); for tools\Record-Demo.ps1.
-    [string]$PlayFile
+    [string]$PlayFile,
+    # With -PlayFile: the folder where its 'signal' steps write files for the recorder.
+    [string]$PlaySignals
 )
 
 Write-Verbose "Creating the sandbox at '$Sandbox'."
@@ -155,6 +157,7 @@ try {
         Search      = $Search
         CopyTaggedTo = $CopyTagged
         Play        = $play
+        PlaySignals = if ($PlaySignals) { $PlaySignals } else { $null }
     }
     [PwrZTree.SessionMode]::Run($ExecutionContext.SessionState, $options)
     if ([PwrZTree.SessionMode]::PlayFailure) { Write-Warning ([PwrZTree.SessionMode]::PlayFailure); Start-Sleep -Seconds 5 }

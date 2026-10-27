@@ -75,6 +75,12 @@ public sealed class ForeignText : IEquatable<ForeignText>
     }
 
     /// <summary>
+    /// The words a program's whole output stream puts on screen, for finding
+    /// text in it, not for drawing (cursor-forward as spaces, moves as line breaks).
+    /// </summary>
+    public static string ScreenWords(string stream) => Vt.ScreenWords(stream);
+
+    /// <summary>
     /// The pieces between full SGR resets. A prompt resets at the boundaries
     /// of its segments (user, path, git, time), so these are its segments;
     /// each carries all of its own colours.

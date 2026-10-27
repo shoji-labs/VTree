@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.Text;
 
 namespace PwrZTree.Terminal;
@@ -301,6 +302,90 @@ internal static class Vt
         }
 
         return text.ToString();
+    }
+
+    /// <summary>
+    /// The words a program's output stream puts on screen, for finding text
+    /// in it (not for drawing): printable characters kept; a cursor-forward
+    /// (<c>CSI n C</c>, how ConPTY writes a run of spaces) becomes that many
+    /// spaces; line feeds, carriage returns and cursor positioning become line
+    /// breaks; every other sequence and control is dropped.
+    /// </summary>
+    public static string ScreenWords(string stream)
+    {
+        ArgumentNullException.ThrowIfNull(stream);
+        var text = new StringBuilder(stream.Length);
+        for (var i = 0; i < stream.Length; i++)
+        {
+            var c = stream[i];
+            if (c == Esc && i + 1 < stream.Length)
+            {
+                i = stream[i + 1] switch
+                {
+                    '[' => SkipCsi(stream, i + 2, text),
+                    ']' => SkipString(stream, i + 2),
+                    _ => i + 1,
+                };
+            }
+            else if (c is '\n' or '\r')
+            {
+                text.Append('\n');
+            }
+            else if (!char.IsControl(c))
+            {
+                text.Append(c);
+            }
+        }
+
+        return text.ToString();
+    }
+
+    // A CSI from its parameters: a cursor-forward adds its spaces, a move to a
+    // row a line break. Returns the index of its final byte.
+    private static int SkipCsi(string stream, int start, StringBuilder text)
+    {
+        var end = start;
+        while (end < stream.Length && stream[end] is < '@' or > '~')
+        {
+            end++;
+        }
+
+        if (end >= stream.Length)
+        {
+            return stream.Length - 1;
+        }
+
+        var parameters = stream[start..end];
+        switch (stream[end])
+        {
+            case 'C':
+                text.Append(' ', int.TryParse(parameters, NumberStyles.None, CultureInfo.InvariantCulture, out var count) && count > 0 ? count : 1);
+                break;
+            case 'H' or 'f' or 'd' or 'E' or 'F':
+                text.Append('\n');
+                break;
+        }
+
+        return end;
+    }
+
+    // An OSC (or other string) up to its BEL or ST; returns the index of its last character.
+    private static int SkipString(string stream, int start)
+    {
+        for (var i = start; i < stream.Length; i++)
+        {
+            if (stream[i] == '\a')
+            {
+                return i;
+            }
+
+            if (stream[i] == Esc && i + 1 < stream.Length && stream[i + 1] == '\\')
+            {
+                return i + 1;
+            }
+        }
+
+        return stream.Length - 1;
     }
 
     private static bool IsSgrParameters(string parameters)

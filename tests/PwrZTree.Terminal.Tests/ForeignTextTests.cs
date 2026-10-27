@@ -150,4 +150,16 @@ public class ForeignTextTests
         var terminal = new Terminal(output, new TerminalSize(width, height));
         return (terminal, output, new SurfaceRenderer(terminal));
     }
-}
+
+    [Fact]
+    public void A_programs_stream_reads_as_its_words_with_ConPTYs_cursor_forward_as_spaces()
+    {
+        const string banner = "Claude Code v2.1", question = "Do you trust this folder?";
+        var stream = "\u001b]0;Claude\u0007\u001b[1;5H\u001b[38;5;174mClaude\u001b[1CCode\u001b[1Cv2.1\u001b[m\r\n\u001b[3;1HDo you trust this folder?";
+
+        var words = ForeignText.ScreenWords(stream);
+
+        Assert.Contains(banner, words, StringComparison.Ordinal);
+        Assert.Contains(question, words, StringComparison.Ordinal);
+        Assert.DoesNotContain("Claude\u0007", words, StringComparison.Ordinal); // the title is not text
+    }}

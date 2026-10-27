@@ -30,6 +30,17 @@ public class PlayScriptTests
     }
 
     [Fact]
+    public void A_signal_is_a_file_name_and_its_text_for_the_recorder()
+    {
+        const string name = "resize", text = "0.6";
+
+        var step = PlayScript.Parse([$"signal {name} {text}"]).Single();
+
+        Assert.Equal((name, text), step.Signal);
+        Assert.Empty(step.Keys);
+    }
+
+    [Fact]
     public void A_line_that_is_not_a_step_names_itself()
     {
         const string bad = "Hyper+X";

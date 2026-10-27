@@ -84,9 +84,63 @@ wait 3
 type $Tagged.Count
 Enter
 wait 1.5
-type Get-Job | Format-Table Id, Name, State
+
+# Any program runs in the console's window: Claude Code first.
+say Any program runs inside: Claude Code, its title on the window
+type claude
+Enter
+# Claude asks whether to trust a folder it has not seen (the first recording):
+# yes. Already trusted, Enter on its empty prompt does nothing.
+expect trust|Claude Code v
+wait 2
+Enter
+expect Claude Code v
+wait 2
+type /rename PwrZTree demo
 Enter
 wait 3
+type what is 2 + 2?
+Enter
+wait 15
+type /exit
+Enter
+wait 4
+
+# vim on the 200,000-line log, in the same window.
+say ... vim on a 200,000-line log
+type vim src\alpha\build.log
+Enter
+wait 3
+G
+wait 2
+type /ERROR
+Enter
+wait 2
+n
+wait 1.5
+type :q!
+Enter
+wait 2
+
+# The copy is a job in Get-Job here too.
+say The copy is a job: Get-Job lists it at this prompt too
+type Get-Job | Format-Table Id, Name, State, PSJobTypeName
+Enter
+wait 3
+
+# The terminal's window resized: the windows follow (and the console moves
+# under the tree when the window is no longer wide).
+say Resize the terminal: PwrZTree lays itself out again
+signal resize 0.8
+wait 1.2
+signal resize 0.65
+wait 1.2
+signal resize 0.5
+wait 2.5
+signal resize 0.75
+wait 1.5
+signal resize 1
+wait 2.5
 Escape
 wait 1
 

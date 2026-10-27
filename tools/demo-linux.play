@@ -1,0 +1,55 @@
+# The Linux demo, played by tools\Record-Demo.ps1 -Linux into tools\Show-LiveTree.ps1
+# running in WSL (as root, so no user name shows), sandbox drive Demo:, the
+# cursor at its root. Steps as in demo.play.
+
+wait 1.5
+say PwrZTree on Linux (WSL): the same build, the same keys
+wait 3
+
+say The tree, and the prompt's $PWD following it
+Down*3
+wait 2
+say Enter lists the folder's items; the panel shows PowerShell's own view of them
+Enter
+expect Demo:/src/alpha/
+wait 2.5
+Alt+F*2
+wait 2
+
+# Unix permissions replace Windows' attributes.
+say A changes the mode: octal, or chmod's symbols
+Down*2
+a
+expect mode:
+wait 1.5
+type u+x,go-w
+wait 1
+Enter
+wait 3
+
+# The viewer, then the themes.
+say V views it
+v
+expect VIEW
+wait 2.5
+Escape
+say Alt+F6: the themes, here too
+Alt+F6
+expect XTreeGold
+wait 1
+Down
+wait 1.5
+Down
+wait 1.5
+Up
+wait 1
+Enter
+wait 2.5
+
+say q quits, and the prompt is where the UI was
+wait 1.5
+q
+expect Quit PwrZTree?
+wait 1.5
+y
+wait 1

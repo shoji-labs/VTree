@@ -562,7 +562,7 @@ public sealed class SessionMode : IDisposable
         var deadline = DateTime.UtcNow + PlayScript.ExpectTimeout;
         while (DateTime.UtcNow < deadline)
         {
-            if (await _ui.InvokeAsync(() => ScreenShows(text)))
+            if (await _ui.InvokeAsync(() => text.Split('|').Any(ScreenShows)))
             {
                 return true;
             }
@@ -573,9 +573,14 @@ public sealed class SessionMode : IDisposable
         return false;
     }
 
-    // Whether the last frame has the text on one of its rows.
+    // Whether the text is on screen: on a row of the last frame, or in what a
+    // console's program drew lately (its pane is the program's, not the frame's).
     private bool ScreenShows(string text) =>
-        Enumerable.Range(0, _surface.Height).Any(row => _surface.RowText(row).Contains(text, StringComparison.Ordinal));
+        Enumerable.Range(0, _surface.Height).Any(row => _surface.RowText(row).Contains(text, StringComparison.Ordinal))
+        || ConsolePanes().Any(pane => pane.RecentText().Contains(text, StringComparison.Ordinal));
+
+    private IEnumerable<PaneSession> ConsolePanes() =>
+        _drives.SelectMany(d => d.Consoles).Select(c => c.Pane).OfType<PaneSession>();
 
     // SessionModeOptions.Play: the keys of a recorded demo, as if typed.
     private async Task PlayAsync(List<PlayStep> steps)
@@ -585,6 +590,11 @@ public sealed class SessionMode : IDisposable
             if (step.Caption is { } caption)
             {
                 _ui.Post(() => _status = caption);
+            }
+
+            if (step.Signal is { } signal && _options.PlaySignals is { } folder)
+            {
+                await File.WriteAllTextAsync(Path.Combine(folder, signal.Name), signal.Text, _stop.Token);
             }
 
             if (step.Expect is { } expected && !await ShowsAsync(expected))
@@ -1177,8 +1187,20 @@ public sealed class SessionMode : IDisposable
         };
         created.Ready = LoadedAsync(created);
         drive.Consoles.Add(created);
+        foreach (var job in UserJobs())
+        {
+            ShareJob(created, job); // Get-Job at its prompt lists the session's jobs, as at the user's own
+        }
+
         return created;
     }
+
+    // The jobs of the user's session (their Get-Job: PwrZTree's operations and their own).
+    private List<Job> UserJobs() =>
+        _session.InvokeCommand.InvokeScript("Get-Job").Select(o => o.BaseObject).OfType<Job>().ToList();
+
+    // A console is a runspace of its own, with a job list of its own: the job goes in it too.
+    private static void ShareJob(DriveConsole console, Job job) => console.Space.Post(s => ThreadJobs.Register(s, job));
 
     // PwrZTree keeps the keyboard and the mouse while a prompt is open:
     // PSReadLine (imported in the console if the profile did not) gets its
@@ -3302,6 +3324,10 @@ public sealed class SessionMode : IDisposable
     {
         _operations.Add(operation);
         drive.Jobs.Add(operation.Job);
+        foreach (var console in _drives.SelectMany(d => d.Consoles))
+        {
+            ShareJob(console, operation.Job);
+        }
         var comparison = OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal;
         foreach (var other in _drives.Where(d => d != drive && destination?.StartsWith(DriveRoot(d.Drive), comparison) is true))
         {
