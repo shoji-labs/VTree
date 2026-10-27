@@ -2,6 +2,12 @@ using System.Management.Automation;
 
 namespace PwrZTree;
 
+/// <summary>One property of one item to set (New date, Attributes).</summary>
+/// <param name="Path">The item.</param>
+/// <param name="Name">The property (<c>LastWriteTime</c>, <c>Attributes</c>, <c>UnixFileMode</c>).</param>
+/// <param name="Value">Its new value.</param>
+public sealed record ItemPropertyChange(string Path, string Name, object Value);
+
 /// <summary>
 /// One operation as a thread job: the cmdlet's script, the items it acts on,
 /// and what else it needs. <see cref="Operations"/> starts it.
@@ -171,6 +177,25 @@ public sealed class Operations
         New-Item -ItemType Directory -Path (Join-Path -Path $Parent -ChildPath $Name) -ErrorAction Stop
         """;
 
+    // N and A (spec 02 P-DATE, P-ATTR): one property of one item per entry,
+    // through Set-ItemProperty (-Force: hidden and read-only items too: the
+    // user asked for exactly this change); a Unix mode through .NET's
+    // File.SetUnixFileMode, the one property no provider cmdlet sets (spec 02
+    // §11.2's documented exception). Each item is written out after its change,
+    // for the live tree.
+    private const string SetScript = """
+        param([string[]] $Path, [string[]] $Name, [object[]] $Value)
+        for ($i = 0; $i -lt $Path.Count; $i++) {
+            if ($Name[$i] -eq 'UnixFileMode') {
+                [System.IO.File]::SetUnixFileMode((Convert-Path -LiteralPath $Path[$i]), [System.IO.UnixFileMode] $Value[$i])
+            }
+            else {
+                Set-ItemProperty -LiteralPath $Path[$i] -Name $Name[$i] -Value $Value[$i] -Force
+            }
+            Get-Item -LiteralPath $Path[$i] -Force
+        }
+        """;
+
     private readonly SessionState _session;
     private readonly ThreadJobs _jobs;
     private readonly LiveTree? _live;
@@ -261,6 +286,19 @@ public sealed class Operations
             Destination = parent, // busy while it runs, read again at the end
             Arguments = [parent, name],
             Label = $"New-Item -ItemType Directory {parent} {name}",
+        }, cancellationToken);
+    }
+
+    /// <summary>Sets properties of items (New date's timestamps, Attributes, a Unix mode), one entry each, in one job.</summary>
+    public Task<Job> SetPropertiesAsync(IReadOnlyList<ItemPropertyChange> changes, CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(changes);
+        var paths = changes.Select(c => c.Path).ToArray();
+        var names = changes.Select(c => c.Name).Distinct().ToList();
+        return StartAsync(new OperationJob("Set-ItemProperty", SetScript, paths.Distinct().ToList())
+        {
+            Arguments = [paths, changes.Select(c => c.Name).ToArray(), changes.Select(c => c.Value).ToArray()],
+            Label = $"Set-ItemProperty {string.Join(", ", names)} ({paths.Distinct().Count()} item{(paths.Distinct().Count() == 1 ? "" : "s")})",
         }, cancellationToken);
     }
 

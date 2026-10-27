@@ -75,6 +75,39 @@ public sealed class OperationsTests : IDisposable
     });
 
     [Fact]
+    public Task New_date_and_attributes_are_set_by_a_job() => _engine.OnUiThreadAsync(async () =>
+    {
+        var (_, operations, _) = await LoggedTreeAsync();
+        var file = At("src/a/one.txt");
+        var written = new DateTime(2020, 2, 29, 12, 0, 0, DateTimeKind.Local);
+        List<ItemPropertyChange> changes = [new(file, "LastWriteTime", written)];
+        if (OperatingSystem.IsWindows())
+        {
+            changes.Add(new(file, "Attributes", FileAttributes.Archive | FileAttributes.ReadOnly));
+        }
+        else
+        {
+            changes.Add(new(file, "UnixFileMode", (UnixFileMode)Convert.ToInt32("640", 8)));
+        }
+
+        var job = await operations.SetPropertiesAsync(changes);
+
+        await UntilAsync(() => Ended(job), "the job to end");
+        Assert.Equal(JobState.Completed, job.JobStateInfo.State);
+        var info = new FileInfo(file);
+        Assert.Equal(written, info.LastWriteTime);
+        if (OperatingSystem.IsWindows())
+        {
+            Assert.True(info.IsReadOnly);
+            info.IsReadOnly = false; // so the folder can be cleaned up
+        }
+        else
+        {
+            Assert.Equal((UnixFileMode)Convert.ToInt32("640", 8), info.UnixFileMode);
+        }
+    });
+
+    [Fact]
     public Task Make_folder_makes_every_level_and_the_tree_shows_it() => _engine.OnUiThreadAsync(async () =>
     {
         var (model, operations, _) = await LoggedTreeAsync();

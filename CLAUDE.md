@@ -1723,6 +1723,29 @@ so design taking this into consideration".
     through Copy's prompts ("as:", then "to:" with F2 and F11).
   - `ItemOperation` says Made, and nothing after the name for Delete and
     Prune.
+- **New date and Attributes (built 2026-10-26; spec 02 P-DATE, P-ATTR),
+  files and folders only.**
+  - **Keys:** `N` (the item; in the tree the folder), Ctrl+N (the tagged
+    items); `A` (the item), Alt+A (the tree's folder; F4 also its logged
+    subfolders, links left out), Ctrl+A (the tagged items).
+  - **New date** (`ItemTimes`): the line is a date and time (Set:
+    `yyyy-MM-dd HH:mm[:ss]`, a date alone keeps the time, a time alone the
+    date), or an offset (Adjust: `+1y-5n`, `-3d+10se`; Increment for
+    tagged items, each from the previous one's new value). F2 puts now on
+    the line, Tab the original, F4 picks the timestamp (Written, Created,
+    Accessed, all), F5 the mode. Linux cannot set Created: left out there.
+  - **Attributes** (`ItemAttributes`):
+    - Windows: `+X`/`-X` for R A S H (`+A-R`), letters not named unchanged.
+    - Linux and macOS: the mode, octal (`0644`) or `chmod`'s symbols
+      (`u+x,go-w`, `a=r`). Hidden there is a leading period, so `h` is
+      refused, pointing to R.
+  - **The job** (`Operations.SetPropertiesAsync`, `ItemPropertyChange`):
+    `Set-ItemProperty -Force`; a Unix mode through
+    `File.SetUnixFileMode`, the documented exception (no provider cmdlet
+    sets it).
+  - **Tested:** on Windows, and on Linux in WSL (`ItemTimesAndAttributesTests`,
+    `OperationsTests.New_date_and_attributes_are_set_by_a_job`). These
+    prompts have no history yet (ZTW's list codes for them are unknown).
 - Not built yet: copying a folder from the tree, the tree badge's
   percent for operations that only count items. Rename (R, Ctrl-R) and
   Copy/Move's "as:" are built (2026-10-26): see "The rename language".

@@ -68,7 +68,9 @@ terminal's indicator.
 - [x] **Make dir** (`M` in the tree): levels with `\` or `/`, colon pairs
       for dates, F4 goes to it after.
 - [x] The tagged move: **Alt-M** (Ctrl-M is Enter on the wire).
-- [ ] New date (`N`), attributes, where the provider has them.
+- [x] New date (`N`, Ctrl-N) and attributes (`A`, Ctrl-A, Alt-A): R A S H
+      on Windows, the mode (octal or chmod's symbols) on Linux and macOS;
+      files and folders.
 
 ## Should have
 

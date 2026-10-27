@@ -1483,6 +1483,33 @@ public sealed class SessionMode : IDisposable
             return true;
         }
 
+        // N: New date, A: Attributes, of the item (the tree's folder for N);
+        // Ctrl+N, Ctrl+A: of the tagged items; Alt+A: the tree's folder's attributes.
+        if (key.Key == KeyCode.Character && char.ToLowerInvariant(key.Character) is 'n' or 'a' && !(control && alt))
+        {
+            var dates = char.ToLowerInvariant(key.Character) == 'n';
+            List<(string Path, PSObject Item)>? targets = control
+                ? _tags.Select(o => (o.Properties["PSPath"]?.Value as string ?? string.Empty, o)).ToList()
+                : _expanded && !alt
+                    ? _fileView.Current is { Data: PSObject entry } current ? [(current.Path, entry)] : []
+                    : (dates || alt) && View.Cursor.Parent is not null && View.Cursor.Item.Data is PSObject folder ? [(View.Cursor.Item.Path, folder)] : null;
+            if (targets is null)
+            {
+                return false; // A in the tree is ZTW's Avail (not built): left alone
+            }
+
+            if (dates)
+            {
+                AskNewDate(targets, tagged: control);
+            }
+            else
+            {
+                AskAttributes(targets, tagged: control, folder: alt && !control ? View.Cursor : null);
+            }
+
+            return true;
+        }
+
         // Alt+M: move the tagged items (ZTW's Ctrl-M is Enter on the wire).
         if (key.Key == KeyCode.Character && char.ToLowerInvariant(key.Character) == 'm' && alt && !control)
         {
@@ -1848,6 +1875,7 @@ public sealed class SessionMode : IDisposable
                 ("C / M / R", "Copy, move, rename the item"), ("E / V / O", "Edit, view, open the item"),
                 ("T / U / I / Space", "Tag, untag, flip the item"), ("Ctrl+T / Ctrl+U / Alt+I", "Tag, untag, flip every item listed"),
                 ("Ctrl+C / Ctrl+R / Alt+M", "Copy, rename, move the tagged items"), ("D / Del, Ctrl+D", "Delete the item, the tagged items"),
+                ("N / Ctrl+N", "New date of the item, the tagged items"), ("A / Ctrl+A", "Attributes (Unix: mode) of the item, the tagged items"),
                 ("F / Ctrl+F", "Filespec / everything or the last one"),
                 ("Alt+S", "Sort"), ("Alt+F", "Display format"), ("B / S / G", "Branch, Showall, Global (Ctrl: tagged only)"),
                 ("x / X", "eXecute: the drive's console / another"), ("F12", "Back to the window running a program"),
@@ -1860,6 +1888,7 @@ public sealed class SessionMode : IDisposable
                 ("+ / * / -", "Log, log the branch, release"), ("Enter", "The folder's items"),
                 ("L", "Log a drive"), ("R / O / M", "Rename, open the folder, make a folder in it"),
                 ("D / Del, Alt+P", "Delete the folder (empty), prune the branch"), ("Alt+M", "Move the tagged items"),
+                ("N / Alt+A", "New date, attributes of the folder"), ("Ctrl+N / Ctrl+A", "Of the tagged items"),
                 ("T / U / I / Space", "Tag, untag, flip the folder's items"), ("Ctrl+T / Ctrl+U", "Tag, untag the drive"),
                 ("Ctrl+F7 / F8 / F9", "Tag, untag, flip the branch"), ("Ctrl+C", "Copy the tagged items"),
                 ("F / Ctrl+F", "Filespec / everything or the last one"), ("Alt+S", "Sort"),
@@ -2713,6 +2742,199 @@ public sealed class SessionMode : IDisposable
             [KeyCode.F5] = () => { keepTop = !keepTop; prompt.Subject = Options(); },
             [KeyCode.F6] = () => { emptyOnly = !emptyOnly; prompt.Subject = Options(); },
         };
+    }
+
+    // N, Ctrl+N (spec 02 P-DATE): the line is a date and time (Set), or an
+    // offset from each item's own (Adjust; Increment for tagged items: each
+    // from the previous one's new value). F2 puts now on the line, Tab the
+    // first item's value; F4 changes which timestamp (Written, Created,
+    // Accessed, all), F5 the mode. Files and folders only.
+    private void AskNewDate(List<(string Path, PSObject Item)> targets, bool tagged)
+    {
+        if (targets.Count == 0)
+        {
+            _status = tagged ? "Ctrl+N changes the tagged items' dates: none are tagged" : "N changes an item's date: there is none here";
+            return;
+        }
+
+        if (targets.FirstOrDefault(t => t.Item.BaseObject is not FileSystemInfo) is { Path: { } other })
+        {
+            _status = $"N changes the dates of files and folders: {other} is not one";
+            return;
+        }
+
+        var items = targets.Select(t => (t.Path, Info: (FileSystemInfo)t.Item.BaseObject)).ToList();
+        var (kind, mode) = (TimestampKind.Written, TimestampMode.Set);
+        var subjectName = tagged ? TaggedSubject(items.Count) : items[0].Info.Name;
+        string Original() => ItemTimes.Of(items[0].Info, ItemTimes.Properties(kind) is { Count: > 0 } names ? names[0] : "LastWriteTime").ToString(ItemTimes.Format, CultureInfo.InvariantCulture);
+        string Subject() => $"{subjectName}   F4 {kind}   F5 {mode}   now: {Original()}";
+        PromptBar? prompt = null;
+        prompt = Ask(new ItemPrompt("NEW DATE", Subject(), "date:", line => SetDatesAsync(items, kind, mode, line))
+        {
+            Initial = Original(),
+            List = string.Empty, // not PowerShell's history: ZTW's own list for dates is not known yet
+        });
+        if (prompt is null)
+        {
+            return;
+        }
+
+        void Put(string text) => prompt.Editor.Replace(0, prompt.Editor.Text.Length, text);
+        prompt.Keys = ["{◄─┘} Set", "{Esc} Cancel", "{F2} Now", "{Tab} Original", "{F4} Which", "{F5} Set/Adjust" + (tagged ? "/Increment" : string.Empty), "+1y-5n  -3d+10se"];
+        prompt.Toggles = new Dictionary<KeyCode, Action>
+        {
+            [KeyCode.F2] = () => Put(DateTime.Now.ToString(ItemTimes.Format, CultureInfo.InvariantCulture)),
+            [KeyCode.Tab] = () => Put(Original()),
+            [KeyCode.F4] = () => { kind = (TimestampKind)(((int)kind + 1) % 4); prompt.Subject = Subject(); },
+            [KeyCode.F5] = () =>
+            {
+                mode = (TimestampMode)(((int)mode + 1) % (tagged ? 3 : 2));
+                Put(mode == TimestampMode.Set ? Original() : string.Empty);
+                prompt.Subject = Subject();
+            },
+        };
+    }
+
+    private async Task SetDatesAsync(List<(string Path, FileSystemInfo Info)> items, TimestampKind kind, TimestampMode mode, string line)
+    {
+        var names = ItemTimes.Properties(kind);
+        if (names.Count == 0)
+        {
+            _status = "new date: Linux cannot set the time an item was created";
+            return;
+        }
+
+        var changes = new List<ItemPropertyChange>();
+        if (mode == TimestampMode.Set)
+        {
+            foreach (var (path, info) in items)
+            {
+                foreach (var name in names)
+                {
+                    if (!ItemTimes.TryParseSet(line, ItemTimes.Of(info, name), out var value))
+                    {
+                        _status = $"new date: '{line}' is not a date and time ({ItemTimes.Format}, a date alone, or a time alone)";
+                        return;
+                    }
+
+                    changes.Add(new ItemPropertyChange(path, name, value));
+                }
+            }
+        }
+        else
+        {
+            if (!ItemTimes.TryParseOffset(line, out var offset))
+            {
+                _status = $"new date: '{line}' is not an offset (+1y-5n: d m y days months years, h n s hours minutes seconds, e even second)";
+                return;
+            }
+
+            foreach (var name in names)
+            {
+                DateTime? previous = null; // Increment: each item from the one before
+                foreach (var (path, info) in items)
+                {
+                    var from = mode == TimestampMode.Increment && previous is { } before ? before : ItemTimes.Of(info, name);
+                    var value = offset(from);
+                    changes.Add(new ItemPropertyChange(path, name, value));
+                    previous = value;
+                }
+            }
+        }
+
+        var drive = _active!;
+        var job = await new Operations(_session, _threadJobs, drive.Live).SetPropertiesAsync(changes);
+        Track(new ItemOperation(job, "New date", items.Count == 1 ? items[0].Info.Name : TaggedSubject(items.Count), line, items.Count), drive, destination: null);
+    }
+
+    // A, Ctrl+A, Alt+A (spec 02 P-ATTR): Windows' R A S H as a change
+    // string (+A-R); Linux's and macOS's mode, octal or chmod's symbols. Alt+A
+    // on a folder: F4 also its logged subfolders. Files and folders only.
+    private void AskAttributes(List<(string Path, PSObject Item)> targets, bool tagged, TreeNode? folder)
+    {
+        if (targets.Count == 0)
+        {
+            _status = tagged ? "Ctrl+A changes the tagged items' attributes: none are tagged" : "A changes an item's attributes: there is none here";
+            return;
+        }
+
+        if (targets.FirstOrDefault(t => t.Item.BaseObject is not FileSystemInfo) is { Path: { } other })
+        {
+            _status = $"A changes the attributes of files and folders: {other} is not one";
+            return;
+        }
+
+        var items = targets.Select(t => (t.Path, Info: (FileSystemInfo)t.Item.BaseObject)).ToList();
+        var below = false;
+        var name = tagged ? TaggedSubject(items.Count) : items[0].Info.Name;
+        string Now() => OperatingSystem.IsWindows() ? ItemAttributes.Show(items[0].Info.Attributes) : ItemAttributes.ShowMode(items[0].Info.UnixFileMode);
+        string Subject() => $"{name}   now: {Now()}" + (folder is null ? string.Empty : $"   F4 logged subfolders too: {(below ? "yes" : "no")}");
+        var prompt = Ask(new ItemPrompt("ATTRIBUTES", Subject(), OperatingSystem.IsWindows() ? "change:" : "mode:", line => SetAttributesAsync(items, folder is not null && below ? folder : null, line))
+        {
+            List = string.Empty, // not PowerShell's history: ZTW's own list for attributes is not known yet
+        });
+        if (prompt is null)
+        {
+            return;
+        }
+
+        prompt.Keys = OperatingSystem.IsWindows()
+            ? ["{◄─┘} Change", "{Esc} Cancel", "+R -R read-only", "+A archive", "+S system", "+H hidden", .. folder is null ? (string[])[] : ["{F4} Subfolders too"]]
+            : ["{◄─┘} Change", "{Esc} Cancel", "0644  755", "u+x  go-w  a=r", .. folder is null ? (string[])[] : ["{F4} Subfolders too"]];
+        if (folder is not null)
+        {
+            prompt.Toggles = new Dictionary<KeyCode, Action> { [KeyCode.F4] = () => { below = !below; prompt.Subject = Subject(); } };
+        }
+    }
+
+    private async Task SetAttributesAsync(List<(string Path, FileSystemInfo Info)> items, TreeNode? withSubfolders, string line)
+    {
+        // Alt+A with F4: the folder's logged subfolders too (links left out, and what is below them).
+        if (withSubfolders is not null)
+        {
+            void Walk(TreeNode at)
+            {
+                foreach (var child in at.State == NodeState.Logged ? at.Children : [])
+                {
+                    if ((child.Item.Data as PSObject)?.BaseObject is DirectoryInfo { LinkTarget: null } sub)
+                    {
+                        items.Add((child.Item.Path, sub));
+                        Walk(child);
+                    }
+                }
+            }
+
+            Walk(withSubfolders);
+        }
+
+        var changes = new List<ItemPropertyChange>();
+        if (OperatingSystem.IsWindows())
+        {
+            if (!ItemAttributes.TryParseChange(line, out var add, out var remove))
+            {
+                _status = $"attributes: '{line}' is not a change (+R -H: R read-only, A archive, S system, H hidden)";
+                return;
+            }
+
+            changes.AddRange(items.Select(i => new ItemPropertyChange(i.Path, "Attributes", ItemAttributes.Apply(i.Info.Attributes, add, remove))));
+        }
+        else
+        {
+            foreach (var (path, info) in items)
+            {
+                if (!ItemAttributes.TryParseMode(line, info.UnixFileMode, out var mode, out var why))
+                {
+                    _status = "attributes: " + why;
+                    return;
+                }
+
+                changes.Add(new ItemPropertyChange(path, "UnixFileMode", mode));
+            }
+        }
+
+        var drive = _active!;
+        var job = await new Operations(_session, _threadJobs, drive.Live).SetPropertiesAsync(changes);
+        Track(new ItemOperation(job, "Attributes", items.Count == 1 ? items[0].Info.Name : $"{items.Count:N0} items", line, items.Count), drive, destination: null);
     }
 
     // M in the tree (spec DN-11): a folder in the cursor's folder. \ or /
