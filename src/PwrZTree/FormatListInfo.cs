@@ -118,7 +118,37 @@ public sealed class FormatListInfo : ItemInfo
                 _lines.Add(new InfoLine(label, ex.Message) { ValueStyle = ErrorStyle });
             }
         }
+
+        if (fileSystem && !OperatingSystem.IsWindows())
+        {
+            ShowUnixPermissions(item);
+        }
     }
+
+    // On Linux and macOS a file's Mode keeps Windows' flags (-----, ---h-):
+    // its permissions are UnixMode (-rw-r--r--), with its owner, as pwsh's own
+    // table view there shows them.
+    private void ShowUnixPermissions(PSObject item)
+    {
+        var mode = _lines.FindIndex(l => l.Label == "Mode");
+        var unixMode = ValueOf(item, "UnixMode");
+        if (mode >= 0 && unixMode is not null)
+        {
+            _lines[mode] = new InfoLine("Mode", unixMode);
+        }
+
+        var at = mode >= 0 ? mode + 1 : _lines.Count;
+        foreach (var name in new[] { "User", "Group" })
+        {
+            if (ValueOf(item, name) is { } owner && !_lines.Any(l => l.Label == name))
+            {
+                _lines.Insert(at++, new InfoLine(name, owner));
+            }
+        }
+    }
+
+    private static string? ValueOf(PSObject item, string name) =>
+        item.Properties[name]?.Value is { } value ? LanguagePrimitives.ConvertTo<string>(value) : null;
 
 
     /// <inheritdoc/>

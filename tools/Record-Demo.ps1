@@ -79,7 +79,7 @@ Copy-Item $PlayFile (Join-Path $stage 'demo.play')
 # is no /run/user/<uid>, where .NET's named mutexes live: a folder of its own.
 `$env:XDG_RUNTIME_DIR = (New-Item -ItemType Directory "/tmp/pwrztree-demo-run-`$PID" -Force).FullName
 `$global:PwrZTreeHistoryPath = "/tmp/pwrztree-demo-`$PID.HST"
-& '$linuxStage/Show-LiveTree.ps1' -Bin '$linuxStage/module' -Sandbox "/tmp/pwrztree-demo-`$PID" -NoConsoleProfile -PlayFile '$linuxStage/demo.play'
+& '$linuxStage/Show-LiveTree.ps1' -Bin '$linuxStage/module' -Sandbox "/tmp/pwrztree-demo-`$PID" -NoConsoleProfile -NoRepositories -PlayFile '$linuxStage/demo.play'
 "@ | Set-Content (Join-Path $stage 'linux.ps1')
 $signals = New-Item -ItemType Directory (Join-Path $work 'signals')   # the play's 'signal' steps (resize the window)
 $launch = Join-Path $work 'launch.ps1'
@@ -146,7 +146,7 @@ Set-ItemProperty '$demoKey\Editor\Settings' -Name WordWrap -Value 1 -Type DWord
 Set-ItemProperty '$demoKey\Plugins\Git' -Name Enabled -Value 1 -Type DWord
 Set-ItemProperty '$demoKey\Theme' -Name Name -Value 'XTreeGold'
 New-PSDrive -Name Reg -PSProvider Registry -Root '$demoKey' -Scope Global | Out-Null
-try { & '$(Join-Path $PSScriptRoot 'Show-LiveTree.ps1')' -Bin '$Bin' -Sandbox '$sandbox' -NoConsoleProfile -Bulk $Bulk -PlayFile '$((Resolve-Path $PlayFile).Path)' -PlaySignals '$signals' }
+try { & '$(Join-Path $PSScriptRoot 'Show-LiveTree.ps1')' -Bin '$Bin' -Sandbox '$sandbox' -NoConsoleProfile -NoRepositories -Bulk $Bulk -PlayFile '$((Resolve-Path $PlayFile).Path)' -PlaySignals '$signals' }
 finally { Remove-PSDrive Reg -ErrorAction SilentlyContinue; Remove-Item '$demoKey' -Recurse -Force }
 "@ | Set-Content $inner
 

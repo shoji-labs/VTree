@@ -52,6 +52,32 @@ public class ThemeTests
     }
 
     [Fact]
+    public void A_state_is_a_label_with_text_that_reads_on_its_colour()
+    {
+        var running = Theme.Label(Style.Colors(Color.BrightCyan));
+        var failed = Theme.Label(Style.Colors(Color.FromRgb(0x80, 0, 0)));
+
+        Assert.Equal(Color.BrightCyan, running.Background);
+        Assert.Equal(Color.FromRgb(0, 0, 0), running.Foreground);          // black on a light colour
+        Assert.Equal(Color.FromRgb(0xFF, 0xFF, 0xFF), failed.Foreground);  // white on a dark one
+    }
+
+    [Fact]
+    public void A_narrow_window_keeps_its_title_and_drops_its_status()
+    {
+        const int narrow = 24;
+        const string title = "Demo:\\src\\alpha", status = "1/61 · n 1500 1/1500";
+        var screen = new Screen(Height, narrow, new UiThread());
+        screen.Add(new Window(new Element(), title) { Status = status, Bounds = new Rect(0, 0, Height, narrow) });
+        var surface = new Surface(Height, narrow);
+
+        screen.Render(surface);
+
+        Assert.Contains(title, surface.RowText(0), StringComparison.Ordinal);
+        Assert.DoesNotContain("1500", surface.RowText(0), StringComparison.Ordinal);
+    }
+
+    [Fact]
     public void Windows_chrome_puts_the_title_left_and_minimise_full_screen_close_on_the_right()
     {
         var screen = new Screen(Height, Width, new UiThread()) { Theme = Theme.Ansi with { Chrome = WindowChrome.Windows } };

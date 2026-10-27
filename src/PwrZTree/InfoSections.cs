@@ -147,10 +147,9 @@ public sealed class InfoSections
 
             if (psDrive is not null)
             {
-                var label = string.IsNullOrEmpty(psDrive.Description) ? provider.Name : psDrive.Description;
                 var name = SessionMode.DriveLabel(psDrive); // "C:" before its label, as ZTW ("C:OSDisk"); "/ " on Unix
-                drive.Add(InfoLine.Text($"{(isFileSystem ? "DISK" : "DRIVE")} {name}{(name.EndsWith(':') ? "" : " ")}{label}"));
-                if (PSObject.AsPSObject(psDrive).Properties["Free"]?.Value is { } free)
+                drive.Add(InfoLine.Text($"{(isFileSystem ? "DISK" : "DRIVE")} {name}{(name.EndsWith(':') ? "" : " ")}{DriveLabelOf(psDrive, provider, isFileSystem)}"));
+                if (FreeBytes(psDrive) is { } free)
                 {
                     drive.Add(InfoLine.Text("   Available"));
                     drive.Add(new InfoLine(string.Empty, ItemInfo.Text(free, "N0")));
@@ -174,6 +173,20 @@ public sealed class InfoSections
 
         return (drive, new InfoLine(path) { Kind = InfoLineKind.Text, IsPath = true, Link = link }, info);
     }
+
+    // After the drive's name: a disk's volume label (its Description), as ZTW
+    // shows "C:OSDisk"; else the provider. Other drives' descriptions are
+    // sentences ("Drive that contains a view of the environment ...").
+    private static string DriveLabelOf(PSDriveInfo drive, ProviderInfo provider, bool isFileSystem) =>
+        isFileSystem && !string.IsNullOrEmpty(drive.Description) ? drive.Description : provider.Name;
+
+    // The drive's free space when it has one (a number): the registry's and
+    // Env:'s Free is empty, and "Available" with nothing under it is noise.
+    private static object? FreeBytes(PSDriveInfo drive) =>
+        PSObject.AsPSObject(drive).Properties["Free"]?.Value is { } free && IsNumber(free) ? free : null;
+
+    private static bool IsNumber(object value) =>
+        PSObject.AsPSObject(value).BaseObject is long or ulong or int or uint or double or decimal;
 
     private static int Count(TreeNode node, Func<TreeNode, bool> predicate)
     {

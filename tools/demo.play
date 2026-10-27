@@ -22,8 +22,7 @@ Alt+F*2
 wait 2
 
 # The viewer: JSON as a tree, CSV as a grid, a big log searched.
-Home
-Down*11
+select people.json
 say V views anything: JSON as a tree
 v
 expect VIEW
@@ -34,7 +33,7 @@ Right
 Down*3
 wait 2
 Escape
-Up*2
+select people.csv
 say CSV as a spreadsheet, the header fixed
 v
 expect VIEW
@@ -43,7 +42,7 @@ Right*3
 Down*8
 wait 2
 Escape
-Up*5
+select build.log
 say Text and hex at any size: 200,000 lines, searched
 v
 expect VIEW

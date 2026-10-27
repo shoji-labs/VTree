@@ -821,6 +821,22 @@ Module: `InfoSections` composes the panel for the cursor.
   holds shorter forms (`2026-10-15 23:50:35`, `… 23:50`, the date alone);
   the panel uses the longest that fits beside the label or below it, and
   never wraps it. Other long values wrap at words (at most 3 rows).
+- **Bugs found by watching the demo** (2026-10-26, user: "please watch the
+  videos or screenshots"):
+  - On Linux and macOS a file's `Mode` keeps Windows' flags (`-----`):
+    the file list's attributes and the panel's Mode show `UnixMode`
+    (`-rw-r--r--`) there, with User and Group after it, as pwsh's own
+    table view does.
+  - The drive line names a disk by its volume label (its Description), any
+    other drive by its provider (`Env:Environment`, not "Drive that
+    contains…"); "Available" only when the drive has free space (a number).
+  - A wrapped value counts its padding as one space and breaks after a
+    path's separator, not inside a name.
+  - Details' name column is as wide as the longest name listed, so the
+    fields stay beside the names in a wide window.
+  - A window's state on its title bar is a label (`Theme.Label`: the
+    state's colour behind black or white text); a narrow window drops its
+    status before its title.
 - **Long paths** (`PathText.Compact`): keep the name, then its nearest
   parents, then the root (`X:\`, `HKCU:\`, `/`, `\\server\share\`), then
   the first folders; one `…` for the rest; a name too long alone is cut in
@@ -2330,11 +2346,15 @@ be its own process in pwsh", like the Pwsh MCP server).
   light and bar, and the title bar's right side says it in its colour
   (`Window.StatusStyle`): `62%` cyan, `working`, `done` green at 100,
   `failed` red, `warning` yellow. `docs/design/console-title-progress.png`.
-- **The command menu collapses when the Directory window does not have
-  the focus** (user: "it does nothing but steal precious real state"):
-  computed each frame; shown for the tree, the files, or a focus outside
-  every window (a context menu); an item prompt (`PromptBar`) uses the
-  footer whatever has the focus. `docs/design/command-bar-collapsed.png`.
+- **The command menu always shows, with the commands of what has the
+  focus** (user, 2026-10-26: "the commandbar disappears when eXecute runs",
+  a bug). It first collapsed when the Directory window lacked the focus
+  (user, earlier: a menu of tree commands there "does nothing but steal
+  precious real state"); now a console's focus shows the console's own
+  keys (F12 and its letters, Esc on an empty line, `exit`, Alt+z), so it is
+  never wasted and the screen keeps its bottom line. Only the console
+  host's own screen (no takeover) hides it. An item prompt (`PromptBar`)
+  uses the footer whatever has the focus.
 - Not yet: Unix in the module (.NET's `Console` on Unix reads a duplicate
   of fd 0 made at first use, so PSReadLine would read the real terminal:
   needs its own refresh), Ctrl-C on Unix (no controlling terminal, so no

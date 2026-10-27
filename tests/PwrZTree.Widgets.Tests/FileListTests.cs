@@ -118,6 +118,23 @@ public class FileListTests
     }
 
     [Fact]
+    public void Details_keeps_the_extension_and_size_beside_the_longest_name_in_a_wide_window()
+    {
+        const int wide = 160;
+        const string longest = "release-notes";
+        var (_, view, s, screen) = Make(3, wide, File(longest + ".md", 1563, ".a.."), File("a.txt", 7, ".a.."));
+        view.Format = FileListFormat.Details;
+
+        screen.Render(s);
+
+        var extensionColumn = 1 + longest.Length;               // the gutter, then the longest name
+        string[] rows = [Row(s, 0), Row(s, 1)];                  // sorted by name: a.txt first
+        Assert.Equal(extensionColumn, rows.Single(r => r.Contains(".md", StringComparison.Ordinal)).IndexOf(".md", StringComparison.Ordinal));
+        Assert.Equal(extensionColumn, rows.Single(r => r.Contains(".txt", StringComparison.Ordinal)).IndexOf(".txt", StringComparison.Ordinal));
+        Assert.All(rows, r => Assert.True(r.Length < wide / 2, "the fields stay together, not spread over the window"));
+    }
+
+    [Fact]
     public void Long_name_keeps_the_extension_on_the_name_and_cycling_returns_to_name()
     {
         var (_, view, s, screen) = Make(2, 40, File("deploy.ps1"));

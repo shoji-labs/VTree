@@ -18,7 +18,7 @@ wait 2
 
 # Unix permissions replace Windows' attributes.
 say A changes the mode: octal, or chmod's symbols
-Down*2
+select app.config
 a
 expect mode:
 wait 1.5

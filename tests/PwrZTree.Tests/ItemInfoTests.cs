@@ -38,9 +38,14 @@ public sealed class ItemInfoTests : IDisposable
 
         Assert.IsType<FormatListInfo>(info);
 
-        Assert.Equal(["Name", "CreationTime", "LastWriteTime", "LastAccessTime", "Mode", "LinkType", "Target"], info.Lines.Select(l => l.Label));
+        string[] owner = OperatingSystem.IsWindows() ? [] : ["User", "Group"];   // on Linux and macOS, after Mode
+        Assert.Equal(["Name", "CreationTime", "LastWriteTime", "LastAccessTime", "Mode", .. owner, "LinkType", "Target"], info.Lines.Select(l => l.Label));
         Assert.Equal("sub", LineOf(info, "Name").Value);
         Assert.StartsWith("d", LineOf(info, "Mode").Value, StringComparison.Ordinal);
+        if (!OperatingSystem.IsWindows())
+        {
+            Assert.Matches("^d[r-][w-][x-]", LineOf(info, "Mode").Value);   // UnixMode (drwxr-xr-x), not Windows' flags
+        }
         return Task.CompletedTask;
     });
 
@@ -180,5 +185,20 @@ public sealed class ItemInfoTests : IDisposable
         Assert.Contains(lines, l => l.Label == "Folders" && l.Value == "1");   // the root; sub is not logged yet
         Assert.DoesNotContain(lines, l => l.Kind == InfoLineKind.Heading && l.Label.Contains("Info", StringComparison.Ordinal)); // no type names
         Assert.Contains(lines, l => l.Label == "CreationTime");
+    });
+
+    [Fact]
+    public Task A_drive_without_free_space_says_its_provider_and_no_Available() => _engine.OnUiThreadAsync(async () =>
+    {
+        const string env = "Env:\\";
+        var source = new ProviderTreeSource(_engine.Session, new ProviderSpace());
+        var model = new TreeModel(source, source.ItemFor(env));
+        await model.LogAsync(model.Root);
+        var sections = new InfoSections(_engine.Session);
+
+        var lines = sections.For(model.Root, model);
+
+        Assert.Contains(lines, l => l.Label == "DRIVE Env:Environment");          // not its description, a sentence
+        Assert.DoesNotContain(lines, l => l.Label.Contains("Available", StringComparison.Ordinal));
     });
 }

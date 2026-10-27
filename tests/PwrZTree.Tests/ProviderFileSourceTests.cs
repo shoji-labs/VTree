@@ -38,6 +38,10 @@ public sealed class ProviderFileSourceTests : IDisposable
         Assert.Equal(5, b.Length);
         Assert.NotNull(b.Modified);
         Assert.False(string.IsNullOrEmpty(b.Attributes));                        // PowerShell's Mode
+        if (!OperatingSystem.IsWindows())
+        {
+            Assert.Matches("^-[r-][w-][x-]", b.Attributes);                      // UnixMode there, not Windows' flags (-----)
+        }
         Assert.IsType<FileInfo>(Assert.IsType<PSObject>(b.Data).BaseObject);
         Assert.Equal(6, model.Bytes);
     });

@@ -13,7 +13,8 @@ namespace PwrZTree;
 public sealed class ProviderFileSource : IFileSource
 {
     // For each item: the object, its drive-qualified path, and PowerShell's
-    // Mode text (an ETS member, so it is read here, in a runspace).
+    // Mode text, UnixMode on Linux and macOS (ETS members, so they are read
+    // here, in a runspace).
     // A registry value's PSPath (its identity in $Tagged) is its key's plus
     // its name, as PowerShell's paths would address a subkey of that name:
     // the file window lists values only, so the two never meet there.
@@ -41,7 +42,8 @@ public sealed class ProviderFileSource : IFileSource
                 $name = if ($child.PSChildName) { $child.PSChildName } else { $child.Name }
                 $child
                 $ExecutionContext.SessionState.Path.Combine($Path, $name)
-                $child.Mode
+                # On Linux and macOS, Mode keeps Windows' flags (-----); the permissions are UnixMode (-rw-r--r--).
+                if ($IsWindows) { $child.Mode } else { $child.UnixMode }
             }
         }
         """;

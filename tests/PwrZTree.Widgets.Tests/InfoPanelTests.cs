@@ -16,6 +16,22 @@ public class InfoPanelTests
     }
 
     [Fact]
+    public void A_wrapped_value_breaks_after_a_path_separator_and_its_padding_counts_as_one_space()
+    {
+        var panel = new InfoPanel
+        {
+            Bounds = new Rect(0, 0, 6, 20),
+            Lines = [new("Info", @"File:        C:\Users\Public\Demo\sandbox\a.txt")],
+        };
+
+        var s = Render(panel, 7);
+
+        // 18 cells inside the frame: "File: C:\Users\" then "Public\Demo\" (not "Pub|lic").
+        Assert.Equal("│   File: C:\\Users\\│", s.RowText(2)[..20]);
+        Assert.Equal("│      Public\\Demo\\│", s.RowText(3)[..20]);
+    }
+
+    [Fact]
     public void Values_are_right_aligned_go_below_when_long_and_stay_inside_the_frame()
     {
         var panel = new InfoPanel

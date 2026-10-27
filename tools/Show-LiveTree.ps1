@@ -69,7 +69,10 @@ param(
     # 'wait seconds', 'say caption'); for tools\Record-Demo.ps1.
     [string]$PlayFile,
     # With -PlayFile: the folder where its 'signal' steps write files for the recorder.
-    [string]$PlaySignals
+    [string]$PlaySignals,
+    # No git repositories in the sandbox (they are there for prompt decorations; without
+    # a profile there are none, and their .git folders only fill the tree).
+    [switch]$NoRepositories
 )
 
 Write-Verbose "Creating the sandbox at '$Sandbox'."
@@ -108,7 +111,10 @@ if (Get-Command New-SqliteDatabase -ErrorAction SilentlyContinue) {
     New-SqliteDatabase -Path (Join-Path $alpha 'people.db') -InitialSql "CREATE TABLE people (id INTEGER PRIMARY KEY, name TEXT, city TEXT); INSERT INTO people VALUES $rows;" | Out-Null
 }
 # Two repositories, so the prompt has something to show: alpha with changes, beta clean.
-if (Get-Command git -CommandType Application -ErrorAction SilentlyContinue) {
+if ($NoRepositories) {
+    Write-Verbose 'No repositories in the sandbox (-NoRepositories).'
+}
+elseif (Get-Command git -CommandType Application -ErrorAction SilentlyContinue) {
     foreach ($repo in @{ Path = 'src\alpha'; Branch = 'main'; Dirty = $true }, @{ Path = 'src\beta'; Branch = 'feature/live'; Dirty = $false }) {
         $dir = Join-Path $Sandbox $repo.Path
         Write-Verbose "git init '$dir' on $($repo.Branch)."

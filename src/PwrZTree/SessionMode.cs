@@ -574,6 +574,18 @@ public sealed class SessionMode : IDisposable
         return false;
     }
 
+    // PlayScript's select: the file window's cursor to the item of that name.
+    private bool SelectItem(string name)
+    {
+        var index = _files.Entries.ToList().FindIndex(e => e.Name.Equals(name, PathComparison));
+        if (index >= 0)
+        {
+            _fileView.MoveTo(index);
+        }
+
+        return index >= 0;
+    }
+
     // PlayScript's drag: press on the border before the target, move it cells
     // along the split, a few cells at a time, release: the user's own gesture.
     private async Task<bool> DragAsync(string target, int cells)
@@ -662,6 +674,13 @@ public sealed class SessionMode : IDisposable
             if (step.Signal is { } signal && _options.PlaySignals is { } folder)
             {
                 await File.WriteAllTextAsync(Path.Combine(folder, signal.Name), signal.Text, _stop.Token);
+            }
+
+            if (step.Select is { } name && !await _ui.InvokeAsync(() => SelectItem(name)))
+            {
+                PlayFailure = $"play stopped: no item '{name}' in the file window";
+                _ui.Post(_ui.Exit);
+                return;
             }
 
             if (step.Drag is { } drag && !await DragAsync(drag.Target, drag.Cells))
@@ -1378,6 +1397,10 @@ public sealed class SessionMode : IDisposable
     }
 
     private bool IsViewing => _viewWindow is { } window && window.IsFocusWithin;
+
+    // Whether a console window (eXecute's, or E's editor) has the keyboard.
+    private bool ConsoleHasFocus() =>
+        _drives.SelectMany(d => d.Consoles).Any(c => c.Window?.IsFocusWithin is true) || _editWindow?.IsFocusWithin is true;
 
     // V: the viewer (CLAUDE.md, "The viewer"), full screen: any size, any
     // provider. Its search and go-to prompts use PowerShell's history (rule 5).
@@ -4230,18 +4253,6 @@ public sealed class SessionMode : IDisposable
         }
     }
 
-    private static bool InWindow(Element element)
-    {
-        for (var at = element.Parent; at is not null; at = at.Parent)
-        {
-            if (at is Window)
-            {
-                return true;
-            }
-        }
-
-        return element is Window;
-    }
 
     // An operation's line in the colours of its state, as OSC 9;4 and the taskbar show it.
     private Style StatusStyle(ItemOperation operation) => Theme.On(operation.State switch
@@ -4318,7 +4329,14 @@ public sealed class SessionMode : IDisposable
         }
         Style? statusStyle = _statusOperation is { } described && _status == described.Describe() ? StatusStyle(described) : null;
         var message = (active.Live.IsBusy && statusStyle is null ? "working · " : "") + _status;
-        _menu.Lines = _expanded
+        _menu.Lines = ConsoleHasFocus()
+            ?
+            [
+                new("CONSOLE", ["{F12} Window:", "{m} Minimise", "{z} Maximise", "{f} Full screen", "{k} Kill", "{Esc} Leave"]),
+                new("COMMANDS", ["{Esc} Tree (on an empty line)", "{exit} Close", "{Alt+z} Leave PwrZTree"]),
+                message.Length > 0 ? CommandLine.Message(message, statusStyle) : new("", ["{↑↓} History", "{Tab} Complete"]),
+            ]
+            : _expanded
             ?
             [
                 new("FILE", ["&Copy", "&Edit", "&Move", "&Open", "cli&Pboard", "&Rename", "&View", "e&Xecute", "&Quit"]),
@@ -4333,14 +4351,14 @@ public sealed class SessionMode : IDisposable
             ];
         (_viewer as ViewerView)?.Model.FollowGrowth(); // text still growing shows as it comes
 
-        // The command menu is the Directory window's (user: when the tree does
-        // not have the focus "the command bar should collapse, it does nothing
-        // but steal precious real state"): shown while the tree or the files
-        // have the focus, or nothing in a window does (a context menu open);
-        // collapsed for a console, the viewer, Info. An item prompt uses its
-        // place whatever has the focus.
-        var focused = _screen.Focus.Focused;
-        _menu.IsVisible = !_consoleHasScreen && (_treeWindow.IsFocusWithin || focused is null || !InWindow(focused));
+        // The command menu stays, as ZTW's does, and shows the commands of what
+        // has the focus: a console's own keys while one has it (user,
+        // 2026-10-26: "the commandbar disappears when eXecute runs", a bug;
+        // it had collapsed there since a menu of tree commands "does nothing
+        // but steal precious real state"). Only a console that needs the
+        // bottom rows for itself (the console host's own screen, without the
+        // pseudo console takeover) hides it. An item prompt uses its place.
+        _menu.IsVisible = !_consoleHasScreen;
         // Layout, then rendering: the tiles are decided (a console below, or
         // beside on a wide screen), the tree is measured and arranged (a pane
         // whose window moved or resized follows it there, its program resized

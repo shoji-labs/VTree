@@ -237,6 +237,7 @@ public sealed class FileListView : Element
             return;
         }
 
+        _longestStem = Model.Entries.Max(e => TextCells.Width(e.Stem));
         var width = EntryWidth;
         for (var col = 0; col < Columns; col++)
         {
@@ -287,7 +288,7 @@ public sealed class FileListView : Element
         {
             FileListFormat.Name => 18,
             FileListFormat.NameSize => 23,
-            _ => Math.Max(8, room - extension - tail),
+            _ => DetailsNameWidth(room - extension - tail),
         };
         canvas.Write(row, x, TextCells.Truncate(entry.Stem, Math.Min(nameWidth, room)), style, link);
         if (entry.Extension.Length > 0 && room > nameWidth)
@@ -321,6 +322,15 @@ public sealed class FileListView : Element
             Write(canvas, row, at + 1 + 10 + 1 + 11 - time.Length, end, time, style);
         }
     }
+
+    private int _longestStem; // measured once a frame (Render)
+
+    // Details' name column: as wide as the longest name listed, so the
+    // extension, size and date stay beside the names (not at the far edge of
+    // a wide window); at least 8 cells, at most what is left.
+    private int DetailsNameWidth(int available) => Math.Clamp(_longestStem, MinimumNameWidth, Math.Max(MinimumNameWidth, available));
+
+    private const int MinimumNameWidth = 8;
 
     // Writes only what fits before `end`.
     private static void Write(Canvas canvas, int row, int column, int end, string text, Style style)

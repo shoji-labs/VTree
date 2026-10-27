@@ -274,11 +274,13 @@ public sealed class InfoPanel : Element
     }
 
     // Splits text into pieces of at most `cells` cells, at most `rows` of
-    // them; the last is cut with … when text remains.
+    // them; the last is cut with … when text remains. Runs of spaces (a
+    // formatted value's padding) count as one; a line breaks at a space, or
+    // after a path's separator, rather than inside a word or a name.
     private static List<string> Wrap(string text, int cells, int rows)
     {
         var pieces = new List<string>();
-        var rest = text.TrimStart();
+        var rest = SpacesCollapsed(text).TrimStart();
         while (rest.Length > 0 && pieces.Count < rows)
         {
             if (pieces.Count == rows - 1 || TextCells.Width(rest) <= cells)
@@ -288,11 +290,10 @@ public sealed class InfoPanel : Element
             }
 
             var piece = TextCells.Truncate(rest, cells, string.Empty);
-            var space = piece.LastIndexOf(' ');
             var cutsWord = piece.Length < rest.Length && rest[piece.Length] != ' ';
-            if (cutsWord && space > cells / 2)
+            if (cutsWord && BreakIn(piece) is var at && at > cells / 2)
             {
-                piece = piece[..space]; // break at a word when one is near the end
+                piece = piece[..at]; // break at a word or a separator near the end
             }
 
             pieces.Add(piece);
@@ -301,6 +302,13 @@ public sealed class InfoPanel : Element
 
         return pieces;
     }
+
+    // Where a piece may end: before its last space, or after its last path separator.
+    private static int BreakIn(string piece) =>
+        Math.Max(piece.LastIndexOf(' '), piece.LastIndexOfAny(['\\', '/']) + 1);
+
+    private static string SpacesCollapsed(string text) =>
+        System.Text.RegularExpressions.Regex.Replace(text, " {2,}", " ");
 
     // Values come from arbitrary objects: line breaks and tabs become spaces.
     private static string Printable(string text) =>

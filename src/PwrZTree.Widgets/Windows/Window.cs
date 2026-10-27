@@ -188,7 +188,7 @@ public sealed class Window : Element
         Light(canvas, MinimiseColumn, active ? Lights.Minimise : InactiveLight, bar);
         Light(canvas, FullScreenColumn, active ? Lights.FullScreen : InactiveLight, bar);
 
-        var status = Status.Length > 0 ? " " + Status + " " : string.Empty;
+        var status = StatusThatFits(canvas.Width - FullScreenColumn - 3);
         var room = canvas.Width - FullScreenColumn - 3 - TextCells.Width(status);
         if (room > 2)
         {
@@ -215,8 +215,8 @@ public sealed class Window : Element
             canvas.Write(0, width - WindowsCloseFromRight, "×", bar);
         }
 
-        var status = Status.Length > 0 ? Status + " " : string.Empty;
         var buttons = width - WindowsMinimiseFromRight - 1;
+        var status = StatusThatFits(buttons - 2);
         if (status.Length > 0 && buttons - TextCells.Width(status) > 1)
         {
             canvas.Write(0, buttons - TextCells.Width(status), status, StatusOn(bar));
@@ -229,8 +229,18 @@ public sealed class Window : Element
         }
     }
 
-    // The status in its state's colour, on the title bar's background.
-    private Style StatusOn(Style bar) => StatusStyle is { } state ? Theme.On(state, bar) : bar;
+    // The status as a label in its state's colour (readable on any bar), else in the bar's.
+    private Style StatusOn(Style bar) => StatusStyle is { } state ? Theme.Label(state) : bar;
+
+    // The status, unless the title would not fit beside it: a narrow window keeps its title.
+    private string StatusThatFits(int room)
+    {
+        var status = Status.Length > 0 ? " " + Status + " " : string.Empty;
+        var titleNeeds = Math.Min(TextCells.Width(Title), MinimumTitleCells);
+        return room - TextCells.Width(status) >= titleNeeds ? status : string.Empty;
+    }
+
+    private const int MinimumTitleCells = 12;
 
     private static void Light(Canvas canvas, int column, Color color, Style bar) =>
         canvas.Write(0, column, "●", new Style { Foreground = color, Background = bar.Background });

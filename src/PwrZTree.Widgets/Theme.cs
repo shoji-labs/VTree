@@ -143,4 +143,30 @@ public sealed record Theme
 
     /// <summary><paramref name="style"/>'s foreground on <paramref name="over"/>'s background (a mark drawn on a role's background).</summary>
     public static Style On(Style style, Style over) => style with { Background = over.Background };
+
+    /// <summary>
+    /// A state as a label: its colour as the background, black or white text
+    /// whichever reads better on it (a window's "working" on its title bar:
+    /// cyan text on a grey bar could not be read).
+    /// </summary>
+    public static Style Label(Style state)
+    {
+        var colour = state.Foreground ?? Color.White;
+        return new Style { Foreground = IsLight(colour) ? Color.FromRgb(0, 0, 0) : Color.FromRgb(0xFF, 0xFF, 0xFF), Background = colour };
+    }
+
+    // Light or dark by luminance: RGB as it is, the 16 by their usual (VGA) values.
+    private static bool IsLight(Color colour)
+    {
+        var (r, g, b) = colour.Kind == ColorKind.Rgb ? (colour.R, colour.G, colour.B) : Vga(colour.Index);
+        return (0.299 * r) + (0.587 * g) + (0.114 * b) > 140;
+    }
+
+    private static (byte R, byte G, byte B) Vga(int index) => index switch
+    {
+        0 => (0x00, 0x00, 0x00), 1 => (0xAA, 0x00, 0x00), 2 => (0x00, 0xAA, 0x00), 3 => (0xAA, 0x55, 0x00),
+        4 => (0x00, 0x00, 0xAA), 5 => (0xAA, 0x00, 0xAA), 6 => (0x00, 0xAA, 0xAA), 7 => (0xAA, 0xAA, 0xAA),
+        8 => (0x55, 0x55, 0x55), 9 => (0xFF, 0x55, 0x55), 10 => (0x55, 0xFF, 0x55), 11 => (0xFF, 0xFF, 0x55),
+        12 => (0x55, 0x55, 0xFF), 13 => (0xFF, 0x55, 0xFF), 14 => (0x55, 0xFF, 0xFF), _ => (0xFF, 0xFF, 0xFF),
+    };
 }
