@@ -87,7 +87,11 @@ terminal's indicator.
 - [ ] Treespec (`\`), spell search (spec 01 §1.3.3, §1.3.4).
 - [ ] Keyboard switching between windows, and resizing borders by keyboard.
 - [ ] Avail (`A`): the drives' free space.
-- [ ] Decide `P` (Print): `Out-Printer` does not exist in pwsh 7.
+- [x] `P` replaces Print: the tagged items on the clipboard as files, to
+      paste in Explorer or Finder (paths as text over SSH).
+- [ ] A demo for the README (when the repository is public): an animated
+      GIF of the main features, recorded by a script so it can be made
+      again after changes.
 - [ ] Help for `Get-Help` at a prompt: cmdlet help and about topics. F1
       stays the window's key list (user, 2026-10-26).
 

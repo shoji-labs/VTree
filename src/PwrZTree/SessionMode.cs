@@ -1525,6 +1525,21 @@ public sealed class SessionMode : IDisposable
             return true;
         }
 
+        // P (ZTW's Print, replaced): the tagged items, else the item under the
+        // cursor, on the clipboard, so a paste in Explorer or Finder copies them.
+        if (key.Key == KeyCode.Character && char.ToLowerInvariant(key.Character) == 'p' && !alt && !control)
+        {
+            List<PSObject> items = _tags.Count > 0 ? [.. _tags]
+                : _expanded ? _fileView.Current is { Data: PSObject entry } ? [entry] : []
+                : View.Cursor.Item.Data is PSObject folder ? [folder] : [];
+            if (items.Count > 0)
+            {
+                Guarded("Clipboard", () => PutOnClipboardAsync(items, tagged: _tags.Count > 0));
+            }
+
+            return true;
+        }
+
         // Alt+M: move the tagged items (ZTW's Ctrl-M is Enter on the wire).
         if (key.Key == KeyCode.Character && char.ToLowerInvariant(key.Character) == 'm' && alt && !control)
         {
@@ -1915,6 +1930,29 @@ public sealed class SessionMode : IDisposable
         var items = keys.Select(k => new MenuItem(k.What) { Detail = k.Key }).ToList();
         var at = _treeWindow.ScreenBounds;
         new ContextMenu(items).Show(_screen, at.Row + 1, at.Column + 2);
+    }
+
+    private async Task PutOnClipboardAsync(List<PSObject> items, bool tagged)
+    {
+        var what = tagged ? TaggedSubject(items.Count) : items.Count == 1 ? "1 item" : $"{items.Count} items";
+        var text = FileClipboard.Text(items);
+        var files = FileClipboard.Files(items);
+        if (await FileClipboard.PutAsync(files, text) == ClipboardPlace.Files)
+        {
+            var desktop = OperatingSystem.IsWindows() ? "Explorer" : OperatingSystem.IsMacOS() ? "Finder" : "the file manager";
+            var others = items.Count - files.Count;
+            _status = $"copied {what} to the clipboard: paste in {desktop} to copy them" + (others > 0 ? $" ({others} not files: left out)" : "");
+            return;
+        }
+
+        using (var tx = _term.BeginWrite())
+        {
+            tx.SetClipboard(text);
+        }
+
+        _status = $"copied the paths of {what} as text" + (FileClipboard.IsRemote
+            ? " (an SSH session: the files are on this machine, not on your desktop)"
+            : files.Count == 0 ? " (not files)" : " (no desktop clipboard here)");
     }
 
     private static string TaggedSubject(int count) =>
@@ -4002,13 +4040,13 @@ public sealed class SessionMode : IDisposable
         _menu.Lines = _expanded
             ?
             [
-                new("FILE", ["&Copy", "&Edit", "&Move", "&Open", "&Rename", "&View", "e&Xecute", "&Quit"]),
+                new("FILE", ["&Copy", "&Edit", "&Move", "&Open", "cli&Pboard", "&Rename", "&View", "e&Xecute", "&Quit"]),
                 new("COMMANDS", ["&Tag", "&Untag", "&Invert", "{Ctrl+C} Copy tagged", "{Alt+F} Format", "{F12} Window"]),
                 message.Length > 0 ? CommandLine.Message(message, statusStyle) : new("", ["{◄─┘} Tree", "{Esc} Tree"]),
             ]
             :
             [
-                new("TREE", ["&Log", "&Open", "&Rename", "&Tag", "&Untag", "e&Xecute", "&Quit"]),
+                new("TREE", ["&Log", "&Open", "cli&Pboard", "&Rename", "&Tag", "&Untag", "e&Xecute", "&Quit"]),
                 new("COMMANDS", ["{+} Log", "{*} Branch", "{-} Release", "{Ctrl+C} Copy tagged", "{Shift+F10} Menu"]),
                 message.Length > 0 ? CommandLine.Message(message, statusStyle) : new("", ["{◄─┘} File", "{Tab} Sibling", "{Esc} Quit"]),
             ];

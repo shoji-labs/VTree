@@ -271,7 +271,7 @@ Draft mapping, for review (Directory Window / File Window differ as in ZTW):
 | `M` | Make dir (dir window) / Move (file window) | `New-Item -ItemType Directory` / `Move-Item` |
 | `N` | New date | `Set-ItemProperty` (`LastWriteTime`) |
 | `O` | Open | `Invoke-Item` |
-| `P` | Print | none: `Out-Printer` does not exist in pwsh 7 (and 5.1 is unsupported). Drop, or rebind to something useful; undecided |
+| `P` | Print, replaced by the clipboard | `$Tagged` (else the item under the cursor) on the system clipboard as files, so a paste in Explorer or Finder copies them (see "P: the clipboard") |
 | `R` | Rename | `Rename-Item` |
 | `V` | View | `Get-Content` (through a viewer plug-in) |
 | `W` | sWitch | `Set-Location` |
@@ -1750,6 +1750,26 @@ so design taking this into consideration".
   - **Tested:** on Windows, and on Linux in WSL (`ItemTimesAndAttributesTests`,
     `OperationsTests.New_date_and_attributes_are_set_by_a_job`). These
     prompts have no history yet (ZTW's list codes for them are unknown).
+- **P: the clipboard (built 2026-10-26; replaces ZTW's Print).** User:
+  Print "is a MS-DOS era when screenshots or clipboard did not exist", and
+  P should put "all $Tagged in a way that allows a user to paste in
+  explorer or in finder".
+  - **Which items:** the tagged items, else the file window's item, else
+    the tree's folder.
+  - **On the clipboard as files** (`FileClipboard`): Windows, a
+    `DataObject` with the file list and the paths as text (WinForms through
+    a runspace on an STA thread of its own: the module stays one portable
+    assembly); macOS, `NSPasteboard` file URLs through `osascript -l
+    JavaScript`; Linux, `text/uri-list` through `wl-copy` or `xclip` when
+    installed. Paths are the real ones (`FullName`), not `Demo:\…`.
+  - **The exception to rule 3's "clipboard via OSC 52":** a list of files
+    lives only in the desktop's clipboard, and only a local session has
+    that desktop. Over SSH (`SSH_CONNECTION`, `SSH_TTY`), with no desktop
+    clipboard, or with no file system items, the paths go as text through
+    OSC 52, and the status line says which.
+  - **Tested:** Windows, live (14 tagged files pasted as files) and by a
+    read-back; `FileClipboardTests` covers what goes on it, never the real
+    clipboard. macOS and Linux untested.
 - Not built yet: copying a folder from the tree, the tree badge's
   percent for operations that only count items. Rename (R, Ctrl-R) and
   Copy/Move's "as:" are built (2026-10-26): see "The rename language".
