@@ -98,7 +98,7 @@ public class WindowTests
         var surface = new Surface(20, 60);
 
         screen.Render(surface);
-        Assert.Equal(window.InactiveLight, surface.StyleAt(0, 1).Foreground);
+        Assert.Equal(window.BarStyle.Foreground, surface.StyleAt(0, 1).Foreground);   // grey: the bar's own text colour
 
         screen.Focus.Focus(content);
         screen.Render(surface);

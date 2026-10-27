@@ -119,8 +119,8 @@ public sealed class Window : Element
     /// <summary>Close, minimise and full screen lights, active.</summary>
     public (Color Close, Color Minimise, Color FullScreen) Lights { get; set; } = (Color.BrightRed, Color.BrightYellow, Color.BrightGreen);
 
-    /// <summary>A light while another window is active.</summary>
-    public Color InactiveLight { get; set; } = Color.White;
+    /// <summary>A light while another window is active; null: the title bar's text colour.</summary>
+    public Color? InactiveLight { get; set; }
 
     /// <summary>A title bar button was clicked.</summary>
     public event EventHandler<WindowCommandEventArgs>? Command;
@@ -184,9 +184,9 @@ public sealed class Window : Element
             return;
         }
 
-        Light(canvas, CloseColumn, active ? Lights.Close : InactiveLight, bar);
-        Light(canvas, MinimiseColumn, active ? Lights.Minimise : InactiveLight, bar);
-        Light(canvas, FullScreenColumn, active ? Lights.FullScreen : InactiveLight, bar);
+        Light(canvas, CloseColumn, active ? Lights.Close : InactiveLight ?? bar.Foreground ?? Color.White, bar);
+        Light(canvas, MinimiseColumn, active ? Lights.Minimise : InactiveLight ?? bar.Foreground ?? Color.White, bar);
+        Light(canvas, FullScreenColumn, active ? Lights.FullScreen : InactiveLight ?? bar.Foreground ?? Color.White, bar);
 
         var status = StatusThatFits(canvas.Width - FullScreenColumn - 3);
         var room = canvas.Width - FullScreenColumn - 3 - TextCells.Width(status);

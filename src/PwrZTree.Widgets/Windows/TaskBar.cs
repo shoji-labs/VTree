@@ -90,8 +90,10 @@ public sealed class TaskBar : Element
 
     private Style? _dimStyle;
 
-    /// <summary>The light of a window or an idle entry.</summary>
-    public Color IdleLight { get; set; } = Color.White;
+    /// <summary>The light of a window or an idle entry: by default the bar's text colour (white vanished on a light bar).</summary>
+    public Color IdleLight { get => _idleLight ?? BarStyle.Foreground ?? Color.White; set => _idleLight = value; }
+
+    private Color? _idleLight;
 
     /// <summary>The light of running work.</summary>
     public Color RunningLight { get; set; } = Color.BrightCyan;
