@@ -54,33 +54,47 @@ live tree, with its progress on the status line, the taskbar and the
 terminal's indicator.
 
 - [x] **Copy** (`C`), **Move** (`M` in the file window), **Rename** (`R`,
-      also a folder in the tree): ZTW's prompt with PowerShell's history
-      and completion, the cmdlet's own progress shown live.
+      also a folder in the tree): ZTW's prompts, the cmdlet's own progress
+      shown live. Copy and Move ask "as:" (a rename line) then "to:", with
+      F2 Browse and F11 bookmarks.
 - [x] Ctrl-C: copy the tagged items.
-- [ ] **Delete** (`D`), **Make dir** (`M` in the tree), with ZTW's
-      prompts (spec 02 P-DEL, IL-03).
-- [ ] The rest of the Ctrl- layer on `$Tagged`: Ctrl-D, Ctrl-R (rename
-      masks), and a key for the tagged move (Ctrl-M is Enter on the wire).
+- [x] **Rename's language** (ZTW masks, counters, dates, find and replace,
+      or PowerShell), `New-ItemName`, Ctrl-R on the tagged items.
+- [x] **Delete** (`D`, Del; a folder only when empty), Ctrl-D on the tagged
+      items, **Prune** (Alt-P): tested by the user (2026-10-26). Files and
+      folders only; no Recycle Bin.
+- [x] PwrZTree's own prompts keep ZTW's history lists (`ZTW.HST`), with
+      the history window (marks, filters, Tab between lists).
+- [ ] **Make dir** (`M` in the tree), with ZTW's prompt (spec 02 IL-03).
+- [ ] A key for the tagged move (Ctrl-M is Enter on the wire).
 - [ ] New date (`N`), attributes, where the provider has them.
 
 ## Should have
 
+- [x] F3 refresh (Shift-F3 one level, Alt-F3 re-log), F5/F6 hide and
+      show tree levels.
+- [x] Directory bookmarks (`[` `]`, Alt-Left/Right, F11).
+- [x] The F9 Application Menu (`Menu.psd1` by configuration levels).
+- [x] Viewers by configuration (`Viewers.psd1`, plug-ins); JSON, XML and
+      databases as trees, CSV as a grid.
 - [ ] Edit in the tree window (`E` asks for a name), Ctrl-E for the tagged
       files, Alt-E for the alternate editor.
 - [ ] Live views beyond our own jobs: a `FileSystemWatcher` on visible
       folders, and re-reading on focus or a timer for other providers.
-- [ ] Treespec (`\`), spell search, directory bookmarks (spec 01 §1.3.3 to
-      §1.3.5).
+- [ ] Treespec (`\`), spell search (spec 01 §1.3.3, §1.3.4).
 - [ ] Keyboard switching between windows, and resizing borders by keyboard.
 - [ ] Avail (`A`): the drives' free space.
 - [ ] Decide `P` (Print): `Out-Printer` does not exist in pwsh 7.
+- [ ] F1 as Get-Help (design in CLAUDE.md): about topics and cmdlet help;
+      today F1 lists the window's keys.
 
 ## After 1.0
 
 - [ ] Linux and macOS tested, also over SSH (in progress: entering at `/`,
       the editor and building on import already work on Linux).
 - [ ] PowerShell Gallery publishing, and tagging 1.0.
-- [ ] Split screen (F8), compare, the F9 menu, macros, mirror and graft.
+- [ ] Split screen (F8), compare, macros, mirror and graft.
+- [ ] Delete on other providers (registry, Env:), the Recycle Bin.
 - [ ] Archives as a PowerShell provider (1.1).
 - [ ] Viewer: tail mode, bookmarks, gather, the hex editor, images.
 - [ ] Autoview (F7), Megaview, thumbnails.
