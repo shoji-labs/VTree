@@ -88,8 +88,8 @@ terminal's indicator.
 - [ ] Keyboard switching between windows, and resizing borders by keyboard.
 - [ ] Avail (`A`): the drives' free space.
 - [ ] Decide `P` (Print): `Out-Printer` does not exist in pwsh 7.
-- [ ] F1 as Get-Help (design in CLAUDE.md): about topics and cmdlet help;
-      today F1 lists the window's keys.
+- [ ] Help for `Get-Help` at a prompt: cmdlet help and about topics. F1
+      stays the window's key list (user, 2026-10-26).
 
 ## After 1.0
 

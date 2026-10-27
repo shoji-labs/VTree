@@ -1985,12 +1985,21 @@ first"):
   colon pairs.
 - Documentation: an `about_PwrZTree_Rename` help topic, from §3.3 and the
   effective operators' `Description` and `Examples` (a user's operator is
-  documented by its own entry), shown by F1 in a rename prompt (below).
+  documented by its own entry), read with `Get-Help` at a prompt (below).
 
-## F1 is Get-Help (design, 2026-10-26)
+## Help: F1 lists keys, Get-Help stays at the prompt (decided 2026-10-26)
 
-User: "the F1 of the app should be a fancy get-help page, same for other
-cmdlets".
+**Superseded in part (user, 2026-10-26: "leave the F1 experience as is.
+Get-Help is still a prompt experience").** F1 stays what it is: the keys
+of the window in focus, a hand-written list in `SessionMode.ShowHelp`. It
+does not open help topics or draw `Get-Help` in a window, and the design
+below for a help window is not to be built. `Get-Help` is read at a
+prompt (an eXecute console, or the user's own), as for any module. F9,
+F11 and `[` `]` are not in F1's list, and that is accepted. What remains
+of the design below is the help content itself.
+
+The earlier design, kept for the help content. User: "the F1 of the app
+should be a fancy get-help page, same for other cmdlets".
 
 - **PwrZTree's help is PowerShell help.** Every exported cmdlet
   (`Enter-ZTree`, `Convert-FromJson`, `Convert-FromXml`, `New-ItemName`,
