@@ -102,4 +102,23 @@ public class ContextMenuTests
         Assert.False(menu.IsOpen);
         Assert.Equal(["delete"], _chosen);
     }
-}
+
+    [Fact]
+    public void A_letter_without_an_item_of_its_own_selects_the_next_item_starting_with_it_and_tells()
+    {
+        const string first = "Reg:", second = "Remote", other = "Env:";
+        var menu = new ContextMenu([new(other), new(first), new(second)]);
+        menu.Show(_screen, 2, 3);
+        var moves = 0;
+        menu.SelectionChanged += (s, e) => moves++;
+
+        _screen.Dispatch(new KeyInput(KeyCode.Character, 'r'));
+        Assert.Equal(first, menu.Items[menu.Selected].Label);
+        _screen.Dispatch(new KeyInput(KeyCode.Character, 'R'));
+        Assert.Equal(second, menu.Items[menu.Selected].Label);
+        _screen.Dispatch(new KeyInput(KeyCode.Character, 'r'));   // round again
+
+        Assert.Equal(first, menu.Items[menu.Selected].Label);
+        Assert.Equal(3, moves);
+        Assert.Empty(_chosen); // selecting is not choosing
+    }}

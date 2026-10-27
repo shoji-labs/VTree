@@ -1874,6 +1874,35 @@ theme for the Window style MacOs/WindowsOs".
   ZTW's Global (green) colour for Branch/Showall lists, a light-or-dark
   guess from the terminal's background (OSC 11).
 
+## The README demo (built 2026-10-26)
+
+User: "an awesome demo with an animated gif of the capabilities", in
+XTreeGold's original look, "not my look and feel", in a maximised window,
+showing the PSDrives, the registry and the environment.
+
+- **`tools\Record-Demo.ps1`** opens a maximised Windows Terminal running
+  `Show-LiveTree -PlayFile tools\demo.play`, captures the window with
+  PrintWindow at 8 frames a second (scaled to 1600 px), and makes the GIF
+  with ffmpeg (one palette, `diff_mode=rectangle`); about 3 MB for two
+  minutes. Re-run it after a UI change.
+- **Keys are played inside PwrZTree** (`SessionModeOptions.Play`,
+  `PlayScript`: keys, `type`, `wait`, `say` captions, `expect`): nothing is
+  sent to the desktop.
+- **`expect <text>` before every `type`** (lesson, 2026-10-26): the first
+  recording sent `Ctrl+C` as upper case, no prompt opened, and the text
+  meant for it ran as tree commands; `O` opened a sandbox file in VS Code
+  on the user's desktop. Chords are now sent in lower case, as a terminal
+  sends them, and a failed `expect` stops the play and ends the session.
+- **Nothing of the user's is filmed:** no profile; the sandbox and a demo
+  home under `C:\Users\Public\PwrZTreeDemo` (no user name in a path); a
+  made-up environment (Env: is shown) in a child pwsh; a registry key of its
+  own (`HKCU:\Software\PwrZTreeDemo`, mounted as `Reg:`, deleted after);
+  the demo's own history files. pwsh puts the personal module folder (the
+  user's Documents) back into `PSModulePath` whenever a runspace opens, so
+  a timer in the demo process keeps taking it out.
+- Menus have type-ahead (`ContextMenu`: a letter selects the next item
+  starting with it), which also makes `L`'s drive list scriptable.
+
 ## The rename language (design, 2026-10-26)
 
 User: ZTreeGold's rename "has its own mini scripting language, where you

@@ -157,6 +157,7 @@ try {
         Play        = $play
     }
     [PwrZTree.SessionMode]::Run($ExecutionContext.SessionState, $options)
+    if ([PwrZTree.SessionMode]::PlayFailure) { Write-Warning ([PwrZTree.SessionMode]::PlayFailure); Start-Sleep -Seconds 5 }
 }
 finally {
     Set-Location $here

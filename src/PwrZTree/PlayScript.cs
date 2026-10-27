@@ -3,11 +3,12 @@ using PwrZTree.Terminal;
 
 namespace PwrZTree;
 
-/// <summary>One step of a <see cref="PlayScript"/>: keys to press, a pause, or a caption.</summary>
+/// <summary>One step of a <see cref="PlayScript"/>: keys to press, a pause, a caption, or text to wait for.</summary>
 /// <param name="Keys">The keys, pressed <see cref="PlayScript.TypePace"/> apart (none for a pause or a caption).</param>
 /// <param name="Pause">How long to wait after the step.</param>
 /// <param name="Caption">Text for the status line (a demo's caption), or null.</param>
-public sealed record PlayStep(IReadOnlyList<KeyInput> Keys, TimeSpan Pause, string? Caption);
+/// <param name="Expect">Text that must be on screen before the play goes on (<see cref="PlayScript.ExpectTimeout"/>), or null.</param>
+public sealed record PlayStep(IReadOnlyList<KeyInput> Keys, TimeSpan Pause, string? Caption, string? Expect = null);
 
 /// <summary>
 /// Keys played into a session as if typed (<see cref="SessionModeOptions.Play"/>),
@@ -18,12 +19,20 @@ public sealed record PlayStep(IReadOnlyList<KeyInput> Keys, TimeSpan Pause, stri
 /// <item><c>Down*3</c>: the key three times;</item>
 /// <item><c>type *.log</c>: the text, one character at a time;</item>
 /// <item><c>wait 1.5</c>: seconds of nothing;</item>
-/// <item><c>say Tag files, then copy them</c>: a caption on the status line.</item>
+/// <item><c>say Tag files, then copy them</c>: a caption on the status line;</item>
+/// <item><c>expect to:</c>: waits until the text is on screen. If it never comes, the
+/// play stops and the session ends: keys meant for a prompt that did not open
+/// would otherwise run as commands (a demo once typed <c>dst</c> into the tree,
+/// and <c>O</c> opened a file on the desktop).</item>
 /// </list>
 /// Every step but a <c>wait</c> is followed by <see cref="StepPace"/>.
+/// A letter with Ctrl or Alt is sent in lower case, as a terminal sends it.
 /// </summary>
 public static class PlayScript
 {
+    /// <summary>How long an <c>expect</c> waits.</summary>
+    public static readonly TimeSpan ExpectTimeout = TimeSpan.FromSeconds(8);
+
     /// <summary>The pause after each step.</summary>
     public static readonly TimeSpan StepPace = TimeSpan.FromMilliseconds(450);
 
@@ -62,6 +71,8 @@ public static class PlayScript
                 return new PlayStep([.. rest.Select(c => new KeyInput(KeyCode.Character, c))], StepPace, null);
             case "say":
                 return new PlayStep([], StepPace, rest);
+            case "expect" when rest.Length > 0:
+                return new PlayStep([], TimeSpan.Zero, null, rest);
         }
 
         var times = 1;
@@ -74,6 +85,12 @@ public static class PlayScript
         var key = Key(line) ?? throw new FormatException($"Play: '{line}' is not a key, 'type text', 'wait seconds' or 'say text'.");
         return new PlayStep([.. Enumerable.Repeat(key, times)], StepPace, null);
     }
+
+    // A letter as a terminal sends it: lower case with Ctrl or Alt (an upper-case one matched no command).
+    private static char AsTyped(char letter, KeyModifiers modifiers) =>
+        IsChord(modifiers) ? char.ToLowerInvariant(letter) : letter;
+
+    private static bool IsChord(KeyModifiers modifiers) => (modifiers & (KeyModifiers.Control | KeyModifiers.Alt)) != 0;
 
     private static KeyInput? Key(string chord)
     {
@@ -93,7 +110,7 @@ public static class PlayScript
         var name = parts[^1];
         if (name.Length == 1)
         {
-            return new KeyInput(KeyCode.Character, name[0], modifiers);
+            return new KeyInput(KeyCode.Character, AsTyped(name[0], modifiers), modifiers);
         }
 
         return Enum.TryParse<KeyCode>(name, ignoreCase: false, out var code) && code != KeyCode.Character

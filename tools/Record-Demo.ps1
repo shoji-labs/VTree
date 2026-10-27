@@ -1,0 +1,182 @@
+<#
+.SYNOPSIS
+    Records the README's demo GIF: Show-LiveTree playing tools\demo.play in a
+    real Windows Terminal window, captured frame by frame.
+
+.DESCRIPTION
+    Opens a maximised Windows Terminal window running the demo on a throwaway
+    sandbox, without your profile, theme or history (its own history file),
+    and with -PlayFile, so the keys are played inside PwrZTree: nothing is sent
+    to the desktop and your mouse is never touched. Meanwhile the window is
+    captured with PrintWindow (it may be behind other windows, not minimised)
+    at -Fps, each frame scaled to -Width, until the demo quits and the window
+    closes. ffmpeg then makes the GIF with one palette for the whole film.
+    The frames before PwrZTree draws and after it quits are left out.
+    Windows only; ffmpeg must be on PATH. Build first (dotnet build with the
+    artifacts path below, or -Bin).
+
+.EXAMPLE
+    .\tools\Record-Demo.ps1 -Out docs\design\demo.gif
+#>
+[CmdletBinding()]
+param(
+    [string]$Out = (Join-Path $PSScriptRoot '..\docs\design\demo.gif'),
+    [string]$PlayFile = (Join-Path $PSScriptRoot 'demo.play'),
+    [string]$Bin = (Join-Path ([IO.Path]::GetTempPath()) 'pwrztree-artifacts\bin\PwrZTree\debug'),
+    # Frames a second, captured and in the GIF.
+    [int]$Fps = 8,
+    # The GIF's width in pixels (the height follows the window's shape).
+    [int]$Width = 1600,
+    # Files of 1 MB at the sandbox's root, so the copy runs long enough to see.
+    [int]$Bulk = 1500,
+    # Stops recording after this long, whatever happens.
+    [int]$MaxSeconds = 240,
+    [string]$Title = 'PwrZTree demo'
+)
+
+if (-not (Get-Command ffmpeg -CommandType Application -ErrorAction SilentlyContinue)) { throw 'ffmpeg is not on PATH (winget install Gyan.FFmpeg).' }
+if (-not (Test-Path (Join-Path $Bin 'PwrZTree.dll'))) { throw "No build in '$Bin': dotnet build PwrZTree.slnx --artifacts-path `$env:TEMP\pwrztree-artifacts" }
+
+Add-Type -AssemblyName System.Drawing
+$native = @(
+    '[DllImport("user32.dll")] public static extern bool GetWindowRect(IntPtr h, out RECT r);'
+    '[DllImport("user32.dll")] public static extern bool IsWindow(IntPtr h);'
+    '[DllImport("user32.dll")] public static extern bool PrintWindow(IntPtr h, IntPtr hdc, uint flags);'
+    'public struct RECT { public int Left, Top, Right, Bottom; }'
+) -join "`n"
+Add-Type -Namespace PwrZTreeDemo -Name Win -MemberDefinition $native
+
+$work = Join-Path ([IO.Path]::GetTempPath()) "pwrztree-demo-$(Get-Random)"
+$frames = New-Item -ItemType Directory (Join-Path $work 'frames')
+# What the film shows must be nobody's: the sandbox and the demo's home are
+# under C:\Users\Public (no user name in a path), the environment (Env: is
+# browsed) is made up, and the registry is a key of its own, mounted as Reg:.
+$stage = Join-Path $env:PUBLIC 'PwrZTreeDemo'
+if (Test-Path $stage) { Remove-Item $stage -Recurse -Force }
+$sandbox = Join-Path $stage 'sandbox'
+$demoHome = New-Item -ItemType Directory (Join-Path $stage 'home')
+$demoKey = 'HKCU:\Software\PwrZTreeDemo'
+$launch = Join-Path $work 'launch.ps1'
+$inner = Join-Path $work 'inner.ps1'
+$pwsh = (Get-Process -Id $PID).Path
+$git = (Get-Command git -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1).Source
+$path = @((Split-Path $pwsh), "$env:SystemRoot\System32", $env:SystemRoot, "$env:SystemRoot\System32\WindowsPowerShell\v1.0") + @(if ($git) { Split-Path $git })
+@"
+# The demo's environment: only what pwsh needs, plus a few to look at.
+`$keep = 'ComSpec', 'PATHEXT', 'OS', 'PROCESSOR_ARCHITECTURE', 'NUMBER_OF_PROCESSORS', 'SystemDrive', 'SystemRoot', 'windir', 'ProgramFiles', 'ProgramFiles(x86)', 'ProgramData', 'CommonProgramFiles', 'PUBLIC', 'ALLUSERSPROFILE'
+Get-ChildItem Env: | Where-Object Name -notin `$keep | ForEach-Object { Remove-Item -LiteralPath "Env:\`$(`$_.Name)" }
+`$env:PATH = '$($path -join ';')'
+`$env:USERPROFILE = `$env:HOME = '$demoHome'
+`$env:APPDATA = '$demoHome\AppData\Roaming'; `$env:LOCALAPPDATA = '$demoHome\AppData\Local'
+`$env:TEMP = `$env:TMP = '$demoHome\Temp'
+`$env:USERNAME = 'demo'; `$env:COMPUTERNAME = 'DEMO'
+`$env:EDITOR = 'notepad'; `$env:GREETING = 'Hello from Env:'
+New-Item -ItemType Directory `$env:APPDATA, `$env:LOCALAPPDATA, `$env:TEMP -Force | Out-Null
+& '$pwsh' -NoProfile -File '$inner'
+"@ | Set-Content $launch
+@"
+`$global:PwrZTreeHistoryPath = '$(Join-Path $demoHome 'ZTW.HST')'
+# pwsh adds the personal module folder (Documents, under the user's name) to
+# PSModulePath whenever a runspace opens, and PwrZTree opens them as it goes
+# (consoles, thread jobs). Env: is in the film: a timer keeps taking it out.
+Add-Type -TypeDefinition @'
+public static class DemoModulePath
+{
+    private static System.Threading.Timer s_timer;
+    public static void KeepOut(string prefix, string allowed)
+    {
+        s_timer = new System.Threading.Timer(_ =>
+        {
+            var parts = (System.Environment.GetEnvironmentVariable("PSModulePath") ?? "").Split(';');
+            var kept = System.Array.FindAll(parts, p => !p.StartsWith(prefix, System.StringComparison.OrdinalIgnoreCase) || p.StartsWith(allowed, System.StringComparison.OrdinalIgnoreCase));
+            if (kept.Length != parts.Length) { System.Environment.SetEnvironmentVariable("PSModulePath", string.Join(";", kept)); }
+        }, null, 0, 50);
+    }
+}
+'@
+[DemoModulePath]::KeepOut('C:\Users\', '$env:PUBLIC')
+# A registry of its own: keys and values to browse, mounted as Reg:.
+New-Item -Path '$demoKey\Editor\Settings', '$demoKey\Plugins\Git', '$demoKey\Plugins\Images', '$demoKey\Theme' -Force | Out-Null
+Set-ItemProperty '$demoKey\Editor\Settings' -Name TabWidth -Value 4 -Type DWord
+Set-ItemProperty '$demoKey\Editor\Settings' -Name Font -Value 'Cascadia Mono'
+Set-ItemProperty '$demoKey\Editor\Settings' -Name WordWrap -Value 1 -Type DWord
+Set-ItemProperty '$demoKey\Plugins\Git' -Name Enabled -Value 1 -Type DWord
+Set-ItemProperty '$demoKey\Theme' -Name Name -Value 'XTreeGold'
+New-PSDrive -Name Reg -PSProvider Registry -Root '$demoKey' -Scope Global | Out-Null
+try { & '$(Join-Path $PSScriptRoot 'Show-LiveTree.ps1')' -Bin '$Bin' -Sandbox '$sandbox' -NoConsoleProfile -Bulk $Bulk -PlayFile '$((Resolve-Path $PlayFile).Path)' }
+finally { Remove-PSDrive Reg -ErrorAction SilentlyContinue; Remove-Item '$demoKey' -Recurse -Force }
+"@ | Set-Content $inner
+
+Start-Process wt.exe -ArgumentList @('-w', 'new', '--maximized', 'new-tab', '--title', "`"$Title`"", '--suppressApplicationTitle', 'pwsh', '-NoProfile', '-File', $launch)
+$h = [IntPtr]::Zero
+for ($i = 0; $i -lt 160 -and $h -eq [IntPtr]::Zero; $i++) {
+    Start-Sleep -Milliseconds 250
+    $window = Get-Process WindowsTerminal -ErrorAction SilentlyContinue | Where-Object MainWindowTitle -eq $Title | Select-Object -First 1
+    if ($window) { $h = $window.MainWindowHandle }
+}
+if ($h -eq [IntPtr]::Zero) { throw "No Windows Terminal window titled '$Title' appeared." }
+
+# Capture until the window closes (the demo quits) or time runs out.
+$clock = [Diagnostics.Stopwatch]::StartNew()
+$interval = 1000 / $Fps
+$index = 0
+$times = [Collections.Generic.List[double]]::new()
+while ([PwrZTreeDemo.Win]::IsWindow($h) -and $clock.Elapsed.TotalSeconds -lt $MaxSeconds) {
+    $r = New-Object PwrZTreeDemo.Win+RECT
+    [PwrZTreeDemo.Win]::GetWindowRect($h, [ref]$r) | Out-Null
+    $w = $r.Right - $r.Left; $hgt = $r.Bottom - $r.Top
+    if ($w -gt 0 -and $hgt -gt 0) {
+        $full = [Drawing.Bitmap]::new($w, $hgt)
+        $g = [Drawing.Graphics]::FromImage($full)
+        $hdc = $g.GetHdc()
+        $printed = [PwrZTreeDemo.Win]::PrintWindow($h, $hdc, 2)   # PW_RENDERFULLCONTENT
+        $g.ReleaseHdc($hdc); $g.Dispose()
+        if ($printed) {
+            $height = [int]($hgt * $Width / $w)
+            $small = [Drawing.Bitmap]::new($Width, $height)
+            $s = [Drawing.Graphics]::FromImage($small)
+            $s.InterpolationMode = [Drawing.Drawing2D.InterpolationMode]::HighQualityBicubic
+            $s.DrawImage($full, 0, 0, $Width, $height); $s.Dispose()
+            $small.Save((Join-Path $frames ('{0:d5}.png' -f $index)), [Drawing.Imaging.ImageFormat]::Png); $small.Dispose()
+            $times.Add($clock.Elapsed.TotalSeconds)
+            $index++
+        }
+        $full.Dispose()
+    }
+    $next = $index * $interval - $clock.Elapsed.TotalMilliseconds
+    if ($next -gt 0) { Start-Sleep -Milliseconds $next }
+}
+Write-Verbose "Captured $index frames in $([int]$clock.Elapsed.TotalSeconds) s."
+
+# Leave out the frames before PwrZTree draws (no XTreeGold blue in the middle
+# of the window yet) and the plain console after it quits (frames equal to
+# the last one).
+$files = Get-ChildItem $frames -Filter *.png | Sort-Object Name
+function Test-Blue([string] $path) {
+    $bitmap = [Drawing.Bitmap]::new($path)
+    try { $pixel = $bitmap.GetPixel([int]($bitmap.Width / 3), [int]($bitmap.Height / 2)); $pixel.R -lt 30 -and $pixel.G -lt 30 -and $pixel.B -gt 140 }
+    finally { $bitmap.Dispose() }
+}
+$first = 0
+while ($first -lt $files.Count - 1 -and -not (Test-Blue $files[$first].FullName)) { $first++ }
+$lastHash = (Get-FileHash $files[-1].FullName).Hash
+$last = $files.Count - 1
+while ($last -gt $first -and (Get-FileHash $files[$last].FullName).Hash -eq $lastHash) { $last-- }
+
+# Each frame lasts until the next one was taken: the concat demuxer's list.
+$list = Join-Path $work 'frames.txt'
+$lines = for ($i = $first; $i -le $last; $i++) {
+    "file '$($files[$i].FullName -replace "'", "'\''")'"
+    $duration = if ($i -lt $last) { $times[$i + 1] - $times[$i] } else { 2 }
+    'duration {0}' -f $duration.ToString([Globalization.CultureInfo]::InvariantCulture)
+}
+($lines + "file '$($files[$last].FullName -replace "'", "'\''")'") | Set-Content $list -Encoding utf8NoBOM
+
+$filter = "fps=$Fps,split[a][b];[a]palettegen=max_colors=128:stats_mode=diff[p];[b][p]paletteuse=dither=none:diff_mode=rectangle"
+ffmpeg -hide_banner -loglevel error -y -f concat -safe 0 -i $list -vf $filter -loop 0 $Out
+if ($LASTEXITCODE -ne 0) { throw "ffmpeg failed ($LASTEXITCODE); the frames are in $frames" }
+$size = (Get-Item $Out).Length
+Write-Verbose "Wrote '$Out': $($last - $first + 1) frames, $([math]::Round($size / 1MB, 1)) MB."
+Remove-Item $work, $stage -Recurse -Force -ErrorAction SilentlyContinue
+if (Test-Path $demoKey) { Remove-Item $demoKey -Recurse -Force }
+Get-Item $Out

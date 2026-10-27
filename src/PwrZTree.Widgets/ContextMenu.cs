@@ -223,7 +223,7 @@ public sealed class ContextMenu : Element
     /// <summary>Selects the item at <paramref name="index"/> (one that can be chosen; anything else is ignored).</summary>
     public void Select(int index)
     {
-        if (index != Selected && index >= 0 && index < Items.Count && Items[index] is { IsSeparator: false, IsEnabled: true })
+        if (index != Selected && index >= 0 && index < Items.Count && CanSelect(Items[index]))
         {
             Selected = index;
             SelectionChanged?.Invoke(this, EventArgs.Empty);
@@ -258,18 +258,45 @@ public sealed class ContextMenu : Element
             return;
         }
 
-        for (var i = 0; i < Items.Count; i++)
+        var letter = e.Key.Character;
+        e.Handled = true; // letters are not commands while the menu is open
+        if (ItemWithKey(letter) is { } keyed)
         {
-            if (Items[i].Key is { } key && char.ToUpperInvariant(key) == char.ToUpperInvariant(e.Key.Character))
+            Choose(keyed);
+        }
+        else if (NextStartingWith(letter) is { } next)
+        {
+            Select(next); // ZTW's menus: the next item starting with the letter
+        }
+    }
+
+    // The item whose key is the letter, or null.
+    private int? ItemWithKey(char letter)
+    {
+        var index = Items.ToList().FindIndex(item => item.Key is { } key && SameLetter(key, letter));
+        return index >= 0 ? index : null;
+    }
+
+    // After the selection, round to the start: the next item without a key of its own whose label starts with the letter.
+    private int? NextStartingWith(char letter)
+    {
+        for (var step = 1; step <= Items.Count; step++)
+        {
+            var index = (Selected + step + Items.Count) % Items.Count;
+            if (CanSelect(Items[index]) && Items[index].Key is null && StartsWith(Items[index].Label, letter))
             {
-                Choose(i);
-                e.Handled = true;
-                return;
+                return index;
             }
         }
 
-        e.Handled = true; // other letters are not commands while the menu is open
+        return null;
     }
+
+    private static bool CanSelect(MenuItem item) => !item.IsSeparator && item.IsEnabled;
+
+    private static bool SameLetter(char a, char b) => char.ToUpperInvariant(a) == char.ToUpperInvariant(b);
+
+    private static bool StartsWith(string label, char letter) => label.TrimStart() is { Length: > 0 } text && SameLetter(text[0], letter);
 
     private void OnClick(object? sender, ClickEventArgs e)
     {

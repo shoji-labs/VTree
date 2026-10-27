@@ -450,6 +450,7 @@ public sealed class SessionMode : IDisposable
 
         if (_options.Play.Count > 0)
         {
+            PlayFailure = null;
             var steps = PlayScript.Parse(_options.Play); // a bad line says so before anything plays
             _ = Task.Run(() => PlayAsync(steps));
         }
@@ -552,6 +553,30 @@ public sealed class SessionMode : IDisposable
         _ui.Post(() => _screen.Dispatch(input));
     }
 
+    /// <summary>Why the last session's played keys stopped (<see cref="PlayScript"/>'s <c>expect</c>), or null.</summary>
+    public static string? PlayFailure { get; private set; }
+
+    // Whether the text appears on screen within PlayScript.ExpectTimeout (read on the UI thread).
+    private async Task<bool> ShowsAsync(string text)
+    {
+        var deadline = DateTime.UtcNow + PlayScript.ExpectTimeout;
+        while (DateTime.UtcNow < deadline)
+        {
+            if (await _ui.InvokeAsync(() => ScreenShows(text)))
+            {
+                return true;
+            }
+
+            await Task.Delay(100, _stop.Token);
+        }
+
+        return false;
+    }
+
+    // Whether the last frame has the text on one of its rows.
+    private bool ScreenShows(string text) =>
+        Enumerable.Range(0, _surface.Height).Any(row => _surface.RowText(row).Contains(text, StringComparison.Ordinal));
+
     // SessionModeOptions.Play: the keys of a recorded demo, as if typed.
     private async Task PlayAsync(List<PlayStep> steps)
     {
@@ -560,6 +585,13 @@ public sealed class SessionMode : IDisposable
             if (step.Caption is { } caption)
             {
                 _ui.Post(() => _status = caption);
+            }
+
+            if (step.Expect is { } expected && !await ShowsAsync(expected))
+            {
+                PlayFailure = $"play stopped: '{expected}' never appeared on screen";
+                _ui.Post(_ui.Exit); // nothing more is typed: it would run as commands
+                return;
             }
 
             foreach (var key in step.Keys)
@@ -1540,11 +1572,7 @@ public sealed class SessionMode : IDisposable
         if (key.Key == KeyCode.Character && char.ToLowerInvariant(key.Character) is 'n' or 'a' && !(control && alt))
         {
             var dates = char.ToLowerInvariant(key.Character) == 'n';
-            List<(string Path, PSObject Item)>? targets = control
-                ? _tags.Select(o => (o.Properties["PSPath"]?.Value as string ?? string.Empty, o)).ToList()
-                : _expanded && !alt
-                    ? _fileView.Current is { Data: PSObject entry } current ? [(current.Path, entry)] : []
-                    : (dates || alt) && View.Cursor.Parent is not null && View.Cursor.Item.Data is PSObject folder ? [(View.Cursor.Item.Path, folder)] : null;
+            var targets = DateOrAttributeTargets(control, alt, dates);
             if (targets is null)
             {
                 return false; // A in the tree is ZTW's Avail (not built): left alone
@@ -1572,9 +1600,7 @@ public sealed class SessionMode : IDisposable
         // cursor, on the clipboard, so a paste in Explorer or Finder copies them.
         if (key.Key == KeyCode.Character && char.ToLowerInvariant(key.Character) == 'p' && !alt && !control)
         {
-            List<PSObject> items = _tags.Count > 0 ? [.. _tags]
-                : _expanded ? _fileView.Current is { Data: PSObject entry } ? [entry] : []
-                : View.Cursor.Item.Data is PSObject folder ? [folder] : [];
+            var items = ClipboardItems();
             if (items.Count > 0)
             {
                 Guarded("Clipboard", () => PutOnClipboardAsync(items, tagged: _tags.Count > 0));
@@ -2026,16 +2052,62 @@ public sealed class SessionMode : IDisposable
             }) { Detail = chrome == WindowChrome.MacOS ? "lights on the left, the title centred" : "the title on the left, ─ □ × on the right" });
         }
 
-        Theme Preview(int index) => index < _themes.Count
-            ? _themes[index] with { Chrome = original.Chrome }
-            : index > _themes.Count ? original with { Chrome = Enum.GetValues<WindowChrome>()[index - _themes.Count - 1] } : original;
-
         var menu = new ContextMenu(items);
         menu.Select(Math.Max(0, _themes.ToList().FindIndex(t => t.Name == original.Name)));
-        menu.SelectionChanged += (s, e) => SetTheme(Preview(menu.Selected));
+        menu.SelectionChanged += (s, e) => SetTheme(PreviewOf(menu.Selected, original));
         menu.Closed += (s, e) => _ui.Post(() => SetTheme(keep)); // after the item ran, if one was chosen
         var at = _treeWindow.ScreenBounds;
         menu.Show(_screen, at.Row + 1, at.Column + 2);
+    }
+
+    // N's and A's items: Ctrl the tagged ones; in the file window the item;
+    // else the tree's folder (not the drive's root), for N or Alt+A only.
+    // Null: not this command here (A in the tree is ZTW's Avail).
+    private List<(string Path, PSObject Item)>? DateOrAttributeTargets(bool control, bool alt, bool dates)
+    {
+        if (control)
+        {
+            return _tags.Select(o => (o.Properties["PSPath"]?.Value as string ?? string.Empty, o)).ToList();
+        }
+
+        if (_expanded && !alt)
+        {
+            return _fileView.Current is { Data: PSObject entry } current ? [(current.Path, entry)] : [];
+        }
+
+        var folder = View.Cursor;
+        var isFolderCommand = dates || alt;
+        return isFolderCommand && folder.Parent is not null && folder.Item.Data is PSObject item ? [(folder.Item.Path, item)] : null;
+    }
+
+    // What the theme picker's item at index looks like: a theme with today's
+    // title bars, or today's theme with a window style (after the separator).
+    private Theme PreviewOf(int index, Theme original)
+    {
+        if (index < _themes.Count)
+        {
+            return _themes[index] with { Chrome = original.Chrome };
+        }
+
+        var styles = Enum.GetValues<WindowChrome>();
+        var style = index - _themes.Count - 1; // past the separator
+        return style >= 0 && style < styles.Length ? original with { Chrome = styles[style] } : original;
+    }
+
+    // P's items: the tagged ones, else the file window's item, else the tree's folder.
+    private List<PSObject> ClipboardItems()
+    {
+        if (_tags.Count > 0)
+        {
+            return [.. _tags];
+        }
+
+        if (_expanded)
+        {
+            return _fileView.Current is { Data: PSObject entry } ? [entry] : [];
+        }
+
+        return View.Cursor.Item.Data is PSObject folder ? [folder] : [];
     }
 
     private async Task PutOnClipboardAsync(List<PSObject> items, bool tagged)

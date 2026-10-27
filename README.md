@@ -3,7 +3,11 @@
 An XTreeGold / ZTreeWin-style file manager for every PowerShell drive,
 built into the pwsh console.
 
-![PwrZTree in session mode](docs/design/session-mode.png)
+![PwrZTree: the tree, the viewer, a copy job, a prompt inside, the registry, Env: and themes](docs/design/demo.gif)
+
+The demo is recorded by `tools\Record-Demo.ps1`, which plays `tools\demo.play`
+into PwrZTree (no keys are sent to the desktop), so it can be made again
+after any change.
 
 PwrZTree is not a program you start from PowerShell. It is a way of using
 the PowerShell prompt itself: press a hotkey, or type `ztw`, and the

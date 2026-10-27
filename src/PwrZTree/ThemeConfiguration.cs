@@ -100,7 +100,7 @@ public sealed class ThemeConfiguration
     {
         ArgumentNullException.ThrowIfNull(themes);
         ArgumentNullException.ThrowIfNull(problems);
-        var wanted = LanguagePrimitives.ConvertTo<string>(Unwrap(_session.PSVariable.GetValue(Variable))) is { Length: > 0 } named ? named : DefaultTheme;
+        var wanted = VariableText(Variable) ?? DefaultTheme;
         if (Find(themes, wanted) is { } theme)
         {
             return theme;
@@ -125,7 +125,7 @@ public sealed class ThemeConfiguration
     {
         ArgumentNullException.ThrowIfNull(theme);
         ArgumentNullException.ThrowIfNull(problems);
-        if (LanguagePrimitives.ConvertTo<string>(Unwrap(_session.PSVariable.GetValue(WindowStyleVariable))) is not { Length: > 0 } wanted)
+        if (VariableText(WindowStyleVariable) is not { } wanted)
         {
             return theme;
         }
@@ -141,6 +141,10 @@ public sealed class ThemeConfiguration
 
     /// <summary>Remembers the title bars chosen for the rest of the session (<c>$PwrZTreeWindowStyle</c>).</summary>
     public void Remember(WindowChrome chrome) => _session.PSVariable.Set("global:" + WindowStyleVariable, chrome.ToString());
+
+    // A variable of the user's session as text, or null when it is not set or empty.
+    private string? VariableText(string name) =>
+        LanguagePrimitives.ConvertTo<string>(Unwrap(_session.PSVariable.GetValue(name))) is { Length: > 0 } text ? text : null;
 
     private static Theme? Find(IReadOnlyList<Theme> themes, string name) =>
         themes.FirstOrDefault(t => string.Equals(t.Name, name, StringComparison.OrdinalIgnoreCase));

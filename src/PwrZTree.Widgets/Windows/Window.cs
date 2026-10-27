@@ -200,7 +200,7 @@ public sealed class Window : Element
 
         if (status.Length > 0)
         {
-            canvas.Write(0, canvas.Width - TextCells.Width(status), status, StatusStyle is { } state ? Theme.On(state, bar) : bar);
+            canvas.Write(0, canvas.Width - TextCells.Width(status), status, StatusOn(bar));
         }
     }
 
@@ -219,7 +219,7 @@ public sealed class Window : Element
         var buttons = width - WindowsMinimiseFromRight - 1;
         if (status.Length > 0 && buttons - TextCells.Width(status) > 1)
         {
-            canvas.Write(0, buttons - TextCells.Width(status), status, StatusStyle is { } state ? Theme.On(state, bar) : bar);
+            canvas.Write(0, buttons - TextCells.Width(status), status, StatusOn(bar));
         }
 
         var room = buttons - TextCells.Width(status) - 2;
@@ -228,6 +228,9 @@ public sealed class Window : Element
             canvas.Write(0, 1, TextCells.Truncate(Title, room), bar);
         }
     }
+
+    // The status in its state's colour, on the title bar's background.
+    private Style StatusOn(Style bar) => StatusStyle is { } state ? Theme.On(state, bar) : bar;
 
     private static void Light(Canvas canvas, int column, Color color, Style bar) =>
         canvas.Write(0, column, "●", new Style { Foreground = color, Background = bar.Background });

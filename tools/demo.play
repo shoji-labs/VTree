@@ -1,15 +1,18 @@
 # The README demo, played by tools\Record-Demo.ps1 into tools\Show-LiveTree.ps1
-# (sandbox drive Demo:, the cursor at its root, -Bulk files there).
-# One step a line: a key (Down, Ctrl+T, Down*3, t), 'type text', 'wait seconds', 'say caption'.
+# (sandbox drive Demo:, the cursor at its root, -Bulk files there; a made-up
+# environment, and a registry key of its own mounted as Reg:).
+# One step a line: a key (Down, Ctrl+T, Down*3, t), 'type text', 'wait seconds',
+# 'say caption', 'expect text'. Every 'type' waits for its prompt with 'expect'
+# first: letters typed into the tree would run as commands.
 
-wait 2
-say PwrZTree: ZTreeWin's tree and file window, on any PowerShell drive
-wait 2.5
+wait 1.5
+say PwrZTree: XTreeGold's tree and file window, on any PowerShell drive
+wait 3
 
-# The tree: $PWD follows the cursor, and folders show the user's own prompt (git).
-say The prompt's $PWD follows the cursor; folders show your prompt's git state
+# The tree: $PWD follows the cursor.
+say The prompt's $PWD follows the cursor
 Down*3
-wait 2.5
+wait 2
 
 # The file window and its formats.
 say Enter lists the folder's items; Alt+F changes the format
@@ -23,6 +26,7 @@ Home
 Down*11
 say V views anything: JSON as a tree
 v
+expect VIEW
 wait 1.5
 Right
 Down
@@ -33,6 +37,7 @@ Escape
 Up*2
 say CSV as a spreadsheet, the header fixed
 v
+expect VIEW
 wait 1.5
 Right*3
 Down*8
@@ -41,8 +46,10 @@ Escape
 Up*5
 say Text and hex at any size: 200,000 lines, searched
 v
+expect VIEW
 wait 1.5
 f
+expect Search for
 type ERROR
 Enter
 wait 2.5
@@ -57,9 +64,11 @@ Ctrl+T
 wait 2
 say Ctrl+C copies the tagged items: a thread job in Get-Job, with live progress
 Ctrl+C
+expect as:
 wait 1
 Enter
-wait 0.8
+expect to:
+wait 0.5
 type dst
 wait 0.5
 Enter
@@ -67,10 +76,11 @@ wait 1
 Escape
 wait 4
 
-# eXecute: the user's own prompt inside.
-say x opens your own prompt inside: PSReadLine, history, completion
+# eXecute: a real prompt inside.
+say x opens a real pwsh prompt inside: PSReadLine, history, completion
 x
-wait 4
+expect eXecute Demo
+wait 3
 type $Tagged.Count
 Enter
 wait 1.5
@@ -80,12 +90,62 @@ wait 3
 Escape
 wait 1
 
-# Help, then quit (it asks first).
-F1
+# Any PowerShell drive: the registry, the environment.
+say L logs any PowerShell drive (Get-PSDrive): here a registry key, as Reg:
+L
+expect Registry
+wait 2
+r
+wait 1
+Enter
+expect Reg:\
+wait 1
+*
+wait 1.5
+Down*2
+say Keys are folders, values are the items
+Enter
 wait 3
 Escape
+say ... and Env:, the environment, as a list
+L
+expect Registry
+wait 1
+e
+wait 1
+Enter
+expect GREETING
+wait 3.5
+
+# Themes: each shown as the cursor reaches it; then Windows title bars.
+say Alt+F6: themes, each previewed as you move to it
+Alt+F6
+expect XTreeGold
+wait 1.5
+Down
+wait 1.5
+Down
+wait 1.5
+Down*3
+wait 1.5
+Up*4
+wait 1
+Enter
+wait 2
+say ... and macOS or Windows title bars
+Alt+F6
+expect macOS windows
+wait 1
+Down*7
+wait 1.5
+Enter
+wait 3
+
+# Quit (it asks first).
 say q quits, and the prompt is where the UI was
 wait 1.5
 q
+expect Quit PwrZTree?
 wait 1.5
 y
+wait 1
