@@ -216,6 +216,7 @@ public sealed class SessionMode : IDisposable
             Footer = _menu,
             FooterRows = 3,
             BarPosition = options.TaskBar,
+            RightBorder = true, // ZTW frames the screen's right edge
         });
         _desktop.Track(_treeWindow);
         _desktop.Track(infoWindow);
@@ -573,6 +574,72 @@ public sealed class SessionMode : IDisposable
         return false;
     }
 
+    // PlayScript's drag: press on the border before the target, move it cells
+    // along the split, a few cells at a time, release: the user's own gesture.
+    private async Task<bool> DragAsync(string target, int cells)
+    {
+        const int steps = 8;
+        if (await _ui.InvokeAsync(() => BorderOf(target)) is not { } border)
+        {
+            return false;
+        }
+
+        var (row, column, rows) = border;
+        await HandleInputAsync(new MouseInput(MouseAction.Press, MouseButton.Left, row, column));
+        for (var step = 1; step <= steps; step++)
+        {
+            var moved = cells * step / steps;
+            await HandleInputAsync(new MouseInput(MouseAction.Move, MouseButton.Left, rows ? row + moved : row, rows ? column : column + moved));
+            await Task.Delay(40, _stop.Token);
+        }
+
+        await HandleInputAsync(new MouseInput(MouseAction.Release, MouseButton.Left, rows ? row + cells : row, rows ? column : column + cells));
+        return true;
+    }
+
+    // Where the border before an element is on screen, and whether it moves
+    // by rows (a stacked split) or columns. The nearest split in which the
+    // element (or its window) is not the first child decides.
+    private (int Row, int Column, bool Rows)? BorderOf(string target)
+    {
+        for (var child = DragTarget(target); child?.Parent is { } parent; child = parent)
+        {
+            if (parent is SplitContainer split && IsAfterTheFirst(split, child))
+            {
+                return BorderBefore(split, child);
+            }
+        }
+
+        return null;
+    }
+
+    // "Files" is the file list under the tree; anything else a window, by its title.
+    private Element? DragTarget(string target)
+    {
+        if (target.Equals("Files", StringComparison.OrdinalIgnoreCase))
+        {
+            return _fileView;
+        }
+
+        return _desktop.Windows.FirstOrDefault(w => w.IsVisible && (w.TaskTitle ?? w.Title).StartsWith(target, StringComparison.OrdinalIgnoreCase));
+    }
+
+    private static bool IsAfterTheFirst(SplitContainer split, Element child) =>
+        child.IsVisible && split.Children.Count > 0 && split.Children[0] != child;
+
+    // Side by side: the column before it. Stacked: a window's title bar, else the row above it.
+    private static (int Row, int Column, bool Rows) BorderBefore(SplitContainer split, Element child)
+    {
+        var at = child.ScreenBounds;
+        if (split.Orientation == SplitOrientation.Columns)
+        {
+            return (at.Row + (at.Height / 2), at.Column - 1, false);
+        }
+
+        var row = child is Window ? at.Row : at.Row - 1;
+        return (row, at.Column + (at.Width / 2), true);
+    }
+
     // Whether the text is on screen: on a row of the last frame, or in what a
     // console's program drew lately (its pane is the program's, not the frame's).
     private bool ScreenShows(string text) =>
@@ -595,6 +662,13 @@ public sealed class SessionMode : IDisposable
             if (step.Signal is { } signal && _options.PlaySignals is { } folder)
             {
                 await File.WriteAllTextAsync(Path.Combine(folder, signal.Name), signal.Text, _stop.Token);
+            }
+
+            if (step.Drag is { } drag && !await DragAsync(drag.Target, drag.Cells))
+            {
+                PlayFailure = $"play stopped: no window '{drag.Target}' with a border to drag";
+                _ui.Post(_ui.Exit);
+                return;
             }
 
             if (step.Expect is { } expected && !await ShowsAsync(expected))
@@ -915,14 +989,17 @@ public sealed class SessionMode : IDisposable
         }
     }
 
-    // ZTW asks before quitting (spec DN-15): Enter, Y or Q again quit; N or Esc stay.
+    // ZTW asks before quitting, in its pattern (spec DN-15; observed 2026-10-26):
+    // the title alone, an empty line, the question with [No] Yes/Quit Esc Cancel.
+    // No is the default (Enter stays); Y, or Q again, quits.
     private async Task QuitAsync()
     {
         var here = _session.Path.CurrentLocation.Path;
-        var bar = new ConfirmBar("QUIT:", "PwrZTree", "prompt at:", here, "Quit PwrZTree?", offerAll: false)
+        var bar = new ConfirmBar("QUIT", string.Empty, string.Empty, string.Empty, $"Leave PwrZTree for the prompt at {here}?", offerAll: false)
         {
-            Default = ConfirmChoice.Yes,
+            Default = ConfirmChoice.No,
             AgainKey = 'q',
+            YesLabel = "&Yes/&Quit",
         };
         if (await ConfirmAsync(bar) == ConfirmChoice.Yes)
         {

@@ -64,6 +64,9 @@ public sealed class ConfirmBar : Element
     /// <summary>The command's own key, which also answers Yes (Q at Quit's question, spec DN-15).</summary>
     public char? AgainKey { get; init; }
 
+    /// <summary>The Yes answer as shown, keys marked with <c>&amp;</c>: <c>&amp;Yes</c>, or <c>&amp;Yes/&amp;Quit</c> when the command's key also answers.</summary>
+    public string YesLabel { get; init; } = "&Yes";
+
     /// <summary>Words.</summary>
     public Style Text { get => _text ?? Theme.Frame; set => _text = value; }
 
@@ -95,13 +98,22 @@ public sealed class ConfirmBar : Element
         {
             canvas.Write(questionRow, 0, Question, Text);
             var answers = (OfferAll ? new[] { ConfirmChoice.All } : []).Concat([ConfirmChoice.No, ConfirmChoice.Yes]);
-            var text = string.Join("  ", answers.Select(a => a == Default ? $"[{a}]" : a.ToString())) + "  Esc Cancel";
-            var at = Math.Max(TextCells.Width(Question) + 2, canvas.Width - TextCells.Width(text));
-            foreach (var (piece, isKey) in CommandMenu.Parse(string.Join("  ", answers.Select(a => a == Default ? $"[&{a}]" : "&" + a)) + "  {Esc} Cancel"))
+            var markup = string.Join("  ", answers.Select(AnswerMarkup)) + "  {Esc} Cancel";
+            var pieces = CommandMenu.Parse(markup);
+            var width = pieces.Sum(p => TextCells.Width(p.Text));
+            var at = Math.Max(TextCells.Width(Question) + 2, canvas.Width - width);
+            foreach (var (piece, isKey) in pieces)
             {
                 at = canvas.Write(questionRow, at, piece, isKey ? Value : Text);
             }
         }
+    }
+
+    // An answer as command-menu markup, the default in brackets: [&No], &Yes/&Quit.
+    private string AnswerMarkup(ConfirmChoice answer)
+    {
+        var label = answer == ConfirmChoice.Yes ? YesLabel : "&" + answer;
+        return answer == Default ? $"[{label}]" : label;
     }
 
     private void OnKey(object? sender, KeyEventArgs e)

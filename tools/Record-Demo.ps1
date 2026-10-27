@@ -4,7 +4,7 @@
     real Windows Terminal window, captured frame by frame.
 
 .DESCRIPTION
-    Opens a maximised Windows Terminal window running the demo on a throwaway
+    Opens a full-screen Windows Terminal window running the demo on a throwaway
     sandbox, without your profile, theme or history (its own history file),
     and with -PlayFile, so the keys are played inside PwrZTree: nothing is sent
     to the desktop and your mouse is never touched. Meanwhile the window is
@@ -27,6 +27,8 @@ param(
     [int]$Fps = 8,
     # The GIF's width in pixels (the height follows the window's shape).
     [int]$Width = 1600,
+    # The frames' width, and so the MP4's (sharper than the GIF).
+    [int]$FrameWidth = 2560,
     # Files of 1 MB at the sandbox's root, so the copy runs long enough to see.
     [int]$Bulk = 1500,
     # Stops recording after this long, whatever happens.
@@ -51,6 +53,7 @@ $native = @(
     '[DllImport("user32.dll")] public static extern bool IsWindow(IntPtr h);'
     '[DllImport("user32.dll")] public static extern bool PrintWindow(IntPtr h, IntPtr hdc, uint flags);'
     '[DllImport("user32.dll")] public static extern bool ShowWindow(IntPtr h, int command);'
+    '[DllImport("user32.dll")] public static extern IntPtr SetThreadDpiAwarenessContext(IntPtr context);'
     '[DllImport("user32.dll")] public static extern bool SetWindowPos(IntPtr h, IntPtr after, int x, int y, int cx, int cy, uint flags);'
     'public struct RECT { public int Left, Top, Right, Bottom; }'
 ) -join "`n"
@@ -147,8 +150,11 @@ try { & '$(Join-Path $PSScriptRoot 'Show-LiveTree.ps1')' -Bin '$Bin' -Sandbox '$
 finally { Remove-PSDrive Reg -ErrorAction SilentlyContinue; Remove-Item '$demoKey' -Recurse -Force }
 "@ | Set-Content $inner
 
+# Physical pixels: without per-monitor DPI awareness, window rectangles and
+# PrintWindow are scaled down on a high-DPI screen, and the frames come out soft.
+[PwrZTreeDemo.Win]::SetThreadDpiAwarenessContext([IntPtr]::new(-4)) | Out-Null   # DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2
 $program = if ($Linux) { @('wsl', '-d', 'Ubuntu', '-u', 'root', '-e', 'pwsh', '-NoProfile', '-File', "$linuxStage/linux.ps1") } else { @('pwsh', '-NoProfile', '-File', $launch) }
-Start-Process wt.exe -ArgumentList (@('-w', 'new', '--maximized', 'new-tab', '--title', "`"$Title`"", '--suppressApplicationTitle') + $program)
+Start-Process wt.exe -ArgumentList (@('-w', 'new', '--fullscreen', 'new-tab', '--title', "`"$Title`"", '--suppressApplicationTitle') + $program)
 $h = [IntPtr]::Zero
 for ($i = 0; $i -lt 160 -and $h -eq [IntPtr]::Zero; $i++) {
     Start-Sleep -Milliseconds 250
@@ -173,7 +179,7 @@ while ([PwrZTreeDemo.Win]::IsWindow($h) -and $clock.Elapsed.TotalSeconds -lt $Ma
     if (Test-Path $resize) {
         $fraction = [double]::Parse((Get-Content $resize -Raw), [Globalization.CultureInfo]::InvariantCulture)
         Remove-Item -LiteralPath $resize
-        if ($fraction -ge 1) { [PwrZTreeDemo.Win]::ShowWindow($h, 3) | Out-Null }   # SW_MAXIMIZE
+        if ($fraction -ge 1) { [PwrZTreeDemo.Win]::SetWindowPos($h, [IntPtr]::Zero, $first.Left, $first.Top, $canvasWidth, $canvasHeight, 0x0004) | Out-Null }   # the whole screen again
         else {
             [PwrZTreeDemo.Win]::ShowWindow($h, 9) | Out-Null                       # SW_RESTORE
             [PwrZTreeDemo.Win]::SetWindowPos($h, [IntPtr]::Zero, $first.Left, $first.Top, [int]($canvasWidth * $fraction), [int]($canvasHeight * $fraction), 0x0004) | Out-Null   # SWP_NOZORDER
@@ -193,11 +199,11 @@ while ([PwrZTreeDemo.Win]::IsWindow($h) -and $clock.Elapsed.TotalSeconds -lt $Ma
         $wg.ReleaseHdc($hdc); $wg.Dispose()
         $g.DrawImageUnscaled($window, 0, 0); $g.Dispose(); $window.Dispose()
         if ($printed) {
-            $height = [int]($canvasHeight * $Width / $canvasWidth) -band -2   # even, for the MP4
-            $small = [Drawing.Bitmap]::new($Width, $height)
+            $height = [int]($canvasHeight * $FrameWidth / $canvasWidth) -band -2   # even, for the MP4
+            $small = [Drawing.Bitmap]::new($FrameWidth, $height)
             $s = [Drawing.Graphics]::FromImage($small)
             $s.InterpolationMode = [Drawing.Drawing2D.InterpolationMode]::HighQualityBicubic
-            $s.DrawImage($full, 0, 0, $Width, $height); $s.Dispose()
+            $s.DrawImage($full, 0, 0, $FrameWidth, $height); $s.Dispose()
             $small.Save((Join-Path $frames ('{0:d5}.png' -f $index)), [Drawing.Imaging.ImageFormat]::Png); $small.Dispose()
             $times.Add($clock.Elapsed.TotalSeconds)
             $index++
@@ -238,7 +244,7 @@ if ($Mp4) {
     ffmpeg -hide_banner -loglevel error -y -f concat -safe 0 -i $list -vf "fps=30,format=yuv420p" -c:v libx264 -preset slow -crf 18 -tune animation -movflags +faststart $Mp4
     if ($LASTEXITCODE -ne 0) { throw "ffmpeg failed making the MP4 ($LASTEXITCODE); the frames are in $frames" }
 }
-$filter = "fps=$Fps,split[a][b];[a]palettegen=max_colors=128:stats_mode=diff[p];[b][p]paletteuse=dither=none:diff_mode=rectangle"
+$filter = "fps=$Fps,scale=${Width}:-1:flags=lanczos,split[a][b];[a]palettegen=max_colors=128:stats_mode=diff[p];[b][p]paletteuse=dither=none:diff_mode=rectangle"
 ffmpeg -hide_banner -loglevel error -y -f concat -safe 0 -i $list -vf $filter -loop 0 $Out
 if ($LASTEXITCODE -ne 0) { throw "ffmpeg failed ($LASTEXITCODE); the frames are in $frames" }
 $size = (Get-Item $Out).Length

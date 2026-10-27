@@ -346,6 +346,26 @@ public class WindowTests
     }
 
     [Fact]
+    public void A_right_border_frames_the_edge_and_meets_the_footers_line_in_a_corner()
+    {
+        const int height = 20, width = 60, footerRows = 2;
+        var screen = NewScreen(height, width);
+        var root = new SplitContainer(SplitOrientation.Rows);
+        root.Add(new Window(new Element { IsFocusable = true }, "Tree"), 0);
+        var footer = new CommandMenu { Lines = [CommandLine.Message("one"), CommandLine.Message("two")] };
+        var desktop = screen.Add(new Desktop(root) { Bounds = new Rect(0, 0, height, width), Footer = footer, FooterRows = footerRows, RightBorder = true });
+        var surface = new Surface(height, width);
+
+        screen.Render(surface);
+        var last = width - 1;
+        var ruleRow = footer.Bounds.Row - 1;
+
+        Assert.Equal(width - 1, desktop.Root.Bounds.Width);       // the windows stop before the border
+        Assert.Equal("│", surface.RowText(ruleRow - 1)[last..]);
+        Assert.Equal("┘", surface.RowText(ruleRow)[last..]);
+    }
+
+    [Fact]
     public void At_the_bottom_the_taskbar_takes_the_last_row()
     {
         var (_, desktop, _, _) = NewDesktop(TaskBarPosition.BottomRight);

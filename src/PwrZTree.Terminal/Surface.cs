@@ -300,6 +300,10 @@ public readonly struct Canvas
     public void VerticalRule(int row, int column, int height, Style style = default) =>
         Rule(new Rect(row, column, height, 1), LineArms.Up | LineArms.Down, style);
 
+    /// <summary>One cell of line with only <paramref name="arms"/> (a corner: <c>Up | Left</c> is <c>┘</c>); <see cref="Surface.JoinRules"/> adds the arms of the rules reaching it.</summary>
+    public void Junction(int row, int column, LineArms arms, Style style = default) =>
+        Rule(new Rect(row, column, 1, 1), arms, style);
+
     private void Rule(Rect area, LineArms arms, Style style)
     {
         var target = new Rect(_bounds.Row + area.Row, _bounds.Column + area.Column, area.Height, area.Width).Intersect(_clip);

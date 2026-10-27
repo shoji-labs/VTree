@@ -9,7 +9,8 @@ namespace PwrZTree;
 /// <param name="Caption">Text for the status line (a demo's caption), or null.</param>
 /// <param name="Expect">Text that must be on screen before the play goes on (<see cref="PlayScript.ExpectTimeout"/>), or null.</param>
 /// <param name="Signal">A file to write in <see cref="SessionModeOptions.PlaySignals"/> (its name, then its text), for whoever records the play, or null.</param>
-public sealed record PlayStep(IReadOnlyList<KeyInput> Keys, TimeSpan Pause, string? Caption, string? Expect = null, (string Name, string Text)? Signal = null);
+/// <param name="Drag">A window's border dragged by the mouse: the window (its title, or <c>Files</c>) and how many cells, or null.</param>
+public sealed record PlayStep(IReadOnlyList<KeyInput> Keys, TimeSpan Pause, string? Caption, string? Expect = null, (string Name, string Text)? Signal = null, (string Target, int Cells)? Drag = null);
 
 /// <summary>
 /// Keys played into a session as if typed (<see cref="SessionModeOptions.Play"/>),
@@ -28,6 +29,9 @@ public sealed record PlayStep(IReadOnlyList<KeyInput> Keys, TimeSpan Pause, stri
 /// <item><c>signal resize 0.6</c>: writes the file <c>resize</c>, holding <c>0.6</c>, in
 /// <see cref="SessionModeOptions.PlaySignals"/>: the recorder acts on it (it resizes the
 /// terminal's window, which nothing inside the terminal can do).</item>
+/// <item><c>drag Info -20</c>: drags the border before a window (by its title; <c>Files</c>
+/// is the file list under the tree) 20 cells left or up, with the mouse, as a user does:
+/// the border beside it when windows are side by side, its title bar when stacked.</item>
 /// </list>
 /// Every step but a <c>wait</c> is followed by <see cref="StepPace"/>.
 /// A letter with Ctrl or Alt is sent in lower case, as a terminal sends it.
@@ -79,6 +83,8 @@ public static class PlayScript
                 return new PlayStep([], TimeSpan.Zero, null, rest);
             case "signal" when rest.Length > 0:
                 return new PlayStep([], StepPace, null, Signal: SignalOf(rest));
+            case "drag" when DragOf(rest) is { } drag:
+                return new PlayStep([], StepPace, null, Drag: drag);
         }
 
         var times = 1;
@@ -90,6 +96,15 @@ public static class PlayScript
 
         var key = Key(line) ?? throw new FormatException($"Play: '{line}' is not a key, 'type text', 'wait seconds' or 'say text'.");
         return new PlayStep([.. Enumerable.Repeat(key, times)], StepPace, null);
+    }
+
+    // "Info -20": the window, then the cells (the window's title may have spaces).
+    private static (string Target, int Cells)? DragOf(string rest)
+    {
+        var space = rest.LastIndexOf(' ');
+        return space > 0 && int.TryParse(rest[(space + 1)..], NumberStyles.AllowLeadingSign, CultureInfo.InvariantCulture, out var cells)
+            ? (rest[..space], cells)
+            : null;
     }
 
     // "resize 0.6": the file's name, then what it holds.

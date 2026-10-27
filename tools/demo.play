@@ -128,21 +128,22 @@ type Get-Job | Format-Table Id, Name, State, PSJobTypeName
 Enter
 wait 3
 
-# The terminal's window resized: the windows follow (and the console moves
-# under the tree when the window is no longer wide).
-say Resize the terminal: PwrZTree lays itself out again
-signal resize 0.8
+# The borders between windows are dragged with the mouse (windows tile; they
+# are resized, not moved). Pressing outside the console hands the keyboard
+# back to the tree, so no Escape here (in the tree it would ask to quit).
+say Drag the borders between windows: everything lays itself out again
+drag Info -24
 wait 1.2
-signal resize 0.65
+drag Files -6
 wait 1.2
-signal resize 0.5
-wait 2.5
-signal resize 0.75
+drag eXecute -12
+wait 2
+drag eXecute 12
+wait 0.8
+drag Files 6
+wait 0.8
+drag Info 24
 wait 1.5
-signal resize 1
-wait 2.5
-Escape
-wait 1
 
 # Any PowerShell drive: the registry, the environment.
 say L logs any PowerShell drive (Get-PSDrive): here a registry key, as Reg:
@@ -199,7 +200,7 @@ wait 3
 say q quits, and the prompt is where the UI was
 wait 1.5
 q
-expect Quit PwrZTree?
+expect Leave PwrZTree
 wait 1.5
 y
 wait 1

@@ -213,9 +213,11 @@ public sealed class Desktop : Element
         }
 
         var height = Math.Max(0, finalSize.Height - 1 - (footerRows > 0 ? footerRows + 1 : 0));
+        var border = RightBorder ? 1 : 0;
         Arrange(TaskBar, new Rect(bottomBar ? finalSize.Height - 1 : 0, 0, 1, finalSize.Width));
-        Arrange(Root, new Rect(top, 0, height, finalSize.Width));
+        Arrange(Root, new Rect(top, 0, height, Math.Max(0, finalSize.Width - border)));
         _ruleRow = footerRows > 0 ? top + height : -1;
+        _border = RightBorder ? (top, height + (footerRows > 0 ? 1 : 0)) : null;
         if (Footer is not null)
         {
             Footer.Arrange(new Rect(top + height + 1, 0, footerRows, finalSize.Width));
@@ -236,13 +238,33 @@ public sealed class Desktop : Element
     }
 
     private int _ruleRow = -1; // the line above the footer, or -1
+    private (int Top, int Height)? _border; // the right border's rows, or null
+
+    /// <summary>
+    /// A line down the right edge, as ZTW frames its screen (user, 2026-10-26:
+    /// the rightmost window had no border, its text ran to the edge). It meets
+    /// the footer's line in a corner.
+    /// </summary>
+    public bool RightBorder { get; set; }
 
     /// <inheritdoc/>
     public override void Render(Canvas canvas)
     {
+        var last = canvas.Width - 1;
+        var bordered = _border is not null && canvas.Width > 0;
         if (_ruleRow >= 0)
         {
-            canvas.HorizontalRule(_ruleRow, 0, canvas.Width, FooterRuleStyle);
+            canvas.HorizontalRule(_ruleRow, 0, bordered ? last : canvas.Width, FooterRuleStyle);
+        }
+
+        if (_border is { } border && bordered)
+        {
+            var corner = _ruleRow >= 0;
+            canvas.VerticalRule(border.Top, last, border.Height - (corner ? 1 : 0), FooterRuleStyle);
+            if (corner)
+            {
+                canvas.Junction(_ruleRow, last, LineArms.Up | LineArms.Left, FooterRuleStyle); // ┘
+            }
         }
 
         TaskBar.Entries.Clear();

@@ -41,6 +41,17 @@ public class PlayScriptTests
     }
 
     [Fact]
+    public void A_drag_names_a_window_maybe_with_spaces_and_the_cells()
+    {
+        const string window = "eXecute Demo:";
+        const int cells = -12;
+
+        var step = PlayScript.Parse([$"drag {window} {cells}"]).Single();
+
+        Assert.Equal((window, cells), step.Drag);
+    }
+
+    [Fact]
     public void A_line_that_is_not_a_step_names_itself()
     {
         const string bad = "Hyper+X";

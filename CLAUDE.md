@@ -221,10 +221,13 @@ in a console window (see "eXecute" and "One console per drive").
   (`TreeModel.RevealAsync`), and `$PWD` follows the cursor from there
   (`LocationSync`, per logged drive; switching drives moves `$PWD` too).
   `q`, Esc in the tree, or the hotkey (even at an eXecute prompt:
-  `SessionMode.Leave`) leave. **`q` and Esc ask first** (user, 2026-10-26:
-  "ZTW asks for confirmation"; spec DN-15): `QUIT: PwrZTree` / `prompt at:`
-  the location, Enter, Y or Q again quit, N or Esc stay. The hotkey toggles
-  the mode and does not ask. The option to turn the question off (ZTW's
+  `SessionMode.Leave`) leave. **`q` and Esc ask first, in ZTW's pattern**
+  (user, 2026-10-26: "ZTW asks for confirmation", then "not identical to
+  ZtreeWin, see the pattern they use"; observed in ZTW 2.4.217): the title
+  `QUIT` alone, an empty line, then the question (ours: "Leave PwrZTree for
+  the prompt at …?") with `[No]  Yes/Quit  Esc Cancel` on the right. **No
+  is the default** (Enter stays); Y, or Q again, quits (`ConfirmBar.YesLabel`,
+  `AgainKey`). The hotkey toggles the mode and does not ask. The option to turn the question off (ZTW's
   4A) waits for `Options.psd1`. The menu lists only the commands that work.
 - Verified through wmux in an interactive pwsh: Alt+z, two Downs, Alt+z: the
   prompt at the new folder, `LocationChangedAction` fired twice; `x`, `cd ..`
@@ -1915,10 +1918,21 @@ showing the PSDrives, the registry and the environment.
   `ForeignText.ScreenWords`): ConPTY writes runs of spaces as cursor-forward
   (`CSI n C`), so stripping escapes joined words ("Claude Codev2"); they
   become spaces, and moves become line breaks.
-- **Window resizing**: `signal resize 0.6` writes a file the recorder
-  watches (`SessionModeOptions.PlaySignals`); it restores and sizes the
-  Windows Terminal window, or maximises it at 1. Frames stay the maximised
-  size, a smaller window drawn on a dark desktop.
+- **Resizing means the borders between windows** (user: "re-size the
+  internal borders, not the window, that will mess up the full screen and
+  the video"): `drag Info -24` presses on the border before a window (by
+  title; `Files` is the file list), moves it in steps and releases, through
+  the real mouse path (`SessionMode.DragAsync`, `BorderOf`). The recorder
+  can still resize the terminal's window (`signal resize`), but the demo
+  does not.
+- **Recorded full screen** (user): `wt --fullscreen`, no tabs or title bar;
+  the recorder's thread is per-monitor DPI aware (`SetThreadDpiAwarenessContext`),
+  or rectangles and PrintWindow come out scaled down and soft. Frames are
+  2560 px wide (`-FrameWidth`, the MP4's), the GIF scaled to 1600.
+- **The screen's right edge is framed** (user: "no border in the right most
+  border and letters cut off"): `Desktop.RightBorder`, a line down the last
+  column meeting the footer's line in `┘` (`Canvas.Junction`, a cell with
+  only some arms: rules give every cell both, so two rules make `┼`).
 - **Linux is a separate recording** (user: "you cannot call linux from the
   windows demo"): `Record-Demo.ps1 -Linux` opens the window on `wsl -u root
   -e pwsh` (root, so no user name shows), running the same build from the

@@ -58,4 +58,26 @@ public class ConfirmBarTests
 
         Assert.Empty(answers);
     }
+
+    [Fact]
+    public void Quit_is_drawn_in_ZTWs_pattern_the_title_alone_then_the_question_and_No_by_default()
+    {
+        const string title = "QUIT", question = "Leave PwrZTree?", answers = "[No]  Yes/Quit  Esc Cancel";
+        var screen = new Screen(Height, Width, new UiThread());
+        screen.Add(new ConfirmBar(title, string.Empty, string.Empty, string.Empty, question, offerAll: false)
+        {
+            Default = ConfirmChoice.No,
+            AgainKey = QuitKey,
+            YesLabel = "&Yes/&Quit",
+            Bounds = new Rect(0, 0, Height, Width),
+        });
+        var surface = new Surface(Height, Width);
+
+        screen.Render(surface);
+
+        Assert.Equal(title, surface.RowText(0).Trim());
+        Assert.Equal(string.Empty, surface.RowText(1).Trim());
+        Assert.StartsWith(question, surface.RowText(2), StringComparison.Ordinal);
+        Assert.EndsWith(answers, surface.RowText(2).TrimEnd(), StringComparison.Ordinal);
+    }
 }
