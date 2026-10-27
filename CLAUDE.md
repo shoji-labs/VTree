@@ -1876,8 +1876,10 @@ theme for the Window style MacOs/WindowsOs".
 - **Shipped** (module level): **XTreeGold** (the default: ZTW's default
   colours, which are XTreeGold's, in the VGA palette as RGB, so it looks
   the same in any terminal); **Dark** and **Light** (Claude Code's palette:
-  the terminal's own background, an orange accent, lavender, its success,
-  error and warning colours); **Dark/Light (colour-blind)** (blue for
+  an orange accent, lavender, its success, error and warning colours, each
+  on a background of its own, near-black and white. They first used the
+  terminal's own background, which made Light dark in a dark terminal;
+  user: "the light theme still has a dark background"); **Dark/Light (colour-blind)** (blue for
   success, orange for failure, as Claude Code's daltonized themes);
   **Dark ANSI** (the built-in) and **Light ANSI** (only the 16 colours, so
   they follow the terminal's scheme).
