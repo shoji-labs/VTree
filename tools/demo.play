@@ -1,0 +1,91 @@
+# The README demo, played by tools\Record-Demo.ps1 into tools\Show-LiveTree.ps1
+# (sandbox drive Demo:, the cursor at its root, -Bulk files there).
+# One step a line: a key (Down, Ctrl+T, Down*3, t), 'type text', 'wait seconds', 'say caption'.
+
+wait 2
+say PwrZTree: ZTreeWin's tree and file window, on any PowerShell drive
+wait 2.5
+
+# The tree: $PWD follows the cursor, and folders show the user's own prompt (git).
+say The prompt's $PWD follows the cursor; folders show your prompt's git state
+Down*3
+wait 2.5
+
+# The file window and its formats.
+say Enter lists the folder's items; Alt+F changes the format
+Enter
+wait 1
+Alt+F*2
+wait 2
+
+# The viewer: JSON as a tree, CSV as a grid, a big log searched.
+Home
+Down*11
+say V views anything: JSON as a tree
+v
+wait 1.5
+Right
+Down
+Right
+Down*3
+wait 2
+Escape
+Up*2
+say CSV as a spreadsheet, the header fixed
+v
+wait 1.5
+Right*3
+Down*8
+wait 2
+Escape
+Up*5
+say Text and hex at any size: 200,000 lines, searched
+v
+wait 1.5
+f
+type ERROR
+Enter
+wait 2.5
+Escape
+
+# Tagging, then a copy that runs as a PowerShell job.
+Escape
+Up*3
+Enter
+say Ctrl+T tags everything listed: $Tagged is a real PowerShell variable
+Ctrl+T
+wait 2
+say Ctrl+C copies the tagged items: a thread job in Get-Job, with live progress
+Ctrl+C
+wait 1
+Enter
+wait 0.8
+type dst
+wait 0.5
+Enter
+wait 1
+Escape
+wait 4
+
+# eXecute: the user's own prompt inside.
+say x opens your own prompt inside: PSReadLine, history, completion
+x
+wait 4
+type $Tagged.Count
+Enter
+wait 1.5
+type Get-Job | Format-Table Id, Name, State
+Enter
+wait 3
+Escape
+wait 1
+
+# Help, then quit (it asks first).
+F1
+wait 3
+Escape
+say q quits, and the prompt is where the UI was
+wait 1.5
+q
+wait 1.5
+y

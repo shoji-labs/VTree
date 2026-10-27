@@ -44,10 +44,14 @@ public sealed class SplitContainer : Element
     public int MinimumSize { get; set; } = 3;
 
     /// <summary>The borders.</summary>
-    public Style BorderStyle { get; set; } = Style.Colors(Color.BrightBlack, Color.Black);
+    public Style BorderStyle { get => _borderStyle ?? Theme.Border; set => _borderStyle = value; }
+
+    private Style? _borderStyle;
 
     /// <summary>A border while it is dragged.</summary>
-    public Style DragStyle { get; set; } = Style.Colors(Color.BrightCyan, Color.Black);
+    public Style DragStyle { get => _dragStyle ?? Theme.Drag; set => _dragStyle = value; }
+
+    private Style? _dragStyle;
 
     /// <summary>
     /// Adds a child with a preferred size (rows or columns); 0 means "what is
@@ -202,7 +206,7 @@ public sealed class SplitContainer : Element
         {
             case MouseAction.Press when e.Button == MouseButton.Left:
                 // A title bar's lights stay buttons; the rest of it is the border.
-                _dragging = _borders.FindIndex(b => b.Position == along && !(b.TitleBar && Window.IsLight(at.Column - b.After.Bounds.Column)));
+                _dragging = _borders.FindIndex(b => b.Position == along && !(b.TitleBar && b.After is Window window && window.ButtonAt(at.Column - b.After.Bounds.Column) is not null));
                 e.Handled = _dragging >= 0;
                 break;
             case MouseAction.Move when _dragging >= 0:

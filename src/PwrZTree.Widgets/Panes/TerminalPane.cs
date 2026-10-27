@@ -42,19 +42,29 @@ public sealed class TerminalPane : Element
     public string PrefixLabel { get; set; } = "F12";
 
     /// <summary>Frame and labels.</summary>
-    public Style FrameStyle { get; set; } = Style.Colors(Color.BrightBlue, Color.Black);
+    public Style FrameStyle { get => _frameStyle ?? Theme.Frame; set => _frameStyle = value; }
+
+    private Style? _frameStyle;
 
     /// <summary>The title.</summary>
-    public Style TitleStyle { get; set; } = Style.Colors(Color.BrightWhite, Color.Black);
+    public Style TitleStyle { get => _titleStyle ?? Theme.PaneTitle; set => _titleStyle = value; }
+
+    private Style? _titleStyle;
 
     /// <summary>The focus label and a running progress.</summary>
-    public Style ActiveStyle { get; set; } = Style.Colors(Color.BrightGreen, Color.Black);
+    public Style ActiveStyle { get => _activeStyle ?? Theme.On(Theme.Done, Theme.Frame); set => _activeStyle = value; }
+
+    private Style? _activeStyle;
 
     /// <summary>A failed or failing progress.</summary>
-    public Style ErrorStyle { get; set; } = Style.Colors(Color.BrightRed, Color.Black);
+    public Style ErrorStyle { get => _errorStyle ?? Theme.On(Theme.Error, Theme.Frame); set => _errorStyle = value; }
+
+    private Style? _errorStyle;
 
     /// <summary>A progress with warnings.</summary>
-    public Style WarningStyle { get; set; } = Style.Colors(Color.BrightYellow, Color.Black);
+    public Style WarningStyle { get => _warningStyle ?? Theme.On(Theme.Warning, Theme.Frame); set => _warningStyle = value; }
+
+    private Style? _warningStyle;
 
     /// <summary>Where the program draws, relative to the pane: inside the frame. Empty when minimised.</summary>
     public Rect Interior => IsMinimised ? default

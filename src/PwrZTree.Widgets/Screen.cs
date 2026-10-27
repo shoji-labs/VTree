@@ -59,6 +59,11 @@ public sealed class Screen : Element
         ArgumentNullException.ThrowIfNull(surface);
         UiThread.VerifyAccess();
         UpdateLayout();
+        if (HasOwnTheme)
+        {
+            surface.Canvas.Clear(Theme.Background); // what no element covers takes the theme's background
+        }
+
         Draw(this, surface.Canvas);
         surface.JoinRules(); // borders drawn by different elements meet in junctions
     }

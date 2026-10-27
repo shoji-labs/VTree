@@ -76,6 +76,13 @@ public sealed record InfoPanelColors
     /// <summary>ZTW's statistics panel in the dark scheme.</summary>
     public static InfoPanelColors Default { get; } = new();
 
+    /// <summary>A theme's panel: frames and labels, values.</summary>
+    public static InfoPanelColors From(Theme theme)
+    {
+        ArgumentNullException.ThrowIfNull(theme);
+        return new() { Frame = theme.Frame, Label = theme.Frame, Value = theme.Value };
+    }
+
     /// <summary>ZTW's original blue.</summary>
     public static InfoPanelColors Classic { get; } = new()
     {
@@ -105,7 +112,9 @@ public sealed class InfoPanel : Element
     public IReadOnlyList<InfoLine> Lines { get; set; } = [];
 
     /// <summary>Colours by role.</summary>
-    public InfoPanelColors Colors { get; set; } = InfoPanelColors.Default;
+    public InfoPanelColors Colors { get => _colors ?? InfoPanelColors.From(Theme); set => _colors = value; }
+
+    private InfoPanelColors? _colors;
 
     /// <summary>
     /// The panel shares its left side with the window frame beside it (ZTW):

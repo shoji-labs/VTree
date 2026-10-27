@@ -81,10 +81,14 @@ public sealed class TaskBar : Element
     public string Right { get; set; } = string.Empty;
 
     /// <summary>The bar.</summary>
-    public Style BarStyle { get; set; } = Style.Colors(Color.White, Color.BrightBlack);
+    public Style BarStyle { get => _barStyle ?? Theme.TaskBar; set => _barStyle = value; }
+
+    private Style? _barStyle;
 
     /// <summary>A minimised window's entry.</summary>
-    public Style DimStyle { get; set; } = Style.Colors(Color.Black, Color.BrightBlack);
+    public Style DimStyle { get => _dimStyle ?? Theme.TaskBarDim; set => _dimStyle = value; }
+
+    private Style? _dimStyle;
 
     /// <summary>The light of a window or an idle entry.</summary>
     public Color IdleLight { get; set; } = Color.White;

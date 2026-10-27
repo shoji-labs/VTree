@@ -19,11 +19,15 @@ public sealed class DataTreeView : Element
     public DataTreeView(TreeModel model)
     {
         ArgumentNullException.ThrowIfNull(model);
-        Tree = Add(new TreeView(model) { Colors = DataColors });
+        Tree = Add(new TreeView(model) { ThemeColors = DataColors });
     }
 
-    /// <summary>The colours of a document's tree: values in the viewer's value colour.</summary>
-    public static TreeViewColors DataColors { get; } = TreeViewColors.Default with { Detail = Style.Colors(Color.BrightYellow, Color.Black) };
+    /// <summary>The colours of a document's tree: values in the theme's value colour.</summary>
+    public static TreeViewColors DataColors(Theme theme)
+    {
+        ArgumentNullException.ThrowIfNull(theme);
+        return TreeViewColors.From(theme) with { Detail = Theme.On(theme.Value, theme.Folder) };
+    }
 
     /// <summary>The tree (focus it, not this element).</summary>
     public TreeView Tree { get; }
@@ -38,7 +42,9 @@ public sealed class DataTreeView : Element
     public Func<TreeNode, string> Place { get; set; } = DefaultPlace;
 
     /// <summary>Colours of the status and command lines.</summary>
-    public ViewerColors Colors { get; set; } = ViewerColors.Default;
+    public ViewerColors Colors { get => _colors ?? ViewerColors.From(Theme); set => _colors = value; }
+
+    private ViewerColors? _colors;
 
     /// <summary>The command line at the bottom.</summary>
     public CommandLine Commands => new("VIEW", CanSwitch

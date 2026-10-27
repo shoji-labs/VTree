@@ -142,6 +142,18 @@ public class Element
     /// <summary>The parent, or null for the root or a detached element.</summary>
     public Element? Parent { get; private set; }
 
+    private Theme? _theme;
+
+    /// <summary>The colours it draws with: its own, else its parent's, else <see cref="Theme.Ansi"/>.</summary>
+    public Theme Theme
+    {
+        get => _theme ?? Parent?.Theme ?? Theme.Ansi;
+        set => _theme = value;
+    }
+
+    /// <summary>Whether a theme was given to this element itself (not inherited).</summary>
+    public bool HasOwnTheme => _theme is not null;
+
     /// <summary>Children in document order.</summary>
     public IReadOnlyList<Element> Children => _children;
 

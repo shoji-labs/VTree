@@ -68,7 +68,9 @@ public sealed class Desktop : Element
     public int FooterRows { get; set; }
 
     /// <summary>The line between the windows and the footer (the borders' colour).</summary>
-    public Style FooterRuleStyle { get; set; } = Style.Colors(Color.BrightBlack, Color.Black);
+    public Style FooterRuleStyle { get => _footerRuleStyle ?? Theme.Border; set => _footerRuleStyle = value; }
+
+    private Style? _footerRuleStyle;
 
     /// <summary>
     /// More taskbar entries after the windows' (jobs, logged drives), asked

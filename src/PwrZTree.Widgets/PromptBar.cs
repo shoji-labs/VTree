@@ -61,13 +61,19 @@ public sealed class PromptBar : Element
     public Func<string, int, PromptCompletion?>? Complete { get; set; }
 
     /// <summary>Words.</summary>
-    public Style Text { get; set; } = Style.Colors(Color.BrightBlue, Color.Black);
+    public Style Text { get => _text ?? Theme.Frame; set => _text = value; }
+
+    private Style? _text;
 
     /// <summary>Keys, the subject and the line.</summary>
-    public Style Value { get; set; } = Style.Colors(Color.BrightYellow, Color.Black);
+    public Style Value { get => _value ?? Theme.Value; set => _value = value; }
+
+    private Style? _value;
 
     /// <summary>The cursor's cell.</summary>
-    public Style Cursor { get; set; } = Style.Colors(Color.Black, Color.BrightYellow);
+    public Style Cursor { get => _cursor ?? Theme.Cursor; set => _cursor = value; }
+
+    private Style? _cursor;
 
     /// <summary>
     /// A note about the line, shown in the keys' place while set: what it
@@ -80,7 +86,9 @@ public sealed class PromptBar : Element
     public bool NoteIsError { get; set; }
 
     /// <summary>A note that is an error.</summary>
-    public Style Error { get; set; } = Style.Colors(Color.BrightRed, Color.Black);
+    public Style Error { get => _error ?? Theme.On(Theme.Error, Theme.Frame); set => _error = value; }
+
+    private Style? _error;
 
     /// <summary>Which keys the key line lists.</summary>
     public IReadOnlyList<string> Keys { get; set; } = ["{◄─┘} OK", "{Esc} Cancel", "{↑↓} History", "{Tab} Complete"];

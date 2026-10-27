@@ -1,0 +1,103 @@
+using System.Globalization;
+using PwrZTree.Terminal;
+
+namespace PwrZTree;
+
+/// <summary>One step of a <see cref="PlayScript"/>: keys to press, a pause, or a caption.</summary>
+/// <param name="Keys">The keys, pressed <see cref="PlayScript.TypePace"/> apart (none for a pause or a caption).</param>
+/// <param name="Pause">How long to wait after the step.</param>
+/// <param name="Caption">Text for the status line (a demo's caption), or null.</param>
+public sealed record PlayStep(IReadOnlyList<KeyInput> Keys, TimeSpan Pause, string? Caption);
+
+/// <summary>
+/// Keys played into a session as if typed (<see cref="SessionModeOptions.Play"/>),
+/// for a recorded demo: no keys are sent to the desktop, so nothing reaches
+/// another window. A step is a line:
+/// <list type="bullet">
+/// <item><c>Down</c>, <c>Enter</c>, <c>F3</c>, <c>Ctrl+T</c>, <c>Alt+S</c>, <c>Shift+F10</c>, <c>t</c>: one key (KeyCode names, or one character);</item>
+/// <item><c>Down*3</c>: the key three times;</item>
+/// <item><c>type *.log</c>: the text, one character at a time;</item>
+/// <item><c>wait 1.5</c>: seconds of nothing;</item>
+/// <item><c>say Tag files, then copy them</c>: a caption on the status line.</item>
+/// </list>
+/// Every step but a <c>wait</c> is followed by <see cref="StepPace"/>.
+/// </summary>
+public static class PlayScript
+{
+    /// <summary>The pause after each step.</summary>
+    public static readonly TimeSpan StepPace = TimeSpan.FromMilliseconds(450);
+
+    /// <summary>The pause between the keys of one step.</summary>
+    public static readonly TimeSpan TypePace = TimeSpan.FromMilliseconds(70);
+
+    /// <summary>The steps of <paramref name="lines"/>; a line it cannot read throws, naming it.</summary>
+    public static List<PlayStep> Parse(IEnumerable<string> lines)
+    {
+        ArgumentNullException.ThrowIfNull(lines);
+        var steps = new List<PlayStep>();
+        foreach (var raw in lines)
+        {
+            var line = raw.Trim();
+            if (line.Length == 0 || line.StartsWith('#'))
+            {
+                continue;
+            }
+
+            steps.Add(Step(line));
+        }
+
+        return steps;
+    }
+
+    private static PlayStep Step(string line)
+    {
+        var space = line.IndexOf(' ', StringComparison.Ordinal);
+        var verb = space < 0 ? line : line[..space];
+        var rest = space < 0 ? string.Empty : line[(space + 1)..];
+        switch (verb)
+        {
+            case "wait" when double.TryParse(rest, NumberStyles.Float, CultureInfo.InvariantCulture, out var seconds):
+                return new PlayStep([], TimeSpan.FromSeconds(seconds), null);
+            case "type" when rest.Length > 0:
+                return new PlayStep([.. rest.Select(c => new KeyInput(KeyCode.Character, c))], StepPace, null);
+            case "say":
+                return new PlayStep([], StepPace, rest);
+        }
+
+        var times = 1;
+        var star = line.LastIndexOf('*');
+        if (star > 0 && int.TryParse(line[(star + 1)..], NumberStyles.None, CultureInfo.InvariantCulture, out var count))
+        {
+            (line, times) = (line[..star], count);
+        }
+
+        var key = Key(line) ?? throw new FormatException($"Play: '{line}' is not a key, 'type text', 'wait seconds' or 'say text'.");
+        return new PlayStep([.. Enumerable.Repeat(key, times)], StepPace, null);
+    }
+
+    private static KeyInput? Key(string chord)
+    {
+        var modifiers = KeyModifiers.None;
+        var parts = chord.Length > 1 ? chord.Split('+') : [chord];
+        foreach (var part in parts[..^1])
+        {
+            modifiers |= part switch
+            {
+                "Ctrl" => KeyModifiers.Control,
+                "Alt" => KeyModifiers.Alt,
+                "Shift" => KeyModifiers.Shift,
+                _ => throw new FormatException($"Play: '{part}' in '{chord}' is not Ctrl, Alt or Shift."),
+            };
+        }
+
+        var name = parts[^1];
+        if (name.Length == 1)
+        {
+            return new KeyInput(KeyCode.Character, name[0], modifiers);
+        }
+
+        return Enum.TryParse<KeyCode>(name, ignoreCase: false, out var code) && code != KeyCode.Character
+            ? new KeyInput(code, Modifiers: modifiers)
+            : null;
+    }
+}

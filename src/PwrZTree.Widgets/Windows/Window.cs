@@ -22,11 +22,23 @@ public sealed class WindowCommandEventArgs(WindowCommand command) : EventArgs
     public WindowCommand Command { get; } = command;
 }
 
+/// <summary>How a window's title bar is laid out (a theme's <see cref="Theme.Chrome"/>).</summary>
+public enum WindowChrome
+{
+    /// <summary>macOS: three lights on the left (close, minimise, full screen), the title centred.</summary>
+    MacOS,
+
+    /// <summary>Windows: the title on the left, <c>─ □ ×</c> (minimise, full screen, close) on the right.</summary>
+    Windows,
+}
+
 /// <summary>
-/// A window, macOS style (CLAUDE.md, "Windows and the taskbar"): a title bar
-/// with three lights on the left (red close, yellow minimise, green full
-/// screen; grey while another window is active) and the title centred, over
-/// its content, which fills the rest. Windows are tiled by a
+/// A window (CLAUDE.md, "Windows and the taskbar"): a title bar over its
+/// content, which fills the rest. The title bar follows the theme's
+/// <see cref="Theme.Chrome"/>: macOS (three lights on the left, red close,
+/// yellow minimise, green full screen, grey while another window is active;
+/// the title centred) or Windows (the title on the left, minimise, full
+/// screen and close on the right). Windows are tiled by a
 /// <see cref="SplitContainer"/>: they cannot be moved, only the borders
 /// between them resized.
 /// </summary>
@@ -95,10 +107,14 @@ public sealed class Window : Element
     public bool IsFinished { get; set; }
 
     /// <summary>The title bar.</summary>
-    public Style BarStyle { get; set; } = Style.Colors(Color.White, Color.BrightBlack);
+    public Style BarStyle { get => _barStyle ?? Theme.TitleBar; set => _barStyle = value; }
+
+    private Style? _barStyle;
 
     /// <summary>The title bar of the active window.</summary>
-    public Style ActiveBarStyle { get; set; } = Style.Colors(Color.Black, Color.White);
+    public Style ActiveBarStyle { get => _activeBarStyle ?? Theme.ActiveTitleBar; set => _activeBarStyle = value; }
+
+    private Style? _activeBarStyle;
 
     /// <summary>Close, minimise and full screen lights, active.</summary>
     public (Color Close, Color Minimise, Color FullScreen) Lights { get; set; } = (Color.BrightRed, Color.BrightYellow, Color.BrightGreen);
@@ -109,8 +125,34 @@ public sealed class Window : Element
     /// <summary>A title bar button was clicked.</summary>
     public event EventHandler<WindowCommandEventArgs>? Command;
 
-    /// <summary>Whether <paramref name="column"/> of the title bar is one of the lights.</summary>
-    public static bool IsLight(int column) => column is CloseColumn or MinimiseColumn or FullScreenColumn;
+    // Windows chrome: the buttons' columns from the right edge.
+    private const int WindowsCloseFromRight = 2;
+    private const int WindowsFullScreenFromRight = 4;
+    private const int WindowsMinimiseFromRight = 6;
+
+    /// <summary>The button at <paramref name="column"/> of the title bar, or null (the rest of the bar).</summary>
+    public WindowCommand? ButtonAt(int column)
+    {
+        if (Theme.Chrome == WindowChrome.MacOS)
+        {
+            return column switch
+            {
+                CloseColumn => WindowCommand.Close,
+                MinimiseColumn => WindowCommand.Minimise,
+                FullScreenColumn => WindowCommand.FullScreen,
+                _ => null,
+            };
+        }
+
+        var fromRight = Bounds.Width - column;
+        return fromRight switch
+        {
+            WindowsCloseFromRight => WindowCommand.Close,
+            WindowsFullScreenFromRight => WindowCommand.FullScreen,
+            WindowsMinimiseFromRight => WindowCommand.Minimise,
+            _ => null,
+        };
+    }
 
     /// <summary>Raises <see cref="Command"/> (the host's keys use it too).</summary>
     public void Request(WindowCommand command) => Command?.Invoke(this, new WindowCommandEventArgs(command));
@@ -136,6 +178,12 @@ public sealed class Window : Element
         var active = IsFocusWithin;
         var bar = active ? ActiveBarStyle : BarStyle;
         canvas.Fill(new Rect(0, 0, 1, canvas.Width), ' ', bar);
+        if (Theme.Chrome == WindowChrome.Windows)
+        {
+            RenderWindowsBar(canvas, bar);
+            return;
+        }
+
         Light(canvas, CloseColumn, active ? Lights.Close : InactiveLight, bar);
         Light(canvas, MinimiseColumn, active ? Lights.Minimise : InactiveLight, bar);
         Light(canvas, FullScreenColumn, active ? Lights.FullScreen : InactiveLight, bar);
@@ -152,7 +200,32 @@ public sealed class Window : Element
 
         if (status.Length > 0)
         {
-            canvas.Write(0, canvas.Width - TextCells.Width(status), status, StatusStyle ?? bar);
+            canvas.Write(0, canvas.Width - TextCells.Width(status), status, StatusStyle is { } state ? Theme.On(state, bar) : bar);
+        }
+    }
+
+    // Windows: " Title          status ─ □ × " (the buttons in the bar's colour).
+    private void RenderWindowsBar(Canvas canvas, Style bar)
+    {
+        var width = canvas.Width;
+        if (width > WindowsMinimiseFromRight)
+        {
+            canvas.Write(0, width - WindowsMinimiseFromRight, "─", bar);
+            canvas.Write(0, width - WindowsFullScreenFromRight, "□", bar);
+            canvas.Write(0, width - WindowsCloseFromRight, "×", bar);
+        }
+
+        var status = Status.Length > 0 ? Status + " " : string.Empty;
+        var buttons = width - WindowsMinimiseFromRight - 1;
+        if (status.Length > 0 && buttons - TextCells.Width(status) > 1)
+        {
+            canvas.Write(0, buttons - TextCells.Width(status), status, StatusStyle is { } state ? Theme.On(state, bar) : bar);
+        }
+
+        var room = buttons - TextCells.Width(status) - 2;
+        if (room > 2)
+        {
+            canvas.Write(0, 1, TextCells.Truncate(Title, room), bar);
         }
     }
 
@@ -167,14 +240,7 @@ public sealed class Window : Element
             return;
         }
 
-        WindowCommand? command = at.Column switch
-        {
-            CloseColumn => WindowCommand.Close,
-            MinimiseColumn => WindowCommand.Minimise,
-            FullScreenColumn => WindowCommand.FullScreen,
-            _ => null,
-        };
-        if (command is { } chosen)
+        if (ButtonAt(at.Column) is { } chosen)
         {
             Request(chosen);
             e.Handled = true;

@@ -41,4 +41,7 @@ public sealed class SessionModeOptions
 
     /// <summary>Copy the tagged items here at the start, as Ctrl+C then Enter would (for screenshots of an operation's progress).</summary>
     public string? CopyTaggedTo { get; init; }
+
+    /// <summary>Keys played into the session once it has started, as if typed (<see cref="PlayScript"/>; for a recorded demo).</summary>
+    public IReadOnlyList<string> Play { get; init; } = [];
 }

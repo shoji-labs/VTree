@@ -64,7 +64,10 @@ param(
     # Copy the tagged items (-Tag) here at the start, as Ctrl+C then Enter (for screenshots of progress).
     [string]$CopyTagged,
     # Put this many 1 MB files (bulkNNNN.bin) in the selected folder, so a copy takes a while.
-    [int]$Bulk = 0
+    [int]$Bulk = 0,
+    # Keys played into the session as if typed, one step a line (PwrZTree.PlayScript: keys, 'type text',
+    # 'wait seconds', 'say caption'); for tools\Record-Demo.ps1.
+    [string]$PlayFile
 )
 
 Write-Verbose "Creating the sandbox at '$Sandbox'."
@@ -138,6 +141,7 @@ New-PSDrive -Name Demo -PSProvider FileSystem -Root $Sandbox -Scope Global | Out
 $here = Get-Location
 try {
     Set-Location (Join-Path 'Demo:\' $Select)
+    [string[]] $play = if ($PlayFile) { Get-Content -LiteralPath $PlayFile } else { @() }
     $options = [PwrZTree.SessionModeOptions]@{
         TaskBar     = $TaskBar
         LoadProfile = -not $NoConsoleProfile -and -not [PwrZTree.SessionMode]::StartedWithoutProfile()
@@ -150,6 +154,7 @@ try {
         View        = $View
         Search      = $Search
         CopyTaggedTo = $CopyTagged
+        Play        = $play
     }
     [PwrZTree.SessionMode]::Run($ExecutionContext.SessionState, $options)
 }

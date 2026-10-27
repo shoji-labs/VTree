@@ -39,6 +39,20 @@ public sealed record FileListColors
 
     /// <summary>The dark scheme.</summary>
     public static FileListColors Default { get; } = new();
+
+    /// <summary>A theme's file window.</summary>
+    public static FileListColors From(Theme theme)
+    {
+        ArgumentNullException.ThrowIfNull(theme);
+        return new()
+        {
+            Normal = theme.File,
+            Highlight = theme.Bar,
+            Message = Theme.On(theme.Frame, theme.File),
+            Error = Theme.On(theme.Error, theme.File),
+            Tag = Theme.On(theme.Tag, theme.File),
+        };
+    }
 }
 
 /// <summary>
@@ -89,7 +103,9 @@ public sealed class FileListView : Element
     public bool ShowCursor { get; set; } = true;
 
     /// <summary>Colours by role.</summary>
-    public FileListColors Colors { get; set; } = FileListColors.Default;
+    public FileListColors Colors { get => _colors ?? FileListColors.From(Theme); set => _colors = value; }
+
+    private FileListColors? _colors;
 
     /// <summary>Where an item's name leads (a file's <c>file://</c> link), or null.</summary>
     public Func<FileEntry, Hyperlink?>? Links { get; set; }

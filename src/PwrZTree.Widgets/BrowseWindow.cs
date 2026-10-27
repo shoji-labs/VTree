@@ -29,18 +29,9 @@ public sealed record BrowseDrive(string Name, Func<TreeModel> Open)
 /// </summary>
 public sealed class BrowseWindow : Element
 {
-    /// <summary>The window's colours: the tree's, inverted.</summary>
-    public static TreeViewColors Inverted { get; } = new()
-    {
-        Normal = Style.Colors(Color.Black, Color.Cyan),
-        Highlight = Style.Colors(Color.BrightWhite, Color.Blue),
-        Detail = Style.Colors(Color.Black, Color.Cyan),
-        Error = Style.Colors(Color.Red, Color.Cyan),
-        Changed = Style.Colors(Color.BrightWhite, Color.Cyan),
-        Busy = Style.Colors(Color.Blue, Color.Cyan),
-    };
-
     private TreeView? _tree;
+    private Style? _text;
+    private Style? _key;
 
     /// <summary>A window over <paramref name="drives"/>, showing <paramref name="drive"/>.</summary>
     public BrowseWindow(IReadOnlyList<BrowseDrive> drives, int drive)
@@ -73,10 +64,10 @@ public sealed class BrowseWindow : Element
     public TreeView Tree => _tree!;
 
     /// <summary>Frame and words.</summary>
-    public Style Text { get; set; } = Style.Colors(Color.Black, Color.Cyan);
+    public Style Text { get => _text ?? Theme.Popup; set => _text = value; }
 
     /// <summary>Keys.</summary>
-    public Style Key { get; set; } = Style.Colors(Color.Blue, Color.Cyan);
+    public Style Key { get => _key ?? Theme.PopupKey; set => _key = value; }
 
     /// <summary>Enter: the highlighted container's path.</summary>
     public event EventHandler<string>? Chosen;
@@ -104,7 +95,7 @@ public sealed class BrowseWindow : Element
         }
 
         Drive = drive;
-        _tree = Add(new TreeView(Drives[drive].Open()) { Colors = Inverted });
+        _tree = Add(new TreeView(Drives[drive].Open()) { ThemeColors = TreeViewColors.Popup });
         var controller = new TreeController(_tree);
         controller.Keymap.Remove(new KeyInput(KeyCode.Character, '-')); // the browse window never unlogs
         controller.Keymap.Remove(new KeyInput(KeyCode.Character, '_'));

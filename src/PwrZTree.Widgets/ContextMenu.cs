@@ -43,6 +43,13 @@ public sealed record ContextMenuColors
 
     /// <summary>The dark scheme (the selection is the tree's highlight bar).</summary>
     public static ContextMenuColors Default { get; } = new();
+
+    /// <summary>A theme's menus.</summary>
+    public static ContextMenuColors From(Theme theme)
+    {
+        ArgumentNullException.ThrowIfNull(theme);
+        return new() { Normal = theme.Menu, Selected = theme.Bar, Disabled = theme.MenuDisabled };
+    }
 }
 
 /// <summary>
@@ -76,13 +83,18 @@ public sealed class ContextMenu : Element
     public int Selected { get; private set; }
 
     /// <summary>Colours by role.</summary>
-    public ContextMenuColors Colors { get; set; } = ContextMenuColors.Default;
+    public ContextMenuColors Colors { get => _colors ?? ContextMenuColors.From(Theme); set => _colors = value; }
+
+    private ContextMenuColors? _colors;
 
     /// <summary>Whether it is on a screen.</summary>
     public bool IsOpen => _shownOn is not null;
 
     /// <summary>Raised after it closed, chosen or not.</summary>
     public event EventHandler? Closed;
+
+    /// <summary>Raised when the selection moved (a preview of what the item would do, such as a theme's colours).</summary>
+    public event EventHandler? SelectionChanged;
 
     /// <summary>Width and height including the frame.</summary>
     public (int Height, int Width) Measure()
@@ -208,15 +220,25 @@ public sealed class ContextMenu : Element
         return -1;
     }
 
+    /// <summary>Selects the item at <paramref name="index"/> (one that can be chosen; anything else is ignored).</summary>
+    public void Select(int index)
+    {
+        if (index != Selected && index >= 0 && index < Items.Count && Items[index] is { IsSeparator: false, IsEnabled: true })
+        {
+            Selected = index;
+            SelectionChanged?.Invoke(this, EventArgs.Empty);
+        }
+    }
+
     private void OnNavigate(object? sender, NavigateEventArgs e)
     {
         switch (e.Action)
         {
             case NavigationAction.Up:
-                Selected = Step(Selected, -1);
+                Select(Step(Selected, -1));
                 break;
             case NavigationAction.Down:
-                Selected = Step(Selected, +1);
+                Select(Step(Selected, +1));
                 break;
             case NavigationAction.Accept:
                 Choose(Selected);

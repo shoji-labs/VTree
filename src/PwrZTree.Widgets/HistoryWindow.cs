@@ -183,13 +183,19 @@ public sealed class HistoryWindow : Element
     public HistoryItem? Current => Cursor < _shown.Count ? _shown[Cursor] : null;
 
     /// <summary>Frame and words.</summary>
-    public Style Text { get; set; } = Style.Colors(Color.BrightBlue, Color.Black);
+    public Style Text { get => _text ?? Theme.Frame; set => _text = value; }
+
+    private Style? _text;
 
     /// <summary>Entries and keys.</summary>
-    public Style Value { get; set; } = Style.Colors(Color.BrightYellow, Color.Black);
+    public Style Value { get => _value ?? Theme.Value; set => _value = value; }
+
+    private Style? _value;
 
     /// <summary>The highlighted entry.</summary>
-    public Style Highlight { get; set; } = Style.Colors(Color.Black, Color.BrightCyan);
+    public Style Highlight { get => _highlight ?? Theme.Bar; set => _highlight = value; }
+
+    private Style? _highlight;
 
     /// <summary>An entry was taken (Enter, its mark, Alt+mark, | or +).</summary>
     public event EventHandler<HistoryRetrievedEventArgs>? Retrieved;

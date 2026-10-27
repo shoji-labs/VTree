@@ -37,7 +37,9 @@ public sealed class WindowFrame : Element
     public int Total { get; set; }
 
     /// <summary>The frame's style.</summary>
-    public Style Style { get; set; } = Style.Colors(Color.BrightBlue, Color.Black);
+    public Style Style { get => _style ?? Theme.Frame; set => _style = value; }
+
+    private Style? _style;
 
     /// <summary>The scroll bar's glyphs: the track and the thumb.</summary>
     public (string Track, string Thumb) ScrollGlyphs { get; set; } = ("░", "▓");

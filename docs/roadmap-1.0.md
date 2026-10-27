@@ -89,6 +89,8 @@ terminal's indicator.
 - [ ] Avail (`A`): the drives' free space.
 - [x] `P` replaces Print: the tagged items on the clipboard as files, to
       paste in Explorer or Finder (paths as text over SSH).
+- [x] Themes (`Theme.psd1`, Alt+F6): XTreeGold the default, Dark, Light,
+      colour-blind and ANSI variants; macOS or Windows title bars.
 - [ ] A demo for the README (when the repository is public): an animated
       GIF of the main features, recorded by a script so it can be made
       again after changes.

@@ -52,6 +52,8 @@ public sealed class SessionMode : IDisposable
     private readonly ProviderSpace _space = new();
     private readonly ProviderTreeSource _source;
     private readonly InfoSections _sections;
+    private readonly ThemeConfiguration _themeConfiguration;
+    private IReadOnlyList<Theme> _themes = [];
     private readonly FileListModel _files;
     private readonly FileListView _fileView;
     // A click on Info activates it (focus scopes, as in WinUI). No frame of
@@ -179,6 +181,7 @@ public sealed class SessionMode : IDisposable
         _screen = new Screen(_size.Height, _size.Width, _ui);
         _source = new ProviderTreeSource(session, _space);
         _sections = new InfoSections(session);
+        _themeConfiguration = new ThemeConfiguration(session);
 
         // The file window: the cursor folder's items, read through the provider.
         _fileSource = new ProviderFileSource(session, _space);
@@ -232,6 +235,7 @@ public sealed class SessionMode : IDisposable
         _screen.KeyPressed += OnWindowKey;
         _surface = new Surface(_size.Height, _size.Width);
         _renderer = new SurfaceRenderer(_term);
+        LoadTheme();
         _threadJobs = new ThreadJobs(_space);
         _indicator = new OperationIndicator(_term);
 
@@ -444,6 +448,12 @@ public sealed class SessionMode : IDisposable
             }
         }
 
+        if (_options.Play.Count > 0)
+        {
+            var steps = PlayScript.Parse(_options.Play); // a bad line says so before anything plays
+            _ = Task.Run(() => PlayAsync(steps));
+        }
+
         if (_options.Execute)
         {
             // Run: each line typed at the prompt of a console of its own on
@@ -500,38 +510,65 @@ public sealed class SessionMode : IDisposable
                 return;
             }
 
-            if (Environment.GetEnvironmentVariable("PWRZTREE_INPUT_LOG") is { } inputLog)
+            await HandleInputAsync(input);
+        }
+    }
+
+    // Where each input goes, typed or played (PlayAsync): off the UI thread,
+    // since feeding a prompt and stopping a command cannot wait for it.
+    private async Task HandleInputAsync(InputEvent input)
+    {
+        if (Environment.GetEnvironmentVariable("PWRZTREE_INPUT_LOG") is { } inputLog)
+        {
+            await File.AppendAllTextAsync(inputLog, $"{DateTime.Now:HH:mm:ss.fff} {(_reading ? "prompt " : string.Empty)}{input}{Environment.NewLine}");
+        }
+
+        if (_reading && _promptInput is { } feed && _readCancel is { IsCancellationRequested: false } reading)
+        {
+            if (input is KeyInput key)
             {
-                await File.AppendAllTextAsync(inputLog, $"{DateTime.Now:HH:mm:ss.fff} {(_reading ? "prompt " : string.Empty)}{input}{Environment.NewLine}");
+                feed.Feed(key); // the prompt has the keyboard
+                return;
             }
 
-            if (_reading && _promptInput is { } feed && _readCancel is { IsCancellationRequested: false } reading)
+            if (input is MouseInput click)
             {
-                if (input is KeyInput key)
+                if (_consoleArea.Contains(click.Row, click.Column) || click.Action is MouseAction.Move or MouseAction.Release)
                 {
-                    feed.Feed(key); // the prompt has the keyboard
-                    continue;
+                    return; // PSReadLine has no mouse; the console's own area keeps the prompt
                 }
 
-                if (input is MouseInput click)
-                {
-                    if (_consoleArea.Contains(click.Row, click.Column) || click.Action is MouseAction.Move or MouseAction.Release)
-                    {
-                        continue; // PSReadLine has no mouse; the console's own area keeps the prompt
-                    }
-
-                    await reading.CancelAsync(); // a click elsewhere: the line waits in PSReadLine, the UI gets the click
-                    feed.ReleaseInterruptedRead();
-                }
+                await reading.CancelAsync(); // a click elsewhere: the line waits in PSReadLine, the UI gets the click
+                feed.ReleaseInterruptedRead();
             }
+        }
 
-            if (input is KeyInput { Key: KeyCode.Character, Character: 'c', Modifiers: KeyModifiers.Control } && _current is { Prompt.IsRunning: true, Pane.IsRunning: false } stopping)
+        if (input is KeyInput { Key: KeyCode.Character, Character: 'c', Modifiers: KeyModifiers.Control } && _current is { Prompt.IsRunning: true, Pane.IsRunning: false } stopping)
+        {
+            stopping.Prompt.Stop(); // Ctrl-C stops the command of the console last used
+            return;
+        }
+
+        _ui.Post(() => _screen.Dispatch(input));
+    }
+
+    // SessionModeOptions.Play: the keys of a recorded demo, as if typed.
+    private async Task PlayAsync(List<PlayStep> steps)
+    {
+        foreach (var step in steps)
+        {
+            if (step.Caption is { } caption)
             {
-                stopping.Prompt.Stop(); // Ctrl-C stops the command of the console last used
-                continue;
+                _ui.Post(() => _status = caption);
             }
 
-            _ui.Post(() => _screen.Dispatch(input));
+            foreach (var key in step.Keys)
+            {
+                await HandleInputAsync(key);
+                await Task.Delay(PlayScript.TypePace, _stop.Token);
+            }
+
+            await Task.Delay(step.Pause, _stop.Token);
         }
     }
 
@@ -1525,6 +1562,12 @@ public sealed class SessionMode : IDisposable
             return true;
         }
 
+        if (key.Key == KeyCode.F6 && alt && !control)
+        {
+            ShowThemes();
+            return true;
+        }
+
         // P (ZTW's Print, replaced): the tagged items, else the item under the
         // cursor, on the clipboard, so a paste in Explorer or Finder copies them.
         if (key.Key == KeyCode.Character && char.ToLowerInvariant(key.Character) == 'p' && !alt && !control)
@@ -1930,6 +1973,69 @@ public sealed class SessionMode : IDisposable
         var items = keys.Select(k => new MenuItem(k.What) { Detail = k.Key }).ToList();
         var at = _treeWindow.ScreenBounds;
         new ContextMenu(items).Show(_screen, at.Row + 1, at.Column + 2);
+    }
+
+    // The themes of every configuration level, and the one $PwrZTreeTheme names
+    // (else XTreeGold), with $PwrZTreeWindowStyle's title bars if it asks.
+    private void LoadTheme()
+    {
+        var problems = new List<string>();
+        _themes = _themeConfiguration.Load();
+        problems.AddRange(_themeConfiguration.Problems);
+        SetTheme(_themeConfiguration.WithWindowStyle(_themeConfiguration.Chosen(_themes, problems), problems));
+        if (problems.Count > 0)
+        {
+            Say("Theme.psd1: " + string.Join(" · ", problems));
+        }
+    }
+
+    private void SetTheme(Theme theme)
+    {
+        _screen.Theme = theme;
+        _sections.Colors = TreeViewColors.From(theme);
+        _renderer.Invalidate(); // every cell's colour changes
+    }
+
+    // Alt+F6 (ZTW's colour toggle): the themes, each shown as the cursor
+    // reaches it; Enter keeps it, Esc goes back. Then the windows' title bars.
+    private void ShowThemes()
+    {
+        LoadTheme(); // a Theme.psd1 edited meanwhile counts
+        var original = _screen.Theme;
+        var keep = original;
+        var items = new List<MenuItem>();
+        foreach (var theme in _themes)
+        {
+            var themed = theme with { Chrome = original.Chrome };
+            items.Add(new MenuItem(theme.Name, () =>
+            {
+                keep = themed;
+                _themeConfiguration.Remember(theme);
+                _status = $"theme: {theme.Name} (for this session; $PwrZTreeTheme = '{theme.Name}' in your profile keeps it)";
+            }) { Detail = theme.Description });
+        }
+
+        items.Add(MenuItem.Separator);
+        foreach (var chrome in Enum.GetValues<WindowChrome>())
+        {
+            items.Add(new MenuItem(chrome == WindowChrome.MacOS ? "macOS windows" : "Windows windows", () =>
+            {
+                keep = original with { Chrome = chrome };
+                _themeConfiguration.Remember(chrome);
+                _status = $"windows: {chrome} style ($PwrZTreeWindowStyle = '{chrome}' in your profile keeps it)";
+            }) { Detail = chrome == WindowChrome.MacOS ? "lights on the left, the title centred" : "the title on the left, ─ □ × on the right" });
+        }
+
+        Theme Preview(int index) => index < _themes.Count
+            ? _themes[index] with { Chrome = original.Chrome }
+            : index > _themes.Count ? original with { Chrome = Enum.GetValues<WindowChrome>()[index - _themes.Count - 1] } : original;
+
+        var menu = new ContextMenu(items);
+        menu.Select(Math.Max(0, _themes.ToList().FindIndex(t => t.Name == original.Name)));
+        menu.SelectionChanged += (s, e) => SetTheme(Preview(menu.Selected));
+        menu.Closed += (s, e) => _ui.Post(() => SetTheme(keep)); // after the item ran, if one was chosen
+        var at = _treeWindow.ScreenBounds;
+        menu.Show(_screen, at.Row + 1, at.Column + 2);
     }
 
     private async Task PutOnClipboardAsync(List<PSObject> items, bool tagged)
@@ -3865,7 +3971,7 @@ public sealed class SessionMode : IDisposable
     // its taskbar entry. When the program reports nothing: whether a
     // program PwrZTree started still runs, or how the console's last command
     // ended.
-    private static void ShowPaneState(PaneSession? pane, Window? window, DriveConsole? console)
+    private void ShowPaneState(PaneSession? pane, Window? window, DriveConsole? console)
     {
         if (pane is null || window is null)
         {
@@ -3891,11 +3997,11 @@ public sealed class SessionMode : IDisposable
 
         (window.Status, window.StatusStyle) = window.State switch
         {
-            ProgressState.Normal when window.Percent is 100 => ("done", Style.Colors(Color.BrightGreen, Color.Black)),
-            ProgressState.Normal when window.Percent is { } percent => ($"{percent}%", Style.Colors(Color.BrightCyan, Color.Black)),
-            ProgressState.Indeterminate => ("working", Style.Colors(Color.BrightCyan, Color.Black)),
-            ProgressState.Error => (window.Percent is { } p ? $"failed · {p}%" : "failed", Style.Colors(Color.BrightRed, Color.Black)),
-            ProgressState.Warning => (window.Percent is { } p ? $"warning · {p}%" : "warning", Style.Colors(Color.BrightYellow, Color.Black)),
+            ProgressState.Normal when window.Percent is 100 => ("done", _screen.Theme.Done),
+            ProgressState.Normal when window.Percent is { } percent => ($"{percent}%", _screen.Theme.Running),
+            ProgressState.Indeterminate => ("working", _screen.Theme.Running),
+            ProgressState.Error => (window.Percent is { } p ? $"failed · {p}%" : "failed", _screen.Theme.Error),
+            ProgressState.Warning => (window.Percent is { } p ? $"warning · {p}%" : "warning", _screen.Theme.Warning),
             _ => (string.Empty, (Style?)null),
         };
     }
@@ -3963,13 +4069,13 @@ public sealed class SessionMode : IDisposable
     }
 
     // An operation's line in the colours of its state, as OSC 9;4 and the taskbar show it.
-    private static Style StatusStyle(ItemOperation operation) => operation.State switch
+    private Style StatusStyle(ItemOperation operation) => Theme.On(operation.State switch
     {
-        ProgressState.Error => Style.Colors(Color.BrightRed, Color.Black),
-        ProgressState.Warning => Style.Colors(Color.BrightYellow, Color.Black),
-        _ when operation.IsRunning => Style.Colors(Color.BrightCyan, Color.Black),
-        _ => Style.Colors(Color.BrightGreen, Color.Black),
-    };
+        ProgressState.Error => _screen.Theme.Error,
+        ProgressState.Warning => _screen.Theme.Warning,
+        _ when operation.IsRunning => _screen.Theme.Running,
+        _ => _screen.Theme.Done,
+    }, _screen.Theme.Frame);
 
     private void DrawFrame()
     {
@@ -3990,7 +4096,7 @@ public sealed class SessionMode : IDisposable
             // Too small to lay the windows out: say so, until it grows.
             _surface.Clear();
             var canvas = _surface.Canvas;
-            canvas.Write(0, 0, TextCells.Truncate($"PwrZTree needs {MinimumWidth}x{MinimumHeight} (now {_size.Width}x{_size.Height})", _size.Width), Style.Colors(Color.BrightYellow, Color.Black));
+            canvas.Write(0, 0, TextCells.Truncate($"PwrZTree needs {MinimumWidth}x{MinimumHeight} (now {_size.Width}x{_size.Height})", _size.Width), _screen.Theme.Value);
             _renderer.Render(_surface);
             return;
         }

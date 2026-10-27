@@ -18,7 +18,7 @@ public sealed class MenuTreeWindow : Element
         Title = title ?? throw new ArgumentNullException(nameof(title));
         IsFocusScope = true;
         ZIndex = int.MaxValue;
-        Tree = Add(new TreeView(model) { Colors = BrowseWindow.Inverted });
+        Tree = Add(new TreeView(model) { ThemeColors = TreeViewColors.Popup });
         _ = new TreeController(Tree);
         PreviewKeyPressed += OnPreviewKey;
         KeyPressed += OnKey;
@@ -41,10 +41,14 @@ public sealed class MenuTreeWindow : Element
     public TreeView Tree { get; }
 
     /// <summary>Frame and words.</summary>
-    public Style Text { get; set; } = Style.Colors(Color.Black, Color.Cyan);
+    public Style Text { get => _text ?? Theme.Popup; set => _text = value; }
+
+    private Style? _text;
 
     /// <summary>Keys.</summary>
-    public Style Key { get; set; } = Style.Colors(Color.Blue, Color.Cyan);
+    public Style Key { get => _key ?? Theme.PopupKey; set => _key = value; }
+
+    private Style? _key;
 
     /// <summary>Enter on a command (a leaf).</summary>
     public event EventHandler<TreeNodeEventArgs>? Chosen;

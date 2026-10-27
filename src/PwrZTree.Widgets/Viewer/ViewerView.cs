@@ -32,6 +32,23 @@ public sealed record ViewerColors
 
     /// <summary>The dark scheme.</summary>
     public static ViewerColors Default { get; } = new();
+
+    /// <summary>A theme's viewer.</summary>
+    public static ViewerColors From(Theme theme)
+    {
+        ArgumentNullException.ThrowIfNull(theme);
+        return new()
+        {
+            Text = theme.Text,
+            Offset = Theme.On(theme.Frame, theme.Text),
+            Hit = theme.Hit,
+            OtherHit = theme.OtherHit,
+            Status = theme.Frame,
+            Value = theme.Value,
+            Error = Theme.On(theme.Error, theme.Frame),
+            Cursor = theme.Cursor,
+        };
+    }
 }
 
 /// <summary>
@@ -71,7 +88,9 @@ public sealed class ViewerView : Element
     public LineEditor? Editor { get; set; }
 
     /// <summary>Colours by role.</summary>
-    public ViewerColors Colors { get; set; } = ViewerColors.Default;
+    public ViewerColors Colors { get => _colors ?? ViewerColors.From(Theme); set => _colors = value; }
+
+    private ViewerColors? _colors;
 
     /// <summary>Rows of content (the rest is the status and command lines).</summary>
     public int ContentRows => Math.Max(1, Bounds.Height - (Bounds.Height >= 4 ? 2 : 1));

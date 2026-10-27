@@ -27,6 +27,36 @@ public sealed record TreeViewColors
     /// <summary>The dark scheme.</summary>
     public static TreeViewColors Default { get; } = new();
 
+    /// <summary>A theme's tree: its folders, its bar, its marks on the folders' background.</summary>
+    public static TreeViewColors From(Theme theme)
+    {
+        ArgumentNullException.ThrowIfNull(theme);
+        return new()
+        {
+            Normal = theme.Folder,
+            Highlight = theme.Bar,
+            Detail = theme.Folder,
+            Error = Theme.On(theme.Error, theme.Folder),
+            Changed = Theme.On(theme.Changed, theme.Folder),
+            Busy = Theme.On(theme.Busy, theme.Folder),
+        };
+    }
+
+    /// <summary>A theme's tree in a window over the others (Browse, the application menu): its <see cref="Theme.Popup"/> colours.</summary>
+    public static TreeViewColors Popup(Theme theme)
+    {
+        ArgumentNullException.ThrowIfNull(theme);
+        return new()
+        {
+            Normal = theme.Popup,
+            Highlight = theme.PopupBar,
+            Detail = theme.Popup,
+            Error = Theme.On(theme.Error, theme.Popup),
+            Changed = Theme.On(theme.Changed, theme.Popup),
+            Busy = theme.PopupKey,
+        };
+    }
+
     /// <summary>ZTW's original blue: yellow on blue, black-on-grey bar.</summary>
     public static TreeViewColors Classic { get; } = new()
     {
@@ -128,7 +158,12 @@ public sealed class TreeView : Element
     public int Top { get; private set; }
 
     /// <summary>Colours by role.</summary>
-    public TreeViewColors Colors { get; set; } = TreeViewColors.Default;
+    public TreeViewColors Colors { get => _colors ?? ThemeColors(Theme); set => _colors = value; }
+
+    /// <summary>The colours a theme gives this tree, unless <see cref="Colors"/> was set: <see cref="TreeViewColors.From"/>, or <see cref="TreeViewColors.Popup"/> over other windows.</summary>
+    public Func<Theme, TreeViewColors> ThemeColors { get; set; } = TreeViewColors.From;
+
+    private TreeViewColors? _colors;
 
     /// <summary>Status glyphs.</summary>
     public TreeGlyphs Glyphs { get; set; } = TreeGlyphs.Default;

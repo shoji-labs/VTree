@@ -47,6 +47,19 @@ public sealed record GridColors
 
     /// <summary>The dark scheme.</summary>
     public static GridColors Default { get; } = new();
+
+    /// <summary>A theme's grid: every row underlined.</summary>
+    public static GridColors From(Theme theme)
+    {
+        ArgumentNullException.ThrowIfNull(theme);
+        return new()
+        {
+            Cell = theme.Text with { Underline = true },
+            Header = theme.Heading with { Underline = true },
+            Lines = Theme.On(theme.Frame, theme.Text) with { Underline = true },
+            Cursor = theme.Bar with { Underline = true },
+        };
+    }
 }
 
 /// <summary>
@@ -94,10 +107,14 @@ public sealed class GridView : Element
     public string Separator { get; set; } = "│";
 
     /// <summary>Colours by role.</summary>
-    public GridColors Colors { get; set; } = GridColors.Default;
+    public GridColors Colors { get => _colors ?? GridColors.From(Theme); set => _colors = value; }
+
+    private GridColors? _colors;
 
     /// <summary>Colours of the status and command lines.</summary>
-    public ViewerColors LineColors { get; set; } = ViewerColors.Default;
+    public ViewerColors LineColors { get => _lineColors ?? ViewerColors.From(Theme); set => _lineColors = value; }
+
+    private ViewerColors? _lineColors;
 
     /// <summary>The host has another view of the same item (its raw text): <c>R</c> switches.</summary>
     public bool CanSwitch { get; set; }

@@ -1828,6 +1828,52 @@ directory".
   pass; anything else is a problem in the status line, and that file is
   skipped.
 
+## Themes (built 2026-10-26)
+
+User: "move to themes and have xtreegold being a theme, the default, but
+also other light and dark modes"; "use claude themes as inspiration"; "a
+theme for the Window style MacOs/WindowsOs".
+
+- **`Theme`** (Widgets) is the colours of everything, by role: Frame (frames,
+  labels, menu words), Value, Folder, File, Bar, Tag, Error, Warning, Done,
+  Running, Changed, Busy, Popup/PopupKey/PopupBar (history, the
+  application menu, Browse), Menu/MenuDisabled, Border, Drag, title bars,
+  taskbar, PaneTitle, Text, Heading, Hit, OtherHit, Cursor, Background; and
+  `Chrome` (`WindowChrome.MacOS`: lights on the left, the title centred;
+  `Windows`: the title on the left, `─ □ ×` on the right).
+- **Every element has a `Theme`**, its own or its parent's (`Screen.Theme`
+  for the session). Each widget's colours come from it unless set
+  explicitly (`TreeView.Colors`, `FileListView.Colors`... fall back to
+  `XColors.From(Theme)`; a tree in a popup uses `TreeView.ThemeColors =
+  TreeViewColors.Popup`). Without a theme, the built-in `Theme.Ansi` is
+  today's 16-colour scheme, so every widget test draws as before. A screen
+  given a theme fills what no element covers with its Background.
+- **Themes are data**: `Theme.psd1` at every configuration level
+  (`ThemeConfiguration`, key `Themes`, plug-ins' `PrivateData.PwrZTree.Themes`),
+  merged by name. An entry: `Name`, `Description`, `Base` (an earlier
+  theme), `Chrome`, `Roles` (role to a style). **A style is written as
+  ZTW's `ZCOLORS.INI` writes colours** (`StyleText`): `'Bright Yellow on
+  Blue'`, `'#FFFF55 on #0000AA bold'`, `Default` for the terminal's own.
+- **Shipped** (module level): **XTreeGold** (the default: ZTW's default
+  colours, which are XTreeGold's, in the VGA palette as RGB, so it looks
+  the same in any terminal); **Dark** and **Light** (Claude Code's palette:
+  the terminal's own background, an orange accent, lavender, its success,
+  error and warning colours); **Dark/Light (colour-blind)** (blue for
+  success, orange for failure, as Claude Code's daltonized themes);
+  **Dark ANSI** (the built-in) and **Light ANSI** (only the 16 colours, so
+  they follow the terminal's scheme).
+- **Choosing:** `$PwrZTreeTheme` (a name; default XTreeGold) and
+  `$PwrZTreeWindowStyle` (`MacOS`, `Windows`; overrides the theme's chrome),
+  set in the profile. **Alt+F6** (ZTW's colour toggle) opens the picker:
+  each theme is shown as the cursor reaches it (`ContextMenu.SelectionChanged`),
+  Enter keeps it, Esc goes back; then the two window styles. A choice sets
+  the variable globally for the session. A problem in a file is said in
+  the status line, and the theme falls back.
+- Screenshots: `docs/design/theme-xtreegold.png`, `docs/design/theme-dark-windows.png`.
+- Not built: per-extension file colours (ZTW's filespec colour list),
+  ZTW's Global (green) colour for Branch/Showall lists, a light-or-dark
+  guess from the terminal's background (OSC 11).
+
 ## The rename language (design, 2026-10-26)
 
 User: ZTreeGold's rename "has its own mini scripting language, where you

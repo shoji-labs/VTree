@@ -39,10 +39,14 @@ public sealed class CommandMenu : Element
     public IReadOnlyList<CommandLine> Lines { get; set; } = [];
 
     /// <summary>Words.</summary>
-    public Style Text { get; set; } = Style.Colors(Color.BrightBlue, Color.Black);
+    public Style Text { get => _text ?? Theme.Frame; set => _text = value; }
+
+    private Style? _text;
 
     /// <summary>Keys.</summary>
-    public Style Key { get; set; } = Style.Colors(Color.BrightYellow, Color.Black);
+    public Style Key { get => _key ?? Theme.Value; set => _key = value; }
+
+    private Style? _key;
 
     /// <inheritdoc/>
     protected override Size MeasureOverride(Size availableSize) => availableSize with { Height = Math.Min(availableSize.Height, Lines.Count) };
@@ -139,7 +143,9 @@ public sealed class HeaderLine : Element
     public string Right { get; set; } = string.Empty;
 
     /// <summary>The style.</summary>
-    public Style Style { get; set; } = Style.Colors(Color.BrightBlue, Color.Black);
+    public Style Style { get => _style ?? Theme.Frame; set => _style = value; }
+
+    private Style? _style;
 
     /// <inheritdoc/>
     public override void Render(Canvas canvas)

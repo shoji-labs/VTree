@@ -65,10 +65,14 @@ public sealed class ConfirmBar : Element
     public char? AgainKey { get; init; }
 
     /// <summary>Words.</summary>
-    public Style Text { get; set; } = Style.Colors(Color.BrightBlue, Color.Black);
+    public Style Text { get => _text ?? Theme.Frame; set => _text = value; }
+
+    private Style? _text;
 
     /// <summary>Keys, the subject and the target.</summary>
-    public Style Value { get; set; } = Style.Colors(Color.BrightYellow, Color.Black);
+    public Style Value { get => _value ?? Theme.Value; set => _value = value; }
+
+    private Style? _value;
 
     /// <summary>Answered.</summary>
     public event EventHandler<ConfirmChoice>? Answered;

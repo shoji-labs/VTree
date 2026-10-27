@@ -1,0 +1,146 @@
+using PwrZTree.Terminal;
+
+namespace PwrZTree.Widgets;
+
+/// <summary>
+/// The colours of every element, by role (user, 2026-10-26: "move to
+/// themes", XTreeGold's look the default, with light and dark ones too).
+/// An element draws with its <see cref="Element.Theme"/>, its own or its
+/// parent's; a style an element was given explicitly wins over the theme.
+/// The roles follow ZTW's colour settings (frames, directory, file window,
+/// bar, tags, history and menus, viewer hits) plus what PwrZTree adds
+/// (windows, the taskbar, job states). Themes are data: the module reads
+/// them from <c>Theme.psd1</c>; <see cref="Ansi"/> is the built-in one, the
+/// widgets' own colours, which also fills any role a theme leaves out.
+/// </summary>
+public sealed record Theme
+{
+    /// <summary>The theme's name (<c>XTreeGold</c>, <c>Dark</c>...).</summary>
+    public string Name { get; init; } = "Dark ANSI";
+
+    /// <summary>What it is, for the theme picker.</summary>
+    public string Description { get; init; } = "The terminal's 16 colours on black";
+
+    /// <summary>How windows' title bars are laid out: macOS (lights on the left) or Windows (buttons on the right).</summary>
+    public WindowChrome Chrome { get; init; } = WindowChrome.MacOS;
+
+    /// <summary>What no element covers.</summary>
+    public Style Background { get; init; } = Style.Colors(Color.BrightBlue, Color.Black);
+
+    /// <summary>Frames, rules, labels, menu words and status text (ZTW's FRAMES).</summary>
+    public Style Frame { get; init; } = Style.Colors(Color.BrightBlue, Color.Black);
+
+    /// <summary>Values, keys in menus and typed text.</summary>
+    public Style Value { get; init; } = Style.Colors(Color.BrightYellow, Color.Black);
+
+    /// <summary>The tree's folders (ZTW's DIRECTORY).</summary>
+    public Style Folder { get; init; } = Style.Colors(Color.BrightCyan, Color.Black);
+
+    /// <summary>The file window's items (ZTW's NORMAL).</summary>
+    public Style File { get; init; } = Style.Colors(Color.BrightYellow, Color.Black);
+
+    /// <summary>The highlight bar (ZTW's BAR).</summary>
+    public Style Bar { get; init; } = Style.Colors(Color.Black, Color.BrightCyan);
+
+    /// <summary>Tag marks (ZTW's TAGN).</summary>
+    public Style Tag { get; init; } = Style.Colors(Color.BrightMagenta, Color.Black);
+
+    /// <summary>Errors, failed jobs.</summary>
+    public Style Error { get; init; } = Style.Colors(Color.BrightRed, Color.Black);
+
+    /// <summary>Warnings, jobs that finished with errors.</summary>
+    public Style Warning { get; init; } = Style.Colors(Color.BrightYellow, Color.Black);
+
+    /// <summary>Done: a job that succeeded.</summary>
+    public Style Done { get; init; } = Style.Colors(Color.BrightGreen, Color.Black);
+
+    /// <summary>Running: a job's progress on the status line and in windows.</summary>
+    public Style Running { get; init; } = Style.Colors(Color.BrightCyan, Color.Black);
+
+    /// <summary>A tree node changed since it was seen.</summary>
+    public Style Changed { get; init; } = Style.Colors(Color.BrightWhite, Color.Black);
+
+    /// <summary>A tree node a job is working on (the heavy path).</summary>
+    public Style Busy { get; init; } = Style.Colors(Color.BrightYellow, Color.Black);
+
+    /// <summary>Windows over the others: history, the application menu, Browse (ZTW's HISTORY, MENU, BROWSE).</summary>
+    public Style Popup { get; init; } = Style.Colors(Color.Black, Color.Cyan);
+
+    /// <summary>Keys and values in a <see cref="Popup"/>.</summary>
+    public Style PopupKey { get; init; } = Style.Colors(Color.Blue, Color.Cyan);
+
+    /// <summary>The highlight bar in a <see cref="Popup"/>.</summary>
+    public Style PopupBar { get; init; } = Style.Colors(Color.BrightWhite, Color.Blue);
+
+    /// <summary>A context menu's items.</summary>
+    public Style Menu { get; init; } = Style.Colors(Color.BrightWhite, Color.Black);
+
+    /// <summary>A context menu's items that cannot be chosen.</summary>
+    public Style MenuDisabled { get; init; } = Style.Colors(Color.BrightBlack, Color.Black);
+
+    /// <summary>The lines between windows.</summary>
+    public Style Border { get; init; } = Style.Colors(Color.BrightBlack, Color.Black);
+
+    /// <summary>A border while it is dragged.</summary>
+    public Style Drag { get; init; } = Style.Colors(Color.BrightCyan, Color.Black);
+
+    /// <summary>A window's title bar.</summary>
+    public Style TitleBar { get; init; } = Style.Colors(Color.White, Color.BrightBlack);
+
+    /// <summary>The title bar of the window with the focus.</summary>
+    public Style ActiveTitleBar { get; init; } = Style.Colors(Color.Black, Color.White);
+
+    /// <summary>The taskbar.</summary>
+    public Style TaskBar { get; init; } = Style.Colors(Color.White, Color.BrightBlack);
+
+    /// <summary>A minimised window's entry on the taskbar.</summary>
+    public Style TaskBarDim { get; init; } = Style.Colors(Color.Black, Color.BrightBlack);
+
+    /// <summary>A terminal pane's title.</summary>
+    public Style PaneTitle { get; init; } = Style.Colors(Color.BrightWhite, Color.Black);
+
+    /// <summary>A file's text in the viewer, a grid's cells.</summary>
+    public Style Text { get; init; } = Style.Colors(Color.White, Color.Black);
+
+    /// <summary>A grid's column names.</summary>
+    public Style Heading { get; init; } = new() { Foreground = Color.BrightYellow, Background = Color.Black, Bold = true };
+
+    /// <summary>The search hit in the viewer (ZTW's VHITC).</summary>
+    public Style Hit { get; init; } = Style.Colors(Color.BrightWhite, Color.Cyan);
+
+    /// <summary>Other matches on the viewer's page (ZTW's VHITO).</summary>
+    public Style OtherHit { get; init; } = Style.Colors(Color.Black, Color.White);
+
+    /// <summary>The cursor of a line being typed.</summary>
+    public Style Cursor { get; init; } = Style.Colors(Color.Black, Color.BrightYellow);
+
+    /// <summary>The built-in theme: the terminal's 16 colours on black, the widgets' own.</summary>
+    public static Theme Ansi { get; } = new();
+
+    /// <summary>The roles by name, for themes read as data.</summary>
+    public static IReadOnlyList<string> Roles { get; } =
+        typeof(Theme).GetProperties().Where(p => p.PropertyType == typeof(Style)).Select(p => p.Name).ToList();
+
+    /// <summary>A role's style by name (see <see cref="Roles"/>).</summary>
+    public Style this[string role] =>
+        typeof(Theme).GetProperty(role) is { } property && property.PropertyType == typeof(Style)
+            ? (Style)property.GetValue(this)!
+            : throw new ArgumentException($"'{role}' is not a theme role: {string.Join(", ", Roles)}.", nameof(role));
+
+    /// <summary>This theme with <paramref name="role"/> set to <paramref name="style"/>.</summary>
+    public Theme With(string role, Style style)
+    {
+        var property = typeof(Theme).GetProperty(role);
+        if (property is null || property.PropertyType != typeof(Style))
+        {
+            throw new ArgumentException($"'{role}' is not a theme role: {string.Join(", ", Roles)}.", nameof(role));
+        }
+
+        var copy = this with { };
+        property.SetValue(copy, style); // an init accessor, on a copy no one has seen yet
+        return copy;
+    }
+
+    /// <summary><paramref name="style"/>'s foreground on <paramref name="over"/>'s background (a mark drawn on a role's background).</summary>
+    public static Style On(Style style, Style over) => style with { Background = over.Background };
+}
