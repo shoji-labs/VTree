@@ -1674,9 +1674,10 @@ so design taking this into consideration".
     (release) is taken out of its keymap.
   - Enter puts the highlighted path on the line; Esc leaves it as it was.
   - Not built: Treespec `\`, spell search, bookmarks, and `L` inside it.
-- **Delete and Prune (built 2026-10-26, untested by design: the user
-  said "be super careful ... I will do the testing myself, you do not test
-  it"; nothing in the suite runs them).**
+- **Delete and Prune (built 2026-10-26; tested by the user, not by me:
+  "be super careful ... I will do the testing myself, you do not test it";
+  the user confirmed D and Alt+P work, 2026-10-26. Nothing in the suite
+  runs them).**
   - **Keys:** `D` / Del delete the file window's item, or the tree's
     folder when empty; Ctrl+D / Ctrl+Del the tagged items; Alt+P prunes the
     tree's folder.
