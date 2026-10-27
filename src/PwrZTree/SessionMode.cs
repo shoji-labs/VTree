@@ -829,10 +829,25 @@ public sealed class SessionMode : IDisposable
             }
             else
             {
-                _ui.Exit();
+                Guarded("Quit", QuitAsync);
             }
 
             e.Handled = true;
+        }
+    }
+
+    // ZTW asks before quitting (spec DN-15): Enter, Y or Q again quit; N or Esc stay.
+    private async Task QuitAsync()
+    {
+        var here = _session.Path.CurrentLocation.Path;
+        var bar = new ConfirmBar("QUIT:", "PwrZTree", "prompt at:", here, "Quit PwrZTree?", offerAll: false)
+        {
+            Default = ConfirmChoice.Yes,
+            AgainKey = 'q',
+        };
+        if (await ConfirmAsync(bar) == ConfirmChoice.Yes)
+        {
+            _ui.Exit();
         }
     }
 
@@ -860,7 +875,7 @@ public sealed class SessionMode : IDisposable
         switch (e.Key.Character)
         {
             case 'q' or 'Q':
-                _ui.Exit();
+                Guarded("Quit", QuitAsync);
                 break;
             case 'l' or 'L':
                 ChooseDrive();

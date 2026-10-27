@@ -61,6 +61,9 @@ public sealed class ConfirmBar : Element
     /// <summary>Enter's answer.</summary>
     public ConfirmChoice Default { get; init; } = ConfirmChoice.No;
 
+    /// <summary>The command's own key, which also answers Yes (Q at Quit's question, spec DN-15).</summary>
+    public char? AgainKey { get; init; }
+
     /// <summary>Words.</summary>
     public Style Text { get; set; } = Style.Colors(Color.BrightBlue, Color.Black);
 
@@ -107,6 +110,7 @@ public sealed class ConfirmBar : Element
             KeyCode.Character => char.ToLowerInvariant(e.Key.Character) switch
             {
                 'y' => ConfirmChoice.Yes,
+                var c when c == AgainKey => ConfirmChoice.Yes,
                 'n' => ConfirmChoice.No,
                 'a' when OfferAll => ConfirmChoice.All,
                 _ => null,

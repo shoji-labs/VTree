@@ -221,7 +221,11 @@ in a console window (see "eXecute" and "One console per drive").
   (`TreeModel.RevealAsync`), and `$PWD` follows the cursor from there
   (`LocationSync`, per logged drive; switching drives moves `$PWD` too).
   `q`, Esc in the tree, or the hotkey (even at an eXecute prompt:
-  `SessionMode.Leave`) leave. The menu lists only the commands that work.
+  `SessionMode.Leave`) leave. **`q` and Esc ask first** (user, 2026-10-26:
+  "ZTW asks for confirmation"; spec DN-15): `QUIT: PwrZTree` / `prompt at:`
+  the location, Enter, Y or Q again quit, N or Esc stay. The hotkey toggles
+  the mode and does not ask. The option to turn the question off (ZTW's
+  4A) waits for `Options.psd1`. The menu lists only the commands that work.
 - Verified through wmux in an interactive pwsh: Alt+z, two Downs, Alt+z: the
   prompt at the new folder, `LocationChangedAction` fired twice; `x`, `cd ..`
   in the console, `q`: the prompt there too.
