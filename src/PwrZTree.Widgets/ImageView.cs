@@ -39,7 +39,7 @@ public sealed class ImageView : Element
     public const int ViewerLines = 2;
 
     /// <summary>The viewer's command line under the picture: its modes, the zoom, Quit.</summary>
-    public static CommandLine Commands { get; } = new("VIEW",["&Alpha", "&Dump", "&Hex", "&Wrap", "{+ -} Zoom", "{←↑↓→} Move", "{Home} Whole", "&Quit"]);
+    public static CommandLine Commands { get; } = new("VIEW",["&Alpha", "&Dump", "&Hex", "&Wrap", "{+ - Wheel} Zoom", "{←↑↓→ Drag} Move", "{Home} Whole", "&Quit"]);
 
     /// <summary>The steps of <see cref="ZoomIn"/> and <see cref="ZoomOut"/>: 1 is the whole picture fitted.</summary>
     public static IReadOnlyList<double> ZoomSteps { get; } = [1, 1.5, 2, 3, 4, 6, 8];
@@ -75,6 +75,42 @@ public sealed class ImageView : Element
         var step = PanShare / Zoom;
         return MoveTo(Center.X + (columns * step), Center.Y + (rows * step));
     }
+
+    /// <summary>
+    /// One zoom step in or out, keeping the point of the picture under the
+    /// pointer where it is (the wheel): <paramref name="across"/> and
+    /// <paramref name="down"/> are where the pointer is in the view, each a
+    /// share from 0 to 1.
+    /// </summary>
+    public bool ZoomAt(bool zoomIn, double across, double down)
+    {
+        var (pointX, pointY) = (Center.X + ((across - 0.5) / Zoom), Center.Y + ((down - 0.5) / Zoom));
+        var zoom = zoomIn ? ZoomSteps.FirstOrDefault(z => z > Zoom, Zoom) : ZoomSteps.LastOrDefault(z => z < Zoom, Zoom);
+        if (zoom == Zoom)
+        {
+            return false;
+        }
+
+        Zoom = zoom;
+        Center = Inside(pointX - ((across - 0.5) / zoom), pointY - ((down - 0.5) / zoom));
+        ViewChanged?.Invoke(this, EventArgs.Empty);
+        return true;
+    }
+
+    /// <summary>
+    /// Moves the picture with the pointer (a drag): <paramref name="columns"/>
+    /// and <paramref name="rows"/> are how far the pointer went, so the
+    /// picture follows it; never past the picture's edges.
+    /// </summary>
+    public bool Drag(int columns, int rows)
+    {
+        var (width, height) = (Math.Max(1, Bounds.Width), Math.Max(1, PictureRows(Bounds.Height)));
+        return MoveTo(Center.X - (columns / (double)width / Zoom), Center.Y - (rows / (double)height / Zoom));
+    }
+
+    /// <summary>Where a cell of the element is in the picture's part of it, each a share from 0 to 1 (for <see cref="ZoomAt"/>).</summary>
+    public (double Across, double Down) ShareAt(CellPosition cell) =>
+        ((cell.Column + 0.5) / Math.Max(1, Bounds.Width), (cell.Row + 0.5) / Math.Max(1, PictureRows(Bounds.Height)));
 
     private bool ZoomTo(double zoom)
     {
@@ -223,6 +259,39 @@ public sealed class ImageController
 
             e.Handled = true; // an arrow at an edge stays here: focus has nowhere to go in a full-screen view
         };
+
+        // The wheel zooms at the pointer; a drag with the left button moves the picture.
+        view.Wheel += (_, e) =>
+        {
+            var (across, down) = View.ShareAt(e.PositionIn(View));
+            View.ZoomAt(e.Delta > 0, across, down);
+            e.Handled = true;
+        };
+        view.Mouse += OnMouse;
+    }
+
+    private CellPosition? _dragFrom;
+
+    private void OnMouse(object? sender, MouseEventArgs e)
+    {
+        var at = e.PositionIn(View);
+        switch (e.Action)
+        {
+            case MouseAction.Press when e.Button == MouseButton.Left:
+                _dragFrom = at;
+                break;
+            case MouseAction.Move when _dragFrom is { } from:
+                View.Drag(at.Column - from.Column, at.Row - from.Row);
+                _dragFrom = at;
+                break;
+            case MouseAction.Release:
+                _dragFrom = null;
+                break;
+            default:
+                return;
+        }
+
+        e.Handled = true;
     }
 
     /// <summary>The view controlled.</summary>

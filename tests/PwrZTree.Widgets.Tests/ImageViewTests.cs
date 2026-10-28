@@ -149,6 +149,33 @@ public class ImageViewTests
     }
 
     [Fact]
+    public void The_wheel_zooms_keeping_the_point_under_the_pointer_and_a_drag_moves_the_picture()
+    {
+        var (rows, columns) = (10, 40);
+        var view = new ImageView { Bounds = new Rect(0, 0, rows, columns), IsFocusable = true };
+        _ = new ImageController(view);
+        var screen = new Screen(rows, columns, new UiThread());
+        screen.Add(view);
+        var middle = 0.5;
+        var (row, rightColumn) = (rows / 2, columns - 1); // the middle of the view's right edge
+
+        screen.Dispatch(new MouseInput(MouseAction.WheelUp, MouseButton.None, row, rightColumn));
+        Assert.Equal(ImageView.ZoomSteps[1], view.Zoom);
+        Assert.True(view.Center.X > middle, $"zoomed towards the pointer on the right: {view.Center}");
+
+        var before = view.Center;
+        var dragged = 4;
+        screen.Dispatch(new MouseInput(MouseAction.Press, MouseButton.Left, row, columns / 2));
+        screen.Dispatch(new MouseInput(MouseAction.Move, MouseButton.Left, row, (columns / 2) + dragged));
+        screen.Dispatch(new MouseInput(MouseAction.Release, MouseButton.Left, row, (columns / 2) + dragged));
+        Assert.True(view.Center.X < before.X, $"dragged right, the picture follows: the view goes left ({before} to {view.Center})");
+
+        screen.Dispatch(new MouseInput(MouseAction.WheelDown, MouseButton.None, row, rightColumn));
+        Assert.Equal(ImageView.ZoomSteps[0], view.Zoom);
+        Assert.Equal((middle, middle), view.Center); // the whole picture again
+    }
+
+    [Fact]
     public void Under_the_picture_are_the_viewers_status_and_command_lines_with_its_modes_always_there()
     {
         var (width, rows) = (100, Rows + 2);
