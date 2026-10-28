@@ -3255,7 +3255,8 @@ letter shows the file in that mode, and in the text view the letter of the
 mode it is in goes back to the picture, as a mode's letter again goes back
 to the mode before it. A video plays in both: a frame a second in the
 thumbnail, five full screen (user: "decode frames at 1 or 5 fps").
-`docs/design/image-thumbnail-video.png`, `docs/design/image-viewer-svg.png`.
+`docs/design/image-thumbnail-video.png`, `docs/design/image-viewer-svg.png`,
+`docs/design/image-viewer-picture.png`, `docs/design/image-viewer-hex.png`, `docs/design/image-viewer-zoom.png`.
 
 - **The library:** PwrSvg draws SVG with SkiaSharp, but its pictures reach
   the console through trackd's **Sixel** module (MIT), built on
