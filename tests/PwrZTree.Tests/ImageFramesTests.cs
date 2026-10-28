@@ -112,6 +112,22 @@ public sealed class ImageFramesTests : IDisposable
     }
 
     [Fact]
+    public void Zoomed_in_the_view_moves_over_the_picture_not_over_the_border_around_it()
+    {
+        // A square picture in a view twice as wide: whole, it has borders left and right.
+        var side = Height;
+        var red = new Rgba32(Full, None, None);
+        var zoom = 4; // the square is then as wide as the view
+        var farRight = 0.9;
+
+        var whole = Assert.Single(PictureDecoder.Decode(Png(side, side, red), Size));
+        var moved = Assert.Single(PictureDecoder.Decode(Png(side, side, red), Size, new PictureWindow(zoom, farRight, 0.5)));
+
+        Assert.Equal(Black, whole.At(Width - 1, Height / 2)); // the border beside the whole picture
+        Assert.Equal(TerminalColor.FromRgb(Full, None, None), moved.At(Width - 1, Height / 2)); // zoomed and moved right: still the picture
+    }
+
+    [Fact]
     public void Anything_else_is_not_a_picture()
     {
         var number = 42;

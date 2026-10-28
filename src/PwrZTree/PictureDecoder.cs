@@ -78,16 +78,18 @@ public static class PictureDecoder
         }
     }
 
-    // The part of the enlarged picture in view: the view's size, its centre where the window says, never past an edge.
-    private static Rectangle InView(PictureSize size, (int Width, int Height) enlarged, PictureWindow window)
+    // Along one axis: the part of the picture in view (from, length) and where
+    // it goes in the view. Larger than the view, the part around the window's
+    // centre, never past the picture's edges; smaller, all of it, centred.
+    private static (int From, int Length, int At) Axis(int picture, int view, double centre)
     {
-        var left = (int)Math.Round((window.X * enlarged.Width) - (size.Width / 2.0));
-        var top = (int)Math.Round((window.Y * enlarged.Height) - (size.Height / 2.0));
-        return new Rectangle(
-            Math.Clamp(left, 0, enlarged.Width - size.Width),
-            Math.Clamp(top, 0, enlarged.Height - size.Height),
-            size.Width,
-            size.Height);
+        if (picture <= view)
+        {
+            return (0, picture, (view - picture) / 2);
+        }
+
+        var from = (int)Math.Round((centre * picture) - (view / 2.0));
+        return (Math.Clamp(from, 0, picture - view), view, 0);
     }
 
     private static Image<Rgba32> Read(object? output, DecoderOptions options) => output switch
@@ -128,14 +130,29 @@ public static class PictureDecoder
     // Turned, fitted, laid on the background, quantized; then indexed into its own palette.
     private static TerminalImage Picture(Image<Rgba32> frame, PictureSize size, PictureWindow window)
     {
-        var background = SixLabors.ImageSharp.Color.FromPixel(new Rgba32(size.Background.R, size.Background.G, size.Background.B));
+        var paper = new Rgba32(size.Background.R, size.Background.G, size.Background.B);
+        var background = SixLabors.ImageSharp.Color.FromPixel(paper);
         var enlarged = Enlarged(size, window);
+        // The picture fitted at the zoomed size (its own shape, no border),
+        // so the zoom and the arrows move over the picture, not over a border
+        // around it; then the part in view, on the background.
         frame.Mutate(x => x
             .AutoOrient()
-            .Resize(new ResizeOptions { Size = new Size(enlarged.Width, enlarged.Height), Mode = ResizeMode.Pad, PadColor = background })
-            .BackgroundColor(background)
-            .Crop(InView(size, enlarged, window))
+            .Resize(new ResizeOptions { Size = new Size(enlarged.Width, enlarged.Height), Mode = ResizeMode.Max })
+            .BackgroundColor(background));
+        var across = Axis(frame.Width, size.Width, window.IsWhole ? 0.5 : window.X);
+        var down = Axis(frame.Height, size.Height, window.IsWhole ? 0.5 : window.Y);
+        frame.Mutate(x => x.Crop(new Rectangle(across.From, down.From, across.Length, down.Length)));
+        using var view = new Image<Rgba32>(size.Width, size.Height, paper);
+        view.Mutate(x => x
+            .DrawImage(frame, new Point(across.At, down.At), 1f)
             .Quantize(new WuQuantizer(new QuantizerOptions { MaxColors = MaxColors })));
+        return Indexed(view);
+    }
+
+    // The quantized picture as palette indices.
+    private static TerminalImage Indexed(Image<Rgba32> frame)
+    {
         var palette = new List<TerminalColor>();
         var indices = new Dictionary<Rgba32, byte>();
         var pixels = new byte[frame.Width * frame.Height];
