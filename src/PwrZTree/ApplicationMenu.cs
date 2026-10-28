@@ -25,7 +25,7 @@ public sealed record ApplicationMenuItem(string Name)
 
 /// <summary>
 /// ZTW's F9 Application Menu (spec §3.5), as configuration: <c>Menu.psd1</c>
-/// at every level (and plug-ins' <c>PrivateData.PwrZTree.Menu</c>), a tree of
+/// at every level, a tree of
 /// commands, each a PowerShell line run in the drive's eXecute console as if
 /// typed there, with <c>$Item</c>, <c>$Path</c> and <c>$Directory</c> set
 /// (and <c>$Tagged</c>, the session's). The top items merge by name across

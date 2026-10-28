@@ -9,7 +9,7 @@ namespace PwrZTree;
 
 /// <summary>
 /// The themes of every configuration level (<c>Theme.psd1</c>, key
-/// <c>Themes</c>; plug-ins' <c>PrivateData.PwrZTree.Themes</c>), merged by
+/// <c>Themes</c>), merged by
 /// name as every topic is (CLAUDE.md, "Configuration: levels"). An entry:
 /// <list type="bullet">
 /// <item><c>Name</c>; <c>Description</c>;</item>

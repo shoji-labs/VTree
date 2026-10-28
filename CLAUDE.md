@@ -536,8 +536,8 @@ Right, Next, Previous, Accept, **Back**), routed as `Navigate`:
   - Not built: Ctrl-[ (it is Esc on the wire) and Ctrl-] (clear the list).
 - **F9 Application Menu (built 2026-10-26; spec §3.5):**
   - `Menu.psd1` at every configuration level (`ApplicationMenu`, through
-    `ConfigurationFiles`, which `Viewers.psd1` now uses too), and plug-ins'
-    `PrivateData.PwrZTree.Menu`. The top items merge by name.
+    `ConfigurationFiles`, which `Viewers.psd1` now uses too). The top items
+    merge by name.
   - It is a tree of folders (`Items`) and commands (`Script`: one
     PowerShell line; `Description` is shown beside it, else the script),
     in `MenuTreeWindow`: Enter runs or opens, Right/Left open/close, a
@@ -1834,13 +1834,14 @@ directory".
   image viewer to come "needs to be a plugin model". Which viewer opens a
   file is data; no viewer, reader or module is named in code. The module's
   level is `src/PwrZTree/Configuration/Viewers.psd1`, built next to the
-  assembly (`lib/Configuration`). Levels: Module, **Plugin** (each imported
-  module's manifest, `PrivateData.PwrZTree.Viewers`: the plug-in model),
-  AllUsers, CurrentUser (Session not yet: `-ConfigPath` is not built). An
+  assembly (`lib/Configuration`). Levels: Module, AllUsers, CurrentUser
+  (Session not yet: `-ConfigPath` is not built). An
   entry: `Name`, `Extensions`, `Requires` (commands that must exist, else
   skipped: PwrSqlite not installed means no database viewer), `Test` (with
-  `$Path`), `Show` (`Tree`, `Grid`, `Drive`), `Records` (with `$Path`) or
-  `Mount` (with `$Path`, `$Name`). Read again at every `V`. **A file is
+  `$Path`; it runs on the UI thread, so it must be quick), `Module` (its
+  plug-in), `Show` (`Tree`, `Grid`, `Drive`, `Image`), `Records` (with
+  `$Path`), `Mount` (with `$Path`, `$Name`) or `Image` (see "Images in the
+  viewer"). Read again at every `V`. **A file is
   checked with the parser before `Import-PowerShellDataFile`**, which fails
   a file with code in it (`(Get-Date)`, or `$Path` in a double-quoted
   string) by a terminating error: only constants, arrays and hashtables
@@ -1868,7 +1869,7 @@ theme for the Window style MacOs/WindowsOs".
   today's 16-colour scheme, so every widget test draws as before. A screen
   given a theme fills what no element covers with its Background.
 - **Themes are data**: `Theme.psd1` at every configuration level
-  (`ThemeConfiguration`, key `Themes`, plug-ins' `PrivateData.PwrZTree.Themes`),
+  (`ThemeConfiguration`, key `Themes`),
   merged by name. An entry: `Name`, `Description`, `Base` (an earlier
   theme), `Chrome`, `Roles` (role to a style). **A style is written as
   ZTW's `ZCOLORS.INI` writes colours** (`StyleText`): `'Bright Yellow on
@@ -2802,6 +2803,12 @@ User: "please have a proper measure and arrange", "Use WinUI names".
   pipe broke when its window closed) is dropped
   (`StreamTerminalOutput.IsClosed`), so shutting down still closes
   everything.
+- **A closed window ends PwrZTree** (fixed 2026-10-27; found when a
+  recording's window was closed: the process ran on unseen, holding its
+  hidden consoles and `waitfor` anchors, and later runs collided with it).
+  The relay's input pipe ends; `StreamTerminalInput` tells its sink
+  (`ITerminalInputSink.OnEnded`), the terminal's input completes, and
+  `Terminal.WaitForInputAsync` returns false, on which the session leaves.
 - **One write to the real console per frame** (user, 2026-10-25; "this
   applies only to the real console": bytes to a program's pseudo console
   are separate). There is no render thread: frames are drawn on the UI
@@ -3232,23 +3239,69 @@ Open, to test in the first slice:
   push scrolled-off lines into their own scrollback, so scrolling back
   works natively. A region in the middle of the screen discards them.
 
-## Images in the viewer (design, 2026-10-14)
+## Images in the viewer (built 2026-10-27)
 
-`V`iew on an image shows it in the same terminal, in the viewer window:
-- An **image viewer plug-in** decodes the file to RGBA (SkiaSharp, MIT, or
-  ImageSharp; the core never depends on a decoder) and scales it to the
-  window using the cell size in pixels (`CSI 16 t` → `CSI 6;h;w t`).
-- The Terminal library draws it: `tx.DrawImage(area, image)` encodes for
-  the best supported protocol: **Sixel** (DA1 reply contains `4`; Windows
-  Terminal 1.22+), **Kitty graphics** (probe answered), **iTerm2 inline**
-  (`CSI > q` name), else **half blocks** (`▀`, 24-bit fg = top pixel,
-  bg = bottom). Detection by terminal queries, not environment variables,
-  so it works over SSH.
-- The image is clipped to the area; the cursor is moved back explicitly
-  afterwards (protocols move it differently, Sixel can even scroll); the
-  cells are marked image-owned so later redraws clear them first.
-- Verify: Windows Terminal's answer to `CSI 16 t`, and where it leaves the
-  cursor after a Sixel image.
+User: "the killer feature ... this will be very flashy and will make
+people turn their head and see this is just not a clone". A file whose
+viewer shows pictures has its **thumbnail at the Info panel's foot** while
+the file window's cursor rests on it (user: "less wasted real estate"),
+and **`V` shows it full screen**; the raw viewer stays one key away (`R`,
+or `A` `W` `H` `D`). A video plays in both: a frame a second in the
+thumbnail, five full screen (user: "decode frames at 1 or 5 fps").
+`docs/design/image-thumbnail-video.png`, `docs/design/image-viewer-svg.png`.
+
+- **The library:** PwrSvg draws SVG with SkiaSharp, but its pictures reach
+  the console through trackd's **Sixel** module (MIT), built on
+  **SixLabors.ImageSharp**. PwrZTree takes ImageSharp (4.1, managed only,
+  so the module stays one portable assembly; Six Labors Split License,
+  Apache 2.0 for open source) and has its own Sixel encoder, not the Sixel
+  module's terminal code, which writes queries to `Console` and reads the
+  answers with `Console.ReadKey` (it would race PwrZTree's input reader)
+  and returns escape sequences as strings (only the Vt layer has them).
+  Sixel loads its ImageSharp in a load context of its own, so the two
+  copies never meet.
+- **Terminal:** `TerminalImage` (at most 256 colours, made once, so the
+  renderer tells a new picture by reference and encodes it once:
+  `VtSixel`); `Canvas.Image(area, image)` places it over cells, which are
+  reserved; `SurfaceRenderer` sends it only when it is new in its place
+  (`WriteTransaction.DrawImage`). A picture partly covered (a menu over it)
+  cannot be cut: it is not drawn, and its cells become blanks that erase
+  it. A Sixel image must end above the screen's last row (it would scroll).
+- **Widgets:** `ImageView` draws Sixel where the terminal says it can (DA1
+  has `4`), else half blocks (`▀`, two pixels a cell, 24-bit colour; seen
+  through wmux, whose conhost has no Sixel). `PixelSize` is the size to
+  make the picture at (`CSI 16 t`'s cell size, else 10×20); `Caption`
+  keeps the full-screen picture off the last row. `InfoPanel.Preview`:
+  square in pixels, in what the lines leave or half the panel, whichever
+  is more (a file's own list view can fill any panel), none below 4 rows.
+- **Module:** a viewer with `Show = 'Image'` has an `Image` script, run with
+  `$Path`, `$Width`, `$Height`, `$Fps`, that writes pictures: a path, a
+  stream or bytes of an image file (each frame of an animation), or
+  `@{ Width; Height; Rgba }`. `ImageFrames` runs it in a runspace of its
+  own (never the UI thread), with the entry's `Module` imported there;
+  `PictureDecoder` decodes (a JPEG scaled while read), turns it by its
+  EXIF, fits it on the theme's background and quantizes it; frames are
+  paced (the pipeline waits, so a video is decoded only as fast as it is
+  shown). `ImageFeed` keeps an `ImageView` fed and starts again when its
+  size or background changes (a border dragged, another theme). The
+  thumbnail waits for the cursor to rest 150 ms: holding Down reads nothing.
+- **Shipped viewers** (`Viewers.psd1`): `Image` (ImageSharp's formats, read
+  by PwrZTree), `Svg` (plug-in `Plugins/Svg/PwrZTree.Svg.psm1`: PwrSvg's
+  `ConvertTo-Png` at the width shown, sharp at any size), `Video` (plug-in
+  `Plugins/Video/PwrZTree.Video.psm1`: ffmpeg decodes `fps=$Fps`, scaled
+  and padded, as raw RGBA). ffplay plays in a window of its own and cannot
+  draw in a terminal.
+- The demo's sandbox has a `media` folder made up on the spot (an SVG,
+  and with ffmpeg a test pattern, a Mandelbrot set, a video zooming into it).
+- Gotchas: **PwrSvg's manifest computes its root module and exports `*`**,
+  so `Get-Command ConvertTo-Png` finds nothing until it is imported, and
+  `Get-Module -ListAvailable` takes seconds (a viewer's `Test` runs on the
+  UI thread): the entry tests for a `PwrSvg` folder on `PSModulePath`.
+  `ConvertTo-Png` hands its stream over at its end: it is rewound. A
+  plug-in path in the configuration takes `/` (it is read on Linux too).
+- Not built: the Kitty and iTerm2 protocols, a thumbnail cache and the
+  operating systems' caches, EXIF previews, HEIC (ImageSharp cannot read
+  it), zoom and pan, ffplay to play with sound.
 
 ## The file window (built 2026-10-16)
 
@@ -3481,10 +3534,10 @@ viewer (spec §3.8), on any provider and any size.
 ## Thumbnails (measured and decided 2026-10-16)
 
 User: "a multi platform way of getting a thumbnail image of a file", fast.
-**Decoder: SkiaSharp**, the C# library the user's PwrSvg module already
-uses (it ships native `libSkiaSharp` for win, linux, osx, x64/arm64; PwrSvg's
-`NativeLibraryLoader` shows how to load it from a module's `runtimes`
-folder). In an images plug-in, never in the core.
+**Decoder: SkiaSharp** was the first choice (superseded 2026-10-27 by
+ImageSharp, see "Images in the viewer": managed, one portable assembly,
+and it also decodes a JPEG scaled while reading). SkiaSharp stays where
+PwrSvg uses it, for SVG.
 
 **Measured** (`tools/Measure-Thumbnails.ps1`, 80 of the user's photos,
 160 px target, Windows x64, medians, files already in the OS cache):
@@ -3611,20 +3664,17 @@ format-specific arrives as a plug-in. Archives are the first one.
 | **Decorators** | Per-item and per-container state shown as badges, name colours and heavy paths (see "Status marks"), computed in the background and refreshed on change. | git (status letters and colours, branch and ahead/behind), later e.g. sync status of cloud folders |
 
 Rules:
-- A plug-in is a module that declares itself in its manifest
-  (`PrivateData.PwrZTree`, describing its viewers and commands) or registers
-  at import time through a PwrZTree cmdlet; it is discovered like any module
-  on `$env:PSModulePath`. Providers need no registration at all.
-- **Viewers are built this way (2026-10-26):** an imported module's
-  `PrivateData.PwrZTree.Viewers` holds entries of the same shape as
-  `Viewers.psd1` (see "Configuration"), merged as the Plugin level, after
-  the module's and before the users'. Today a plug-in can only use the built-in
-  `Show` kinds (Tree, Grid, Drive). **The image viewer (next) adds a kind
-  a plug-in implements**: its entry names a command that, given `$Path` and
-  the viewport (rows, columns, cell pixels, graphics protocols), returns
-  what to draw; to design when it is built. Only imported modules are
-  read: scanning `$env:PSModulePath` at each `V` would be slow. The open
-  question is whether to scan once when the session starts.
+- **Plug-ins are configured statically** (user, 2026-10-27: "plug ins are
+  configured statically via config files. Psm1 files"): a configuration
+  entry names its plug-in (`Module`: a `.psm1`/`.psd1` path relative to the
+  configuration file, or a module name), and PwrZTree imports it where the
+  entry's PowerShell runs. Nothing is discovered: no module manifest is
+  read for declarations (the earlier `PrivateData.PwrZTree` level is gone).
+  Providers need no registration at all.
+- **Image viewers are the first** (see "Images in the viewer"): `Svg` and
+  `Video` are modules of their own (`src/PwrZTree/Plugins/`, built to
+  `lib/Plugins/`), each a function that writes pictures for `$Path` at
+  `$Width` x `$Height`, `$Fps` a second.
 - Plug-ins are cross-platform pwsh 7 modules like the core, and degrade
   cleanly: a viewer that needs graphics falls back to text when the
   terminal cannot draw images.

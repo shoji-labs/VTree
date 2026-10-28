@@ -93,6 +93,10 @@ public sealed partial class Terminal : IDisposable
     public ValueTask<InputEvent> ReadInputAsync(CancellationToken cancellationToken = default) =>
         (_input ?? throw new InvalidOperationException("This terminal has no input.")).Events.ReadAsync(cancellationToken);
 
+    /// <summary>Waits for input: true when there is some to read, false when the terminal is gone and none will come (its window was closed).</summary>
+    public ValueTask<bool> WaitForInputAsync(CancellationToken cancellationToken = default) =>
+        (_input ?? throw new InvalidOperationException("This terminal has no input.")).Events.WaitToReadAsync(cancellationToken);
+
     /// <summary>Takes the next key or mouse event if one is waiting.</summary>
     public bool TryReadInput([System.Diagnostics.CodeAnalysis.NotNullWhen(true)] out InputEvent? input)
     {

@@ -56,6 +56,9 @@ internal struct Cell : IEquatable<Cell>
     /// <summary>A rule's arms (<see cref="LineArms.None"/>: not a rule); any other write clears them.</summary>
     public LineArms Arms;
 
+    /// <summary>The image drawn over this cell (1-based placement), or 0; it is also <see cref="Reserved"/>. Any later write into the cell takes it back.</summary>
+    public int Image;
+
     /// <summary>The right half of a wide character drawn in the cell to its left.</summary>
     public readonly bool IsContinuation => Text.Length == 0;
 
@@ -73,6 +76,9 @@ internal struct Cell : IEquatable<Cell>
 /// <summary>Foreign text drawn over cells <see cref="Column"/>..<see cref="Right"/> of a row (surface coordinates).</summary>
 internal readonly record struct Overlay(int Row, int Column, int Right, ForeignText Text);
 
+/// <summary>A picture drawn over a rectangle of cells (surface coordinates); equal only for the same picture in the same place.</summary>
+internal readonly record struct ImagePlacement(Rect Area, TerminalImage Image);
+
 /// <summary>
 /// An in-memory screen that widgets draw into. Nothing reaches the terminal
 /// until a <see cref="SurfaceRenderer"/> renders it, sending only what changed.
@@ -81,6 +87,7 @@ public sealed class Surface
 {
     private readonly Cell[] _cells;
     private readonly List<Overlay> _overlays = [];
+    private readonly List<ImagePlacement> _images = [];
 
     /// <summary>Creates a blank surface.</summary>
     public Surface(int height, int width)
@@ -108,7 +115,75 @@ public sealed class Surface
         var attributes = style.ApplyTo(TextAttributes.Defaults);
         Array.Fill(_cells, Cell.Blank(attributes));
         _overlays.Clear();
+        _images.Clear();
     }
+
+    /// <summary>
+    /// The pictures still whole: one partly covered by a later write (a menu
+    /// above it) cannot be cut, so it is not drawn, and its other cells
+    /// become the blanks they were given, which erase it from the screen.
+    /// </summary>
+    internal List<ImagePlacement> WholeImages()
+    {
+        var whole = new List<ImagePlacement>();
+        for (var i = 0; i < _images.Count; i++)
+        {
+            if (IsWhole(i))
+            {
+                whole.Add(_images[i]);
+                continue;
+            }
+
+            var area = _images[i].Area;
+            for (var r = area.Row; r < area.Bottom; r++)
+            {
+                for (var c = area.Column; c < area.Right; c++)
+                {
+                    ref var cell = ref At(r, c);
+                    if (cell.Image == i + 1)
+                    {
+                        cell.Image = 0;
+                        cell.Reserved = false;
+                    }
+                }
+            }
+        }
+
+        return whole;
+    }
+
+    // Every cell of the picture is still its own.
+    private bool IsWhole(int index)
+    {
+        var area = _images[index].Area;
+        for (var r = area.Row; r < area.Bottom; r++)
+        {
+            for (var c = area.Column; c < area.Right; c++)
+            {
+                if (Get(r, c).Image != index + 1)
+                {
+                    return false;
+                }
+            }
+        }
+
+        return true;
+    }
+
+    internal void AddImage(Rect area, TerminalImage image, TextAttributes blank)
+    {
+        _images.Add(new ImagePlacement(area, image));
+        for (var r = area.Row; r < area.Bottom; r++)
+        {
+            for (var c = area.Column; c < area.Right; c++)
+            {
+                At(r, c) = new Cell { Text = " ", Attributes = blank, Reserved = true, Image = _images.Count };
+            }
+        }
+    }
+
+    /// <summary>The pictures placed, for tests and diagnostics: where, and which.</summary>
+    public IReadOnlyList<(Rect Area, TerminalImage Image)> Images => _images.Select(i => (i.Area, i.Image)).ToList();
 
     /// <summary>The plain text of the overlays on a row, left to right (for tests and diagnostics).</summary>
     public IReadOnlyList<string> OverlayText(int row) => OverlaysOn(row).Select(o => o.Text.PlainText).ToList();
@@ -234,6 +309,7 @@ public sealed class Surface
         var copy = new Surface(Height, Width);
         Array.Copy(_cells, copy._cells, _cells.Length);
         copy._overlays.AddRange(_overlays);
+        copy._images.AddRange(_images);
         return copy;
     }
 }
@@ -359,6 +435,26 @@ public readonly struct Canvas
     }
 
     /// <summary>
+    /// Shows a picture over a rectangle (this canvas's coordinates), its
+    /// top-left pixel at the rectangle's: the terminal draws it (Sixel), so
+    /// the renderer sends it only when it is new there, and leaves its cells
+    /// alone. It must fit inside this canvas, or nothing is drawn: a picture
+    /// cannot be cut. Cells written into it later (a menu) cover it; then it
+    /// is not drawn at all, and its cells are blanks in <paramref name="blank"/>.
+    /// </summary>
+    public void Image(Rect area, TerminalImage image, Style blank = default)
+    {
+        ArgumentNullException.ThrowIfNull(image);
+        var target = new Rect(_bounds.Row + area.Row, _bounds.Column + area.Column, area.Height, area.Width);
+        if (target.IsEmpty || target.Intersect(_clip) != target)
+        {
+            return;
+        }
+
+        _surface.AddImage(target, image, blank.ApplyTo(TextAttributes.Defaults));
+    }
+
+    /// <summary>
     /// Writes text at a position (this canvas's coordinates), clipped. Wide
     /// characters take two cells; combining marks join the previous cell.
     /// Control characters are not allowed. Returns the column after the text.
@@ -446,7 +542,9 @@ public sealed class SurfaceRenderer
         }
 
         var previous = _previous is { } p && p.Height == surface.Height && p.Width == surface.Width ? p : null;
-        if (previous is not null && Enumerable.Range(0, surface.Height).All(r => SameRow(surface, previous, r) && surface.OverlaysOn(r).SequenceEqual(previous.OverlaysOn(r))))
+        var images = surface.WholeImages();
+        var shown = previous?.WholeImages() ?? [];
+        if (previous is not null && images.SequenceEqual(shown) && Enumerable.Range(0, surface.Height).All(r => SameRow(surface, previous, r) && surface.OverlaysOn(r).SequenceEqual(previous.OverlaysOn(r))))
         {
             return; // nothing changed: nothing to send, not even the cursor hidden and shown
         }
@@ -520,6 +618,13 @@ public sealed class SurfaceRenderer
                         c++;
                     }
                 }
+            }
+
+            // Pictures new in their place: the terminal draws each over its
+            // cells (one already there in the last frame is left alone).
+            foreach (var image in images.Where(i => !shown.Contains(i)))
+            {
+                tx.DrawImage(origin.Row + image.Area.Row, origin.Column + image.Area.Column, image.Image);
             }
         }
 

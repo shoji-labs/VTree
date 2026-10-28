@@ -14,6 +14,8 @@
     <TargetFramework>net10.0</TargetFramework>
     <RootNamespace>PwrZTree</RootNamespace>
     <GenerateDocumentationFile>true</GenerateDocumentationFile>
+    <!-- The module's own dependencies (ImageSharp) next to it in lib/; the engine stays out (runtime excluded). -->
+    <CopyLocalLockFileAssemblies>true</CopyLocalLockFileAssemblies>
   </PropertyGroup>
 
   <ItemGroup>
@@ -24,6 +26,13 @@
       time the host pwsh provides its own.
     -->
     <PackageReference Include="System.Security.Cryptography.Pkcs" Version="10.0.13" PrivateAssets="all" ExcludeAssets="runtime" />
+    <!--
+      Pictures for the image viewer and the Info panel's thumbnail: decoding
+      (scaled while reading a JPEG), orientation, resizing and quantizing to
+      the colours a Sixel image holds. Managed only, so the module stays one
+      portable assembly (Six Labors Split License: Apache 2.0 for open source).
+    -->
+    <PackageReference Include="SixLabors.ImageSharp" Version="4.1.3" />
   </ItemGroup>
 
   <ItemGroup>
@@ -36,6 +45,8 @@
   <ItemGroup>
     <!-- The module's configuration level, next to the assembly (lib/Configuration). -->
     <None Include="Configuration\*.psd1;Configuration\*.ps1" CopyToOutputDirectory="PreserveNewest" />
+    <!-- The plug-ins the module's configuration names (Viewers.psd1's Module), each a module of its own. -->
+    <None Include="Plugins\**\*.psm1;Plugins\**\*.psd1" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
 
 </Project>

@@ -4,7 +4,7 @@ using System.Management.Automation;
 namespace PwrZTree;
 
 /// <summary>One level's table of a configuration topic (a <c>.psd1</c> file, or a plug-in's manifest).</summary>
-/// <param name="Level">Module, Plugin, AllUsers or CurrentUser.</param>
+/// <param name="Level">Module, AllUsers or CurrentUser.</param>
 /// <param name="Path">The file it comes from.</param>
 /// <param name="Entries">The topic's entries there (the file's <c>Key</c> list).</param>
 public sealed record ConfigurationLevel(string Level, string Path, IReadOnlyList<object?> Entries);
@@ -12,32 +12,26 @@ public sealed record ConfigurationLevel(string Level, string Path, IReadOnlyList
 /// <summary>
 /// The data files of a configuration topic at every level (CLAUDE.md,
 /// "Configuration: levels of PowerShell files"), lowest first: the module's
-/// (<c>Configuration</c> next to the assembly), each imported module's
-/// manifest (<c>PrivateData.PwrZTree.&lt;Key&gt;</c>: a plug-in), all users'
-/// and the current user's (<c>PwrZTree</c> next to their profiles). The
+/// (<c>Configuration</c> next to the assembly), all users' and the current
+/// user's (<c>PwrZTree</c> next to their profiles). Plug-ins are named in
+/// these files, never discovered (user, 2026-10-27: "plug ins are configured
+/// statically via config files"): a viewer's <c>Module</c>. The
 /// files are data: each is checked with the parser before
 /// <c>Import-PowerShellDataFile</c> (which fails a file with code in it by
 /// a terminating error), and one that fails is said and skipped.
 /// </summary>
 public static class ConfigurationFiles
 {
-    // Each level's file, lowest first, and the plug-ins' entries.
+    // Each level's file, lowest first.
     private const string LevelsScript = """
         & {
             param([string] $ModuleFolder, [string] $FileName, [string] $Key)
-            $levels = [ordered]@{ Module = Join-Path $ModuleFolder $FileName; Plugin = $null }
+            $levels = [ordered]@{ Module = Join-Path $ModuleFolder $FileName }
             foreach ($scope in 'AllUsers', 'CurrentUser') {
                 $profilePath = if ($PROFILE) { $PROFILE."$($scope)AllHosts" }
                 if ($profilePath) { $levels[$scope] = Join-Path (Split-Path $profilePath) 'PwrZTree' $FileName }
             }
             foreach ($level in $levels.GetEnumerator()) {
-                if ($level.Key -eq 'Plugin') {
-                    foreach ($plugin in Get-Module) {
-                        $declared = if ($plugin.PrivateData -is [hashtable] -and $plugin.PrivateData.PwrZTree -is [hashtable]) { $plugin.PrivateData.PwrZTree[$Key] }
-                        if ($declared) { [pscustomobject]@{ Level = 'Plugin'; Path = $plugin.Path; Data = @{ $Key = @($declared) }; Problem = $null } }
-                    }
-                    continue
-                }
                 if (-not (Test-Path -LiteralPath $level.Value -PathType Leaf)) { continue }
                 $tokens = $errors = $null
                 $ast = [System.Management.Automation.Language.Parser]::ParseFile($level.Value, [ref] $tokens, [ref] $errors)

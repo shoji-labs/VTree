@@ -110,6 +110,29 @@ if (Get-Command New-SqliteDatabase -ErrorAction SilentlyContinue) {
     $rows = ($people | Select-Object -First 50 | ForEach-Object { "($($_.Id), '$($_.Name)', '$($_.City)')" }) -join ', '
     New-SqliteDatabase -Path (Join-Path $alpha 'people.db') -InitialSql "CREATE TABLE people (id INTEGER PRIMARY KEY, name TEXT, city TEXT); INSERT INTO people VALUES $rows;" | Out-Null
 }
+# Pictures for the image viewer and the Info panel's thumbnail, all made up
+# here (never anyone's photos): an SVG drawn by hand, and with ffmpeg a test
+# pattern, a Mandelbrot set and a short video zooming into it.
+$media = New-Item -ItemType Directory (Join-Path $Sandbox 'media')
+Set-Content (Join-Path $media 'badge.svg') @'
+<svg xmlns="http://www.w3.org/2000/svg" width="400" height="400" viewBox="0 0 400 400">
+  <defs><linearGradient id="sky" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#1e3c72"/><stop offset="1" stop-color="#2a5298"/></linearGradient></defs>
+  <rect width="400" height="400" rx="48" fill="url(#sky)"/>
+  <circle cx="200" cy="170" r="90" fill="#ffd166"/>
+  <path d="M60 330 L160 210 L230 290 L280 240 L340 330 Z" fill="#06d6a0"/>
+  <text x="200" y="378" font-family="Segoe UI, sans-serif" font-size="34" fill="#ffffff" text-anchor="middle">PwrZTree</text>
+</svg>
+'@
+if (Get-Command ffmpeg -CommandType Application -ErrorAction SilentlyContinue) {
+    Write-Verbose 'Making pictures and a video with ffmpeg.'
+    ffmpeg -v error -f lavfi -i 'testsrc2=size=640x360' -frames:v 1 (Join-Path $media 'pattern.png')
+    ffmpeg -v error -f lavfi -i 'mandelbrot=size=640x480' -frames:v 1 (Join-Path $media 'mandelbrot.jpg')
+    ffmpeg -v error -f lavfi -i 'mandelbrot=size=480x270:rate=10' -t 8 -pix_fmt yuv420p (Join-Path $media 'zoom.mp4')
+}
+else {
+    Write-Warning 'ffmpeg is not on PATH: the sandbox has no raster pictures or video, only an SVG.'
+}
+
 # Two repositories, so the prompt has something to show: alpha with changes, beta clean.
 if ($NoRepositories) {
     Write-Verbose 'No repositories in the sandbox (-NoRepositories).'

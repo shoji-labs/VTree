@@ -135,6 +135,82 @@ public sealed class InfoPanel : Element
     // The first column inside the frame: 1 framed, 0 without one.
     private int _left;
 
+    private ImageView? _preview;
+
+    /// <summary>
+    /// A picture of the current item at the panel's foot (an image's
+    /// thumbnail), under a rule, as wide as the panel. Null or hidden: the
+    /// lines have the whole panel.
+    /// </summary>
+    public ImageView? Preview
+    {
+        get => _preview;
+        set
+        {
+            if (_preview is not null)
+            {
+                Remove(_preview);
+            }
+
+            _preview = value;
+            if (value is not null)
+            {
+                Add(value);
+            }
+        }
+    }
+
+    /// <summary>A preview with fewer rows than this is not shown: the lines need the room more.</summary>
+    public const int MinPreviewRows = 4;
+
+    /// <summary>The share of the panel a preview may always take, whatever the lines need: half.</summary>
+    public const int PreviewShare = 2;
+
+    /// <summary>
+    /// The rows of a preview <paramref name="columns"/> wide in a panel of
+    /// <paramref name="rows"/>, with <paramref name="free"/> rows left under
+    /// the lines: square in pixels, in what the lines leave or half the
+    /// panel, whichever is more (a file's own list view can fill any panel,
+    /// and its picture says more than the properties at its end, which are
+    /// cut as they are at the panel's foot); none below <see cref="MinPreviewRows"/>.
+    /// </summary>
+    public static int PreviewRows(int columns, int rows, int free, (int Width, int Height) cellPixels)
+    {
+        var square = (int)Math.Round((double)columns * cellPixels.Width / Math.Max(1, cellPixels.Height));
+        var room = Math.Max(free, (rows / PreviewShare) - 1);
+        var shown = Math.Min(square, room);
+        return shown >= MinPreviewRows ? shown : 0;
+    }
+
+    // The rows the lines take from the panel's top (frame included), drawn on a scratch surface.
+    private int LinesHeight(Size size)
+    {
+        var frame = Framed ? 1 : 0;
+        var scratch = new Surface(Math.Max(1, size.Height), Math.Max(1, size.Width)).Canvas;
+        _left = frame;
+        return DrawLines(scratch, frame, size.Height - 1 - frame, size.Width - (2 * frame));
+    }
+
+    private bool ShowsPreview => _preview is { IsVisible: true };
+
+    /// <inheritdoc/>
+    protected override Size ArrangeOverride(Size finalSize)
+    {
+        if (_preview is { } preview)
+        {
+            var frame = Framed ? 1 : 0;
+            var inner = finalSize.Width - (2 * frame);
+            var free = finalSize.Height - frame - LinesHeight(finalSize) - 1; // under the lines and the rule above the picture
+            var rows = PreviewRows(inner, finalSize.Height - (2 * frame), free, preview.CellPixels);
+            preview.Bounds = new Rect(finalSize.Height - frame - rows, frame, rows, inner);
+        }
+
+        return base.ArrangeOverride(finalSize);
+    }
+
+    // The last row the lines may use: above the preview's rule when there is one.
+    private int LastLine(int last) => ShowsPreview && _preview!.Bounds.Height > 0 ? _preview.Bounds.Row - 2 : last;
+
     /// <inheritdoc/>
     public override void Render(Canvas canvas)
     {
@@ -146,10 +222,23 @@ public sealed class InfoPanel : Element
         }
 
         canvas.Clear(Colors.Value);
+        if (ShowsPreview && _preview!.Bounds.Height > 0)
+        {
+            var rule = _preview.Bounds.Row - 1;
+            if (Framed)
+            {
+                canvas.Write(rule, 0, "├" + new string('─', width - 2) + "┤", Colors.Frame);
+            }
+            else
+            {
+                canvas.HorizontalRule(rule, 0, width, Colors.Frame);
+            }
+        }
+
         if (!Framed)
         {
             _left = 0;
-            DrawLines(canvas, 0, height - 1, width);
+            DrawLines(canvas, 0, LastLine(height - 1), width);
             return;
         }
 
@@ -175,11 +264,11 @@ public sealed class InfoPanel : Element
             canvas.Write(0, 1, TextCells.Truncate(Title, width - 2), Colors.Frame);
         }
 
-        DrawLines(canvas, 1, height - 2, width - 2);
+        DrawLines(canvas, 1, LastLine(height - 2), width - 2);
     }
 
-    // The lines from row `first` to row `last`, `inner` cells wide.
-    private void DrawLines(Canvas canvas, int first, int last, int inner)
+    // The lines from row `first` to row `last`, `inner` cells wide; returns the next free row.
+    private int DrawLines(Canvas canvas, int first, int last, int inner)
     {
         var row = first;
         foreach (var line in Lines)
@@ -191,6 +280,8 @@ public sealed class InfoPanel : Element
 
             row = Draw(canvas, line, row, last, inner);
         }
+
+        return row;
     }
 
     // Draws one line from row; returns the next free row.

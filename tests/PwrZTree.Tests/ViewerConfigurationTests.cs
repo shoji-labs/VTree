@@ -2,7 +2,7 @@ namespace PwrZTree.Tests;
 
 /// <summary>
 /// Which viewer opens which file is configuration: Viewers.psd1 at every
-/// level, merged entry by entry, and plug-in modules' manifests.
+/// level, merged entry by entry; a plug-in is a module an entry names.
 /// </summary>
 public sealed class ViewerConfigurationTests : IDisposable
 {
@@ -11,9 +11,11 @@ public sealed class ViewerConfigurationTests : IDisposable
     private const string Csv = "Csv";
     private const string Sqlite = "Sqlite";
     private const string Mine = "Mine";
+    private const string Image = "Image";
+    private const string Svg = "Svg";
+    private const string Video = "Video";
     private const string ModuleLevel = "Module";
     private const string UserLevel = "CurrentUser";
-    private const string PluginLevel = "Plugin";
 
     private readonly Engine _engine = new();
     private readonly string _dir = Directory.CreateTempSubdirectory("pwrztree-config-").FullName;
@@ -35,17 +37,29 @@ public sealed class ViewerConfigurationTests : IDisposable
     }
 
     [Fact]
-    public void The_module_level_opens_JSON_XML_CSV_and_through_PwrSqlite_databases()
+    public void The_module_level_opens_JSON_XML_CSV_databases_pictures_and_videos()
     {
         var viewers = new ViewerConfiguration(_engine.Session).Load();
 
-        string[] shipped = [Json, "Xml", Csv, "Tsv", Sqlite];
+        string[] shipped = [Json, "Xml", Csv, "Tsv", Sqlite, Image, Svg, Video];
         Assert.Equal(shipped, viewers.Select(v => v.Name));
         Assert.All(viewers, v => Assert.Equal(ModuleLevel, v.Level));
         var sqlite = viewers.Single(v => v.Name == Sqlite);
         Assert.Equal(ViewerShow.Drive, sqlite.Show);
         Assert.Contains("Test-SqliteDatabase", sqlite.Requires);   // PwrSqlite is named in the configuration, not in the code
         Assert.Equal(ViewerShow.Grid, viewers.Single(v => v.Name == Csv).Show);
+        Assert.All(viewers.Where(v => v.Name is Image or Svg or Video), v => Assert.Equal(ViewerShow.Image, v.Show));
+    }
+
+    [Fact]
+    public void The_shipped_plug_ins_are_modules_next_to_the_configuration()
+    {
+        var viewers = new ViewerConfiguration(_engine.Session).Load();
+
+        foreach (var plugin in viewers.Where(v => v.Name is Svg or Video))
+        {
+            Assert.True(File.Exists(plugin.Module), $"{plugin.Name}: {plugin.Module}");
+        }
     }
 
     [Fact]
@@ -91,24 +105,56 @@ public sealed class ViewerConfigurationTests : IDisposable
     }
 
     [Fact]
-    public void A_plug_in_module_declares_its_viewers_in_its_manifest()
+    public void A_plug_in_is_named_by_the_configuration_a_module_file_relative_to_it_or_a_module_name()
     {
-        var plugin = Path.Combine(_dir, "ImageView");
+        var folder = UserFolder();
+        var relative = Path.Combine("Plugins", "Mine.psm1");
+        var named = "SomeInstalledModule";
+        var other = "Other";
+        File.WriteAllText(Path.Combine(folder, FileName), $$"""
+            @{
+                Viewers = @(
+                    @{ Name = '{{Mine}}'; Extensions = '.mine'; Show = 'Image'; Image = 'Get-MinePicture $Path'; Module = '{{relative}}' }
+                    @{ Name = '{{other}}'; Extensions = '.other'; Show = 'Image'; Image = 'Get-OtherPicture $Path'; Module = '{{named}}' }
+                )
+            }
+            """);
+
+        var viewers = new ViewerConfiguration(_engine.Session).Load();
+
+        Assert.Equal(Path.Combine(folder, relative), viewers.Single(v => v.Name == Mine).Module);
+        Assert.Equal(named, viewers.Single(v => v.Name == other).Module);
+    }
+
+    [Fact]
+    public void An_image_viewer_without_its_Image_is_skipped_and_said()
+    {
+        var folder = UserFolder();
+        File.WriteAllText(Path.Combine(folder, FileName), $"@{{ Viewers = @(@{{ Name = '{Mine}'; Extensions = '.mine'; Show = 'Image' }}) }}");
+        var configuration = new ViewerConfiguration(_engine.Session);
+
+        var viewers = configuration.Load();
+
+        Assert.DoesNotContain(viewers, v => v.Name == Mine);
+        Assert.Contains("needs Image", Assert.Single(configuration.Problems), StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void A_module_manifest_declares_no_viewers_plug_ins_are_configured_statically()
+    {
+        var plugin = Path.Combine(_dir, "Declaring");
         Directory.CreateDirectory(plugin);
-        var manifest = Path.Combine(plugin, "ImageView.psd1");
-        var image = "Image";
+        var manifest = Path.Combine(plugin, "Declaring.psd1");
         File.WriteAllText(manifest, $$"""
             @{
                 ModuleVersion = '1.0'
-                PrivateData = @{ PwrZTree = @{ Viewers = @(@{ Name = '{{image}}'; Extensions = '.png'; Show = 'Tree'; Records = 'Get-Item -LiteralPath $Path' }) } }
+                PrivateData = @{ PwrZTree = @{ Viewers = @(@{ Name = '{{Mine}}'; Extensions = '.png'; Show = 'Tree'; Records = 'Get-Item -LiteralPath $Path' }) } }
             }
             """);
         _engine.Run($"Import-Module '{manifest}'");
 
         var viewers = new ViewerConfiguration(_engine.Session).Load();
 
-        var declared = viewers.Single(v => v.Name == image);
-        Assert.Equal(PluginLevel, declared.Level);
-        Assert.Equal(manifest, declared.Path);
+        Assert.DoesNotContain(viewers, v => v.Name == Mine);
     }
 }

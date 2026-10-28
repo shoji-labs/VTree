@@ -46,6 +46,8 @@ internal sealed class TerminalInput : ITerminalInputSink
         }
     }
 
+    public void OnEnded() => _events.Writer.TryComplete();
+
     /// <summary>Registers the batch that answers go to until its fence arrives.</summary>
     public void Begin(QueryBatch batch)
     {

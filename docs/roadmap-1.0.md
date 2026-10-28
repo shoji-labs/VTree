@@ -20,6 +20,11 @@ only**; Gallery publishing is delayed. Spec references are to
 - [x] Viewer (`V`): text, wrap, hex, dump at any size; search and go-to;
       JSON, XML and CSV as records; SQLite databases through PwrSqlite.
 - [x] Window resize; file links (OSC 8); build on first import.
+- [x] **Images, the killer feature** (2026-10-27): the picture of the file
+      under the cursor at the Info panel's foot, full screen on `V`; Sixel,
+      else half blocks; SVG through PwrSvg and video through ffmpeg as
+      plug-ins named in `Viewers.psd1`; a video plays at 1 or 5 frames a second.
+- [x] A closed terminal window ends PwrZTree (it ran on unseen before).
 
 ## Must have for 1.0
 
@@ -104,8 +109,8 @@ terminal's indicator.
 - [ ] Split screen (F8), compare, macros, mirror and graft.
 - [ ] Delete on other providers (registry, Env:), the Recycle Bin.
 - [ ] Archives as a PowerShell provider (1.1).
-- [ ] Viewer: tail mode, bookmarks, gather, the hex editor, images.
-- [ ] Autoview (F7), Megaview, thumbnails.
+- [ ] Viewer: tail mode, bookmarks, gather, the hex editor; for images, Kitty and iTerm2, zoom and pan, HEIC, a thumbnail cache.
+- [ ] Autoview (F7), Megaview, thumbnails in the file list.
 - [ ] Decorators: git status and folder prompts in the tree.
 - [ ] PowerShell remoting (`Enter-PSSession`): refuse clearly, or browse
       the remote machine from a local UI.

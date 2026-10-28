@@ -1,0 +1,141 @@
+using PwrZTree.Terminal;
+
+namespace PwrZTree.Widgets.Tests;
+
+/// <summary>Pictures in cells: Sixel where the terminal draws it, else half blocks; the Info panel's thumbnail.</summary>
+public class ImageViewTests
+{
+    private const string HalfBlock = "▀";
+    private const int Columns = 4;
+    private const int Rows = 3;
+    private static readonly (int Width, int Height) CellPixels = (10, 20);
+    private static readonly Color Top = Color.FromRgb(255, 0, 0);
+    private static readonly Color Bottom = Color.FromRgb(0, 0, 255);
+
+    // Each column red on its top row, blue below: two pixels a cell.
+    private static TerminalImage Stripes(int width, int height)
+    {
+        var pixels = new byte[width * height];
+        for (var x = 0; x < width; x++)
+        {
+            pixels[width + x] = 1;
+        }
+
+        return new TerminalImage(width, height, [Top, Bottom], pixels);
+    }
+
+    private static Surface Render(Element element, int height, int width)
+    {
+        var screen = new Screen(height, width, new UiThread());
+        screen.Add(element);
+        screen.UpdateLayout();
+        var surface = new Surface(height, width);
+        screen.Render(surface);
+        return surface;
+    }
+
+    [Fact]
+    public void Without_Sixel_a_picture_is_half_blocks_the_top_pixel_in_front_the_bottom_one_behind()
+    {
+        var pixelRows = 2;
+        var view = new ImageView { Bounds = new Rect(0, 0, 1, Columns), Image = Stripes(Columns, pixelRows) };
+
+        var surface = Render(view, 1, Columns);
+
+        Assert.Equal(string.Concat(Enumerable.Repeat(HalfBlock, Columns)), surface.RowText(0));
+        Assert.Equal(Top, surface.StyleAt(0, 0).Foreground);
+        Assert.Equal(Bottom, surface.StyleAt(0, 0).Background);
+    }
+
+    [Fact]
+    public void The_picture_is_asked_for_at_the_cells_pixels_with_Sixel_and_two_pixels_a_cell_without()
+    {
+        var view = new ImageView { Bounds = new Rect(0, 0, Rows, Columns), CellPixels = CellPixels };
+        Assert.Equal((Columns, Rows * 2), view.PixelSize);
+
+        view.Sixel = true;
+        Assert.Equal((Columns * CellPixels.Width, Rows * CellPixels.Height), view.PixelSize);
+
+        view.Caption = "file.png";
+        Assert.Equal((Columns * CellPixels.Width, (Rows - 1) * CellPixels.Height), view.PixelSize); // the caption's row is not the picture's
+    }
+
+    [Fact]
+    public void With_Sixel_the_picture_is_placed_over_its_cells_centred()
+    {
+        var pictureCells = 2;
+        var image = Stripes(pictureCells * CellPixels.Width, pictureCells * CellPixels.Height);
+        var view = new ImageView { Bounds = new Rect(0, 0, Rows + 1, Columns), CellPixels = CellPixels, Sixel = true, Image = image };
+
+        var surface = Render(view, Rows + 1, Columns);
+
+        var placed = Assert.Single(surface.Images);
+        Assert.Same(image, placed.Image);
+        var centred = new Rect(1, 1, pictureCells, pictureCells);
+        Assert.Equal(centred, placed.Area);
+    }
+
+    [Fact]
+    public void Without_a_picture_its_message_is_shown()
+    {
+        var reading = "reading";
+        var view = new ImageView { Bounds = new Rect(0, 0, Rows, Columns * 4), Message = reading };
+
+        var surface = Render(view, Rows, Columns * 4);
+
+        Assert.Contains(reading, surface.RowText(Rows / 2), StringComparison.Ordinal);
+        Assert.Empty(surface.Images);
+    }
+
+    [Fact]
+    public void The_viewers_keys_close_it_and_switch_to_the_raw_view()
+    {
+        var view = new ImageView { Bounds = new Rect(0, 0, Rows, Columns), IsFocusable = true };
+        var controller = new ImageController(view);
+        var closed = 0;
+        var switched = 0;
+        ViewMode? raw = null;
+        controller.Closed += (s, e) => closed++;
+        controller.SwitchRequested += (s, e) => switched++;
+        controller.RawRequested += (s, e) => raw = e.Mode;
+        var screen = new Screen(Rows, Columns, new UiThread());
+        screen.Add(view);
+        screen.Focus.Focus(view);
+
+        screen.Dispatch(new KeyInput(KeyCode.Character, 'q'));
+        screen.Dispatch(new KeyInput(KeyCode.Escape));
+        screen.Dispatch(new KeyInput(KeyCode.Character, 'r'));
+        screen.Dispatch(new KeyInput(KeyCode.Character, 'h'));
+
+        var closings = 2;
+        Assert.Equal(closings, closed);
+        Assert.Equal(1, switched);
+        Assert.Equal(ViewMode.Hex, raw);
+    }
+
+    [Fact]
+    public void The_panels_preview_is_square_at_its_foot_under_a_rule_and_the_lines_stop_above_it()
+    {
+        var (height, width) = (30, 22);
+        var preview = new ImageView { CellPixels = CellPixels };
+        var panel = new InfoPanel { Bounds = new Rect(0, 0, height, width), Preview = preview, Lines = [new("Files", "4")] };
+
+        Render(panel, height, width);
+
+        var inner = width - 2; // inside the frame
+        var square = inner * CellPixels.Width / CellPixels.Height;
+        Assert.Equal(new Rect(height - 1 - square, 1, square, inner), preview.Bounds);
+    }
+
+    [Fact]
+    public void A_panel_too_short_for_a_useful_preview_shows_none()
+    {
+        var (height, width) = (6, 22);
+        var preview = new ImageView { CellPixels = CellPixels };
+        var panel = new InfoPanel { Bounds = new Rect(0, 0, height, width), Preview = preview, Lines = [new("Files", "4")] };
+
+        Render(panel, height, width);
+
+        Assert.Equal(0, preview.Bounds.Height);
+    }
+}

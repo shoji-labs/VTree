@@ -10,6 +10,9 @@ public interface ITerminalInputSink
 
     /// <summary>No input for a short while: lets the parser resolve a lone ESC as the Escape key.</summary>
     void OnIdle();
+
+    /// <summary>The terminal is gone (its window was closed, the connection dropped): no more input will come.</summary>
+    void OnEnded();
 }
 
 /// <summary>Where input comes from. Must be pausable: commands borrow the keyboard.</summary>
@@ -175,6 +178,7 @@ public sealed class StreamTerminalInput(Stream stream) : ITerminalInput
     private readonly System.Collections.Concurrent.ConcurrentQueue<string> _chunks = new();
     private volatile bool _paused;
     private volatile bool _stopped;
+    private volatile bool _ended; // the stream ended: what was read is still delivered, then the sink is told
     private Thread? _delivery;
 
     /// <inheritdoc/>
@@ -221,11 +225,13 @@ public sealed class StreamTerminalInput(Stream stream) : ITerminalInput
             }
             catch (Exception ex) when (ex is IOException or ObjectDisposedException)
             {
-                return; // the terminal is gone
+                _ended = true; // the terminal is gone
+                return;
             }
 
             if (read == 0)
             {
+                _ended = true;
                 return;
             }
 
@@ -245,6 +251,12 @@ public sealed class StreamTerminalInput(Stream stream) : ITerminalInput
             {
                 sink.OnInput(chunk);
                 continue;
+            }
+
+            if (_ended && _chunks.IsEmpty)
+            {
+                sink.OnEnded();
+                return;
             }
 
             if (!_paused)

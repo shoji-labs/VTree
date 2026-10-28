@@ -302,6 +302,29 @@ public sealed class WriteTransaction : IDisposable
     }
 
     /// <summary>
+    /// Draws a picture as a Sixel image, its top-left pixel at the cell
+    /// (<paramref name="row"/>, <paramref name="column"/>). Where the
+    /// terminal leaves the cursor after it differs between terminals, so it
+    /// is unknown afterwards. The picture must end above the screen's last
+    /// row: a Sixel image reaching it scrolls the screen.
+    /// </summary>
+    public void DrawImage(int row, int column, TerminalImage image)
+    {
+        ArgumentNullException.ThrowIfNull(image);
+        ThrowIfEnded();
+        if (State.Link is not null)
+        {
+            Vt.Hyperlink(_buffer, null, null);
+            State.Link = null;
+        }
+
+        MoveTo(row, column);
+        _buffer.Append(image.Sixel);
+        State.CursorKnown = false;
+        State.PendingWrap = false;
+    }
+
+    /// <summary>
     /// Writes a terminal pane's program output (CLAUDE.md, "Terminal pane"):
     /// <paramref name="proxy"/> moves it into the pane, between its
     /// <see cref="ViewportProxy.Begin"/> and <see cref="ViewportProxy.End"/>,

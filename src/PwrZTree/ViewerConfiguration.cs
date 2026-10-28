@@ -14,6 +14,9 @@ public enum ViewerShow
 
     /// <summary>Mounted as a drive (<see cref="ViewerEntry.Mount"/>), its items a tree.</summary>
     Drive,
+
+    /// <summary>Pictures (<see cref="ViewerEntry.Image"/>): one for a still, a stream of them for frames.</summary>
+    Image,
 }
 
 /// <summary>One entry of <c>Viewers.psd1</c>: which files it opens, and how.</summary>
@@ -38,10 +41,25 @@ public sealed record ViewerEntry(string Name)
     /// <summary>PowerShell mounting <c>$Path</c> as the drive <c>$Name</c>, writing the drive (Drive).</summary>
     public string? Mount { get; init; }
 
-    /// <summary>The level it comes from: Module, Plugin, AllUsers, CurrentUser.</summary>
+    /// <summary>
+    /// PowerShell writing the pictures of <c>$Path</c> at <c>$Width</c> by
+    /// <c>$Height</c> pixels, <c>$Fps</c> a second (Image): one for a still,
+    /// one after another for frames, each a file path, a stream or bytes of
+    /// an encoded image, or <c>@{ Width; Height; Rgba }</c> pixels.
+    /// </summary>
+    public string? Image { get; init; }
+
+    /// <summary>
+    /// The plug-in it needs: a module imported before its PowerShell runs, by
+    /// name, or a <c>.psm1</c> / <c>.psd1</c> path (relative to the file the
+    /// entry is in); null for none.
+    /// </summary>
+    public string? Module { get; init; }
+
+    /// <summary>The level it comes from: Module, AllUsers, CurrentUser.</summary>
     public string Level { get; init; } = string.Empty;
 
-    /// <summary>The file it comes from (a plug-in's manifest for a plug-in's).</summary>
+    /// <summary>The file it comes from.</summary>
     public string Path { get; init; } = string.Empty;
 
     /// <summary>Whether it opens files with this extension (before <see cref="Requires"/> and <see cref="Test"/>).</summary>
@@ -52,13 +70,13 @@ public sealed record ViewerEntry(string Name)
 /// <summary>
 /// What <c>V</c> opens a file with: the <c>Viewers.psd1</c> of every
 /// configuration level, merged entry by entry (CLAUDE.md, "Configuration:
-/// levels of PowerShell files"), and the viewers plug-in modules declare.
+/// levels of PowerShell files"). A plug-in is a module an entry names
+/// (<see cref="ViewerEntry.Module"/>).
 /// </summary>
 /// <remarks>
 /// <para>
 /// Levels, lowest first: the module's (<c>Configuration</c> next to the
-/// assembly), each imported module's manifest
-/// (<c>PrivateData.PwrZTree.Viewers</c>: a plug-in), all users'
+/// assembly), all users'
 /// (<c>Split-Path $PROFILE.AllUsersAllHosts</c>, then <c>PwrZTree</c>), the
 /// current user's (<c>Split-Path $PROFILE.CurrentUserAllHosts</c>, then
 /// <c>PwrZTree</c>). An entry replaces an earlier one of the same name, in
@@ -136,7 +154,7 @@ public sealed class ViewerConfiguration
 
         if (!Enum.TryParse<ViewerShow>(Text(data, "Show"), ignoreCase: true, out var show))
         {
-            problems.Add($"{path}: viewer {name}: Show is Tree, Grid or Drive, not '{Text(data, "Show")}'");
+            problems.Add($"{path}: viewer {name}: Show is Tree, Grid, Drive or Image, not '{Text(data, "Show")}'");
             return;
         }
 
@@ -148,10 +166,12 @@ public sealed class ViewerConfiguration
             Show = show,
             Records = Text(data, "Records"),
             Mount = Text(data, "Mount"),
+            Image = Text(data, "Image"),
+            Module = ModuleOf(Text(data, "Module"), path),
             Level = level,
             Path = path,
         };
-        var missing = show == ViewerShow.Drive ? (entry.Mount is null ? "Mount" : null) : (entry.Records is null ? "Records" : null);
+        var missing = Missing(entry);
         if (missing is not null)
         {
             problems.Add($"{path}: viewer {name}: Show {show} needs {missing}");
@@ -167,6 +187,26 @@ public sealed class ViewerConfiguration
             entries.Add(entry);
         }
     }
+
+    // The script that Show needs, when the entry has not got it.
+    private static string? Missing(ViewerEntry entry) => entry.Show switch
+    {
+        ViewerShow.Drive => entry.Mount is null ? "Mount" : null,
+        ViewerShow.Image => entry.Image is null ? "Image" : null,
+        _ => entry.Records is null ? "Records" : null,
+    };
+
+    // A module file named relative to the configuration file is found next to it (either separator, on any platform); a name stays a name.
+    private static string? ModuleOf(string? module, string file) =>
+        module is { Length: > 0 } && IsModuleFile(module) && !System.IO.Path.IsPathRooted(module)
+            ? System.IO.Path.GetFullPath(System.IO.Path.Combine(System.IO.Path.GetDirectoryName(file)!, WithThisPlatformsSeparator(module)))
+            : module;
+
+    private static string WithThisPlatformsSeparator(string path) =>
+        path.Replace('\\', System.IO.Path.DirectorySeparatorChar).Replace('/', System.IO.Path.DirectorySeparatorChar);
+
+    private static bool IsModuleFile(string module) =>
+        module.EndsWith(".psm1", StringComparison.OrdinalIgnoreCase) || module.EndsWith(".psd1", StringComparison.OrdinalIgnoreCase);
 
     private static object? Unwrap(object? value) => ConfigurationFiles.Unwrap(value);
 

@@ -162,6 +162,31 @@ public sealed record Theme
         return (0.299 * r) + (0.587 * g) + (0.114 * b) > 140;
     }
 
+    /// <summary>
+    /// A colour as RGB (a picture is laid on a background that must be one):
+    /// RGB as it is, the 16 by their usual (VGA) values, the 256-colour
+    /// palette's cube and greys by their xterm values; the terminal's default
+    /// as black, since its real value is unknown.
+    /// </summary>
+    public static Color AsRgb(Color colour) => colour.Kind switch
+    {
+        ColorKind.Rgb => colour,
+        ColorKind.Basic => FromTuple(Vga(colour.Index)),
+        ColorKind.Indexed when colour.Index < 16 => FromTuple(Vga(colour.Index)),
+        ColorKind.Indexed when colour.Index < 232 => Cube(colour.Index - 16),
+        ColorKind.Indexed => Grey(colour.Index - 232),
+        _ => Color.FromRgb(0, 0, 0),
+    };
+
+    private static Color FromTuple((byte R, byte G, byte B) rgb) => Color.FromRgb(rgb.R, rgb.G, rgb.B);
+
+    // xterm's 6x6x6 cube: levels 0, 95, 135, 175, 215, 255.
+    private static Color Cube(int index) => Color.FromRgb(Level(index / 36), Level(index / 6 % 6), Level(index % 6));
+
+    private static byte Level(int step) => (byte)(step == 0 ? 0 : 55 + (step * 40));
+
+    private static Color Grey(int step) => Color.FromRgb((byte)(8 + (step * 10)), (byte)(8 + (step * 10)), (byte)(8 + (step * 10)));
+
     private static (byte R, byte G, byte B) Vga(int index) => index switch
     {
         0 => (0x00, 0x00, 0x00), 1 => (0xAA, 0x00, 0x00), 2 => (0x00, 0xAA, 0x00), 3 => (0xAA, 0x55, 0x00),

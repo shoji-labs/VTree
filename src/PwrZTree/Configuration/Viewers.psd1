@@ -1,18 +1,25 @@
 # What V opens a file with (CLAUDE.md, "Configuration: levels of PowerShell files").
 # The module's level: replaced on update. Change it in your own level,
 # (Split-Path $PROFILE.CurrentUserAllHosts)\PwrZTree\Viewers.psd1, entry by
-# entry (by Name; Remove = $true takes one away). A plug-in module adds its
-# own entries in its manifest: PrivateData.PwrZTree.Viewers.
+# entry (by Name; Remove = $true takes one away).
 #
 # An entry is tried in order, and the first that matches opens the file:
 #   Extensions  the file's extension is one of these (none: any file)
 #   Requires    commands that must exist (they may autoload); else skipped
 #   Test        PowerShell run with $Path: true when the file is this kind
+#   Module      the plug-in: a module imported before the entry's PowerShell
+#               runs, by name or as a .psm1/.psd1 path (relative to this file)
 #   Show        Tree    its records, a tree of objects (Records)
 #               Grid    its records, rows of columns (Records)
 #               Drive   mounted as a drive (Mount), its items a tree
+#               Image   pictures (Image): the thumbnail at the Info panel's
+#                       foot when the file has the cursor, full screen on V
 #   Records     PowerShell writing the records of $Path, streamed
 #   Mount       PowerShell mounting $Path as the drive $Name, writing the drive
+#   Image       PowerShell writing the pictures of $Path at $Width x $Height
+#               pixels: one for a still, frames one after another ($Fps a
+#               second: 1 for the thumbnail, 5 full screen). Each is a path,
+#               a stream or bytes of an image file, or @{ Width; Height; Rgba }.
 # The raw viewer (text, Hex, Dump) is always there too: R, or A W H D.
 @{
     Viewers = @(
@@ -47,6 +54,33 @@
             Test     = 'Test-SqliteDatabase -Path $Path'
             Show     = 'Drive'
             Mount    = 'Mount-SqliteDatabase -Path $Path -Name $Name -Scope Global -ErrorAction Stop'
+        }
+        @{
+            # PwrZTree reads these itself (an animation's frames one after another).
+            Name       = 'Image'
+            Extensions = '.jpg', '.jpeg', '.png', '.gif', '.bmp', '.webp', '.tif', '.tiff', '.tga', '.qoi', '.pbm', '.ico', '.cur'
+            Show       = 'Image'
+            Image      = '$Path'
+        }
+        @{
+            # The PwrSvg module draws the file, when installed. Tested by its
+            # folder: its manifest exports '*', so its cmdlets are found only
+            # once it is imported, and Get-Module -ListAvailable takes seconds.
+            Name       = 'Svg'
+            Extensions = '.svg'
+            Test       = '@($env:PSModulePath -split [IO.Path]::PathSeparator | Where-Object { $_ -and (Test-Path -LiteralPath (Join-Path $_ PwrSvg)) }).Count -gt 0'
+            Module     = '../Plugins/Svg/PwrZTree.Svg.psm1'
+            Show       = 'Image'
+            Image      = 'Get-ZTreeSvgPicture -Path $Path -Width $Width'
+        }
+        @{
+            # ffmpeg decodes the frames, when installed.
+            Name       = 'Video'
+            Extensions = '.mp4', '.m4v', '.mov', '.mkv', '.webm', '.avi', '.wmv', '.mpg', '.mpeg', '.ts'
+            Requires   = 'ffmpeg'
+            Module     = '../Plugins/Video/PwrZTree.Video.psm1'
+            Show       = 'Image'
+            Image      = 'Get-ZTreeVideoFrame -Path $Path -Width $Width -Height $Height -Fps $Fps'
         }
     )
 }

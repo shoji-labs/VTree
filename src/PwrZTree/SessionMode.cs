@@ -104,6 +104,19 @@ public sealed class SessionMode : IDisposable
     private readonly List<IDisposable> _viewed = []; // what the views read: their models, record streams
     private ViewerConfiguration? _viewers; // which viewer opens which file: Viewers.psd1 at every level
 
+    // Pictures (CLAUDE.md, "Images in the viewer"): a file whose viewer
+    // shows images has its picture at the Info panel's foot while it has the
+    // cursor (a video plays there, a frame a second), and full screen on V.
+    private const double PreviewFps = 1;
+    private const double ViewFps = 5;
+    private static readonly TimeSpan PreviewDelay = TimeSpan.FromMilliseconds(150); // the cursor rests first: holding Down reads nothing
+    private readonly ImageView _preview = new() { IsVisible = false };
+    private readonly ImageFeed _previewFeed;
+    private ImageFeed? _viewFeed;
+    private string? _previewWanted; // the file under the cursor
+    private DateTime _previewSince; // since when
+    private string? _previewChecked; // the file whose viewer was looked up
+
     // F11, [ ], Alt+Left/Right: ZTW's bookmarks (spec §1.3.5), the session's
     // last 10 folders, newest first; _bookmarkAt is where [ and ] are in it.
     private const int BookmarkCount = 10;
@@ -206,6 +219,9 @@ public sealed class SessionMode : IDisposable
         directory.Add(_fileView, Math.Max(4, (_size.Height - 6) * 2 / 5));
         _treeWindow = new Window(directory, "Directory") { TaskTitle = "Directory" };
         var infoWindow = new Window(_panel, "Info") { TaskTitle = "Info" };
+        _panel.Preview = _preview;
+        _previewFeed = new ImageFeed(_preview, _ui, PreviewFps);
+        _previewFeed.Failed += (s, message) => _status = message;
         _upper.Add(_treeWindow, 0);
         _upper.Add(infoWindow, 22);
         _tiles.Add(_upper, 0);
@@ -362,6 +378,9 @@ public sealed class SessionMode : IDisposable
             {
                 Say("this terminal has no synchronized output: frames may tear");
             }
+
+            _preview.Sixel = caps.Sixel; // else pictures are half blocks
+            _preview.CellPixels = caps.CellPixelSize ?? _preview.CellPixels;
         }
         catch (Exception ex) when (ex is TimeoutException or InvalidOperationException)
         {
@@ -502,17 +521,29 @@ public sealed class SessionMode : IDisposable
     {
         while (!_stop.IsCancellationRequested)
         {
-            InputEvent input;
+            bool more;
             try
             {
-                input = await _term.ReadInputAsync(_stop.Token);
+                more = await _term.WaitForInputAsync(_stop.Token);
             }
             catch (OperationCanceledException)
             {
                 return;
             }
 
-            await HandleInputAsync(input);
+            if (!more)
+            {
+                // The terminal is gone (its window was closed): PwrZTree ends
+                // too, closing its consoles and their programs, instead of
+                // running on unseen.
+                _ui.Post(_ui.Exit);
+                return;
+            }
+
+            while (_term.TryReadInput(out var input))
+            {
+                await HandleInputAsync(input);
+            }
         }
     }
 
@@ -1521,6 +1552,13 @@ public sealed class SessionMode : IDisposable
         var raw = NewViewer(new ViewerModel(bytes) { Notice = notice });
         _viewed.Add(raw.Model);
         var viewer = file is null ? null : ViewerFor(file);
+        if (viewer?.Show == ViewerShow.Image)
+        {
+            ShowPictures(raw, entry, viewer, file!);
+            await raw.Model.OpenAsync();
+            return;
+        }
+
         if (viewer?.Show == ViewerShow.Drive && Mount(file!, viewer) is { } drive)
         {
             var database = NewDataTree(new ItemTreeSource(_session, _space), ItemTreeSource.RootFor(DriveRoot(drive), file!.Name), status: null);
@@ -1572,6 +1610,58 @@ public sealed class SessionMode : IDisposable
     }
 
     private static Element FocusOf(Element view) => view is DataTreeView tree ? tree.Tree : view;
+
+    // An image viewer's pictures, full screen (a video at ViewFps frames a
+    // second), the file under them; the raw view one key away (R, A W H D).
+    private void ShowPictures(ViewerView raw, FileEntry entry, ViewerEntry viewer, FileInfo file)
+    {
+        var view = new ImageView { IsFocusable = true, Sixel = _preview.Sixel, CellPixels = _preview.CellPixels, Caption = $"{file.Name}  ·  R raw view  ·  Esc close" };
+        var controller = new ImageController(view);
+        controller.Closed += (s, e) => CloseViewer();
+        controller.SwitchRequested += (s, e) => SwitchViewer();
+        controller.RawRequested += (s, e) => SwitchViewer(e.Mode);
+        raw.CanSwitch = true;
+        var feed = new ImageFeed(view, _ui, ViewFps);
+        feed.Failed += (s, message) => _status = message;
+        feed.Show(viewer, file.FullName);
+        _viewFeed = feed;
+        _viewed.Add(feed);
+        ShowViewer(view, entry, other: raw);
+    }
+
+    // The thumbnail follows the file under the file window's cursor, once
+    // the cursor rests there; moving on clears it at once.
+    private void FollowPreview()
+    {
+        var path = PreviewFile()?.FullName;
+        if (!string.Equals(path, _previewWanted, PathComparison))
+        {
+            _previewWanted = path;
+            _previewSince = DateTime.UtcNow;
+            _previewFeed.Show(null, null);
+            return;
+        }
+
+        if (IsLookedUp(path) || IsStillMoving())
+        {
+            return;
+        }
+
+        _previewChecked = path;
+        var viewer = path is null ? null : ViewerFor(new FileInfo(path));
+        var pictures = viewer?.Show == ViewerShow.Image ? viewer : null;
+        _previewFeed.Show(pictures, pictures is null ? null : path);
+        _preview.IsVisible = pictures is not null;
+    }
+
+    private bool IsLookedUp(string? path) => string.Equals(path, _previewChecked, PathComparison);
+
+    // The cursor has not rested on its file long enough (holding Down reads nothing).
+    private bool IsStillMoving() => DateTime.UtcNow - _previewSince < PreviewDelay;
+
+    // The file the file window's cursor is on, while it has the keyboard.
+    private FileInfo? PreviewFile() =>
+        _fileView.IsFocusWithin && _fileView.Current is { Data: PSObject { BaseObject: FileInfo file } } ? file : null;
 
     private DataTreeView NewDataTree(IPagedTreeSource source, TreeItem root, Func<string?>? status)
     {
@@ -1744,6 +1834,7 @@ public sealed class SessionMode : IDisposable
         }
 
         DisposeViewed();
+        _viewFeed = null;
         _viewer = null;
         _otherViewer = null;
         _viewWindow = null;
@@ -4390,6 +4481,7 @@ public sealed class SessionMode : IDisposable
         var current = _expanded ? _fileView.Current : null;
         var treeView = View;
         _panel.Lines = _sections.For(treeView.Cursor, active.Model, _files, current);
+        FollowPreview();
         _treeWindow.Title = current?.Path ?? treeView.Cursor.Item.Path;
         // The tree's ordinal, then the files': ZTW's "2 34/91", the tagged
         // count first when there is one, after the sort (n: by name, ascending).
@@ -4464,6 +4556,8 @@ public sealed class SessionMode : IDisposable
         // and redrawn: PaneSession on LayoutUpdated), and only then drawn.
         ArrangeTiles();
         _screen.UpdateLayout();
+        _previewFeed.Follow(); // the pictures at the size the views now have
+        _viewFeed?.Follow();
         _surface.Clear();
         _screen.Render(_surface);
         if (_reading && _promptInput is { } input)
