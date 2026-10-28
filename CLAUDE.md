@@ -872,8 +872,9 @@ Terminal's own bug, not something a link PwrZTree writes can cause.
   **System.Management.Automation 7.6.0** with
   `PrivateAssets=all ExcludeAssets=runtime;native`, so it loads on any 7.6.x
   and ships no engine. Without `native`, `libpsl-native` for every RID
-  landed in the output. The output holds only `PwrZTree.dll`, `.Widgets`,
-  `.Terminal` and the `.psd1`.
+  landed in the output. The output holds `PwrZTree.dll`, `.Widgets`,
+  `.Terminal`, `.Pty`, SkiaSharp with its native library for every
+  platform (`runtimes/`, see "Images in the viewer") and the configuration.
 - **Advisories.** The 7.6 SDKs pull in
   `System.Security.Cryptography.Pkcs`/`.Xml` versions with advisories
   (NU1902/NU1903, errors here). They are pinned to patched versions:
@@ -3258,16 +3259,27 @@ thumbnail, five full screen (user: "decode frames at 1 or 5 fps").
 `docs/design/image-thumbnail-video.png`, `docs/design/image-viewer-svg.png`,
 `docs/design/image-viewer-picture.png`, `docs/design/image-viewer-hex.png`, `docs/design/image-viewer-zoom.png`.
 
-- **The library:** PwrSvg draws SVG with SkiaSharp, but its pictures reach
-  the console through trackd's **Sixel** module (MIT), built on
-  **SixLabors.ImageSharp**. PwrZTree takes ImageSharp (4.1, managed only,
-  so the module stays one portable assembly; Six Labors Split License,
-  Apache 2.0 for open source) and has its own Sixel encoder, not the Sixel
-  module's terminal code, which writes queries to `Console` and reads the
-  answers with `Console.ReadKey` (it would race PwrZTree's input reader)
-  and returns escape sequences as strings (only the Vt layer has them).
-  Sixel loads its ImageSharp in a load context of its own, so the two
-  copies never meet.
+- **The library: SkiaSharp** (MIT; user, 2026-10-28, "SkiaSharp is fine"),
+  the 2.88 line PwrSvg uses. Its assembly version is 2.88.0.0 for every
+  patch, so whichever of the two modules loads first serves both.
+  - **Not ImageSharp:** it was first (managed only), but 4.x checks for a
+    Six Labors license key when it builds (an error in Release, which
+    `build.ps1` builds; only a warning in Debug, so the tests passed), and
+    the free key is for public open-source repositories; this one is
+    private. 3.1 needs no key but has open high-severity advisories.
+  - **Its native library ships per platform** under `lib/runtimes/<rid>/native`
+    (about 70 MB for all of them; Linux takes `NativeAssets.Linux.NoDependencies`,
+    no fontconfig, since no text is drawn). A module has no .deps.json, so
+    pwsh does not look there: `NativeLibraries` answers the load context's
+    `ResolvingUnmanagedDll` (only after its own probing fails, so a library
+    PwrSvg already loaded is used). Verified on Windows and in WSL.
+  - SkiaSharp has no quantizer: `PictureQuantizer` keeps the exact colours
+    when there are at most 256, else a median cut of a 5-bit histogram with
+    Floyd–Steinberg dithering.
+  - PwrZTree has its own Sixel encoder, not trackd's **Sixel** module's
+    terminal code, which writes queries to `Console` and reads the answers
+    with `Console.ReadKey` (it would race PwrZTree's input reader) and
+    returns escape sequences as strings (only the Vt layer has them).
 - **Terminal:** `TerminalImage` (at most 256 colours, made once, so the
   renderer tells a new picture by reference and encodes it once:
   `VtSixel`); `Canvas.Image(area, image)` places it over cells, which are
@@ -3294,7 +3306,7 @@ thumbnail, five full screen (user: "decode frames at 1 or 5 fps").
   shown). `ImageFeed` keeps an `ImageView` fed and starts again when its
   size or background changes (a border dragged, another theme). The
   thumbnail waits for the cursor to rest 150 ms: holding Down reads nothing.
-- **Shipped viewers** (`Viewers.psd1`): `Image` (ImageSharp's formats, read
+- **Shipped viewers** (`Viewers.psd1`): `Image` (SkiaSharp's formats, read
   by PwrZTree), `Svg` (plug-in `PwrZTree.Svg.psm1`: PwrSvg's
   `ConvertTo-Png` at the width shown, sharp at any size), `Video` (plug-in
   `PwrZTree.Video.psm1`: ffmpeg decodes `fps=$Fps`, scaled
@@ -3316,8 +3328,8 @@ thumbnail, five full screen (user: "decode frames at 1 or 5 fps").
   plug-in's path is written as its parts, joined for the platform: a
   written separator broke it on Linux.
 - Not built: the Kitty and iTerm2 protocols, a thumbnail cache and the
-  operating systems' caches, EXIF previews, HEIC (ImageSharp cannot read
-  it), ffplay to play with sound.
+  operating systems' caches, EXIF previews, HEIC (SkiaSharp reads it only
+  where the platform's codec is built in), ffplay to play with sound.
 - **Zoom and move** (user, 2026-10-27: "+ - show zoom in and zoom out and
   arrow keys should move around the image"): in the full-screen view `+`
   (or `=`) and `-` step through 100% to 800% (`ImageView.ZoomSteps`), the
@@ -3328,18 +3340,18 @@ thumbnail, five full screen (user: "decode frames at 1 or 5 fps").
   in place (`ImageView.ZoomAt`), a left-button drag moves the picture with
   the pointer (`Drag`). The wheel was verified through wmux; the drag only
   by tests, since a wmux capture is text.
-- **ImageSharp 4 needs a Six Labors license key to build** (its package
-  checks when compiling: an error in Release, which `build.ps1` builds, a
-  warning in Debug, which the tests build, so they passed without one).
-  PwrZTree is MIT, so it qualifies for the free open-source key
-  (licensing.sixlabors.com). The key is `sixlabors.lic` at the repository's
-  root (`Directory.Build.props` passes it; ImageSharp searches only below
-  the project). 3.1 needs none, but has open high-severity advisories.
   The part in view is made, not enlarged: the viewer is asked for the
   picture at the view's size times the zoom (`PictureDecoder.Enlarged`, at
   most 8192 px a side), so an SVG is drawn wider and a JPEG decoded at more
   pixels, and `PictureWindow` cuts the view out. A video starts again from
   its beginning when the view changes.
+- **Open: a thumbnail sometimes stays unseen in Windows Terminal**
+  (measured 2026-10-28, with ImageSharp and with SkiaSharp alike, 1 run in
+  3): the output log has the frame with the Sixel, sent 100 ms after
+  "reading…", but 18 s later the window still showed the frame before
+  "reading…", until the next output. The same logged frames replayed
+  through `ConsoleRelay` at their pace showed at once, so the bytes and the
+  relay are right; what differs in a live session is not found yet.
 
 ## The file window (built 2026-10-16)
 
@@ -3572,10 +3584,8 @@ viewer (spec §3.8), on any provider and any size.
 ## Thumbnails (measured and decided 2026-10-16)
 
 User: "a multi platform way of getting a thumbnail image of a file", fast.
-**Decoder: SkiaSharp** was the first choice (superseded 2026-10-27 by
-ImageSharp, see "Images in the viewer": managed, one portable assembly,
-and it also decodes a JPEG scaled while reading). SkiaSharp stays where
-PwrSvg uses it, for SVG.
+**Decoder: SkiaSharp** (briefly replaced by ImageSharp on 2026-10-27, back
+on 2026-10-28 over ImageSharp's license key; see "Images in the viewer").
 
 **Measured** (`tools/Measure-Thumbnails.ps1`, 80 of the user's photos,
 160 px target, Windows x64, medians, files already in the OS cache):

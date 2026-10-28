@@ -9,8 +9,9 @@ param(
 
 # Builds lib/PwrZTree.dll when it is missing, or when the clone has moved to
 # another commit since the last build (a pull), so a clone is importable with
-# no step by hand. One portable assembly (no native binaries; the platform is
-# chosen at run time), so the same build runs on Windows, Linux and macOS.
+# no step by hand. One portable assembly (the platform is chosen at run time;
+# SkiaSharp's native library comes for every platform under lib/runtimes), so
+# the same build runs on Windows, Linux and macOS.
 #
 # The body runs in a child scope on purpose: the manifest runs this file
 # through ScriptsToProcess, in the CALLER'S session state, and a bare

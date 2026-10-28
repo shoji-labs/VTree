@@ -1,10 +1,6 @@
 using System.Collections;
 using System.Management.Automation;
-using SixLabors.ImageSharp;
-using SixLabors.ImageSharp.Formats;
-using SixLabors.ImageSharp.PixelFormats;
-using SixLabors.ImageSharp.Processing;
-using SixLabors.ImageSharp.Processing.Processors.Quantization;
+using SkiaSharp;
 using TerminalColor = PwrZTree.Terminal.Color;
 using TerminalImage = PwrZTree.Terminal.TerminalImage;
 
@@ -28,18 +24,20 @@ public readonly record struct PictureWindow(double Zoom, double X, double Y)
 
 /// <summary>
 /// What an image viewer's PowerShell writes, made into pictures the terminal
-/// draws (<see cref="TerminalImage"/>): decoded (a JPEG scaled down while it
-/// is read), turned the way its EXIF says, fitted inside the size asked and
-/// centred on the background, then reduced to the 256 colours a Sixel image
-/// holds.
+/// draws (<see cref="TerminalImage"/>): decoded with SkiaSharp (a JPEG scaled
+/// down while it is read), turned the way its EXIF says, fitted inside the
+/// size asked and centred on the background, then reduced to the 256 colours
+/// a Sixel image holds (<see cref="PictureQuantizer"/>).
 /// </summary>
 public static class PictureDecoder
 {
     /// <summary>The most colours a picture keeps (a Sixel image's palette).</summary>
-    public const int MaxColors = 256;
+    public const int MaxColors = PictureQuantizer.MaxColors;
 
     /// <summary>The longest side a zoomed picture is made at (8192 px: 256 MB of pixels at most); a deeper zoom stops there.</summary>
     public const int MaxSide = 8192;
+
+    private const int BytesPerPixel = 4;
 
     /// <summary>
     /// The size the whole picture is made at for <paramref name="window"/>:
@@ -68,14 +66,171 @@ public static class PictureDecoder
     /// </summary>
     public static IEnumerable<TerminalImage> Decode(object? output, PictureSize size, PictureWindow window = default)
     {
-        var (width, height) = Enlarged(size, window);
-        var options = new DecoderOptions { TargetSize = new Size(width, height) };
-        using var image = Read(Unwrap(output), options);
-        for (var i = 0; i < image.Frames.Count; i++)
+        NativeLibraries.Register();
+        var value = Unwrap(output);
+        if (value is IDictionary or PSObject)
         {
-            using var frame = image.Frames.CloneFrame(i);
-            yield return Picture(frame, size, window);
+            using var pixels = value is IDictionary map
+                ? Pixels(map["Width"], map["Height"], map["Rgba"])
+                : Pixels(((PSObject)value).Properties["Width"]?.Value, ((PSObject)value).Properties["Height"]?.Value, ((PSObject)value).Properties["Rgba"]?.Value);
+            yield return Picture(pixels, size, window);
+            yield break;
         }
+
+        using var data = Encoded(value);
+        using var codec = SKCodec.Create(data) ?? throw new ArgumentException("Not an image SkiaSharp can read.", nameof(output));
+        foreach (var frame in Frames(codec, Enlarged(size, window)))
+        {
+            using (frame)
+            {
+                using var oriented = Oriented(frame, codec.EncodedOrigin);
+                yield return Picture(oriented ?? frame, size, window);
+            }
+        }
+    }
+
+    private static SKData Encoded(object? output) => output switch
+    {
+        string path => SKData.Create(path) ?? throw new ArgumentException($"Cannot read {path}.", nameof(output)),
+        FileInfo file => SKData.Create(file.FullName) ?? throw new ArgumentException($"Cannot read {file.FullName}.", nameof(output)),
+        Stream stream => SKData.Create(Rewound(stream)),
+        byte[] bytes => SKData.CreateCopy(bytes),
+        _ => throw new ArgumentException($"An image viewer wrote {output?.GetType().Name ?? "null"}: a path, a stream, bytes or @{{ Width; Height; Rgba }} are pictures.", nameof(output)),
+    };
+
+    private static Stream Rewound(Stream stream)
+    {
+        if (stream.CanSeek)
+        {
+            stream.Position = 0; // ConvertTo-Png hands its stream over where it finished writing
+        }
+
+        return stream;
+    }
+
+    private static object? Unwrap(object? value) => value is PSObject { BaseObject: not PSCustomObject } wrapped ? wrapped.BaseObject : value;
+
+    private static SKBitmap Pixels(object? width, object? height, object? rgba)
+    {
+        var w = LanguagePrimitives.ConvertTo<int>(Unwrap(width));
+        var h = LanguagePrimitives.ConvertTo<int>(Unwrap(height));
+        if (Unwrap(rgba) is not byte[] bytes || bytes.Length != w * h * BytesPerPixel)
+        {
+            throw new ArgumentException($"Pixels of {w}x{h} need {w * h * BytesPerPixel} bytes of Rgba.", nameof(rgba));
+        }
+
+        var bitmap = new SKBitmap(new SKImageInfo(w, h, SKColorType.Rgba8888, SKAlphaType.Unpremul));
+        System.Runtime.InteropServices.Marshal.Copy(bytes, 0, bitmap.GetPixels(), bytes.Length);
+        return bitmap;
+    }
+
+    private static bool Decoded(SKCodecResult result) => result is SKCodecResult.Success or SKCodecResult.IncompleteInput;
+
+    // Each frame as a bitmap of its own. A still picture is decoded at the
+    // smallest size the codec offers (a JPEG in eighths) that still fills
+    // the size it is shown at; an animation's frames build on earlier ones.
+    private static IEnumerable<SKBitmap> Frames(SKCodec codec, (int Width, int Height) shown)
+    {
+        var frames = codec.FrameInfo;
+        if (frames.Length <= 1)
+        {
+            var info = Scaled(codec, shown);
+            var bitmap = new SKBitmap(info);
+            var result = codec.GetPixels(info, bitmap.GetPixels());
+            if (!Decoded(result))
+            {
+                bitmap.Dispose();
+                throw new ArgumentException($"The image could not be decoded: {result}.");
+            }
+
+            yield return bitmap;
+            yield break;
+        }
+
+        var full = codec.Info.WithColorType(SKColorType.Rgba8888).WithAlphaType(SKAlphaType.Premul);
+        var required = frames.Select(f => f.RequiredFrame).Where(r => r >= 0).ToHashSet();
+        var kept = new Dictionary<int, SKBitmap>();
+        try
+        {
+            for (var i = 0; i < frames.Length; i++)
+            {
+                var prior = frames[i].RequiredFrame;
+                var bitmap = prior >= 0 && kept.TryGetValue(prior, out var earlier) ? earlier.Copy() : new SKBitmap(full);
+                if (prior < 0 || !kept.ContainsKey(prior))
+                {
+                    bitmap.Erase(SKColors.Transparent);
+                    prior = -1;
+                }
+
+                var result = codec.GetPixels(full, bitmap.GetPixels(), new SKCodecOptions(i, prior));
+                if (!Decoded(result))
+                {
+                    bitmap.Dispose();
+                    throw new ArgumentException($"Frame {i} could not be decoded: {result}.");
+                }
+
+                if (required.Contains(i))
+                {
+                    kept[i] = bitmap.Copy();
+                }
+
+                yield return bitmap;
+            }
+        }
+        finally
+        {
+            foreach (var bitmap in kept.Values)
+            {
+                bitmap.Dispose();
+            }
+        }
+    }
+
+    private static bool IsTurned(SKEncodedOrigin origin) => origin >= SKEncodedOrigin.LeftTop;
+
+    // The codec's own size, or a smaller one it decodes to directly (a JPEG
+    // in eighths) when that still covers the size shown.
+    private static SKImageInfo Scaled(SKCodec codec, (int Width, int Height) shown)
+    {
+        var info = codec.Info.WithColorType(SKColorType.Rgba8888).WithAlphaType(SKAlphaType.Premul);
+        var (width, height) = IsTurned(codec.EncodedOrigin) ? (shown.Height, shown.Width) : shown;
+        var scale = (float)Math.Min(width / (double)info.Width, height / (double)info.Height);
+        if (scale >= 1)
+        {
+            return info;
+        }
+
+        var smaller = codec.GetScaledDimensions(scale);
+        var covers = Math.Min(smaller.Width / (double)info.Width, smaller.Height / (double)info.Height) >= scale;
+        return covers ? info.WithSize(smaller.Width, smaller.Height) : info;
+    }
+
+    // The picture turned upright as its EXIF says, or null when it already is.
+    private static SKBitmap? Oriented(SKBitmap frame, SKEncodedOrigin origin)
+    {
+        if (origin == SKEncodedOrigin.TopLeft)
+        {
+            return null;
+        }
+
+        var (w, h) = (frame.Width, frame.Height);
+        var turned = new SKBitmap(IsTurned(origin) ? frame.Info.WithSize(h, w) : frame.Info);
+        // x' = ScaleX x + SkewX y + TransX, y' = SkewY x + ScaleY y + TransY.
+        var matrix = origin switch
+        {
+            SKEncodedOrigin.TopRight => new SKMatrix(-1, 0, w, 0, 1, 0, 0, 0, 1),
+            SKEncodedOrigin.BottomRight => new SKMatrix(-1, 0, w, 0, -1, h, 0, 0, 1),
+            SKEncodedOrigin.BottomLeft => new SKMatrix(1, 0, 0, 0, -1, h, 0, 0, 1),
+            SKEncodedOrigin.LeftTop => new SKMatrix(0, 1, 0, 1, 0, 0, 0, 0, 1),
+            SKEncodedOrigin.RightTop => new SKMatrix(0, -1, h, 1, 0, 0, 0, 0, 1),
+            SKEncodedOrigin.RightBottom => new SKMatrix(0, -1, h, -1, 0, w, 0, 0, 1),
+            _ => new SKMatrix(0, 1, 0, -1, 0, w, 0, 0, 1), // LeftBottom
+        };
+        using var canvas = new SKCanvas(turned);
+        canvas.Clear(SKColors.Transparent);
+        canvas.SetMatrix(matrix);
+        canvas.DrawBitmap(frame, 0, 0);
+        return turned;
     }
 
     // Along one axis: the part of the picture in view (from, length) and where
@@ -92,93 +247,31 @@ public static class PictureDecoder
         return (Math.Clamp(from, 0, picture - view), view, 0);
     }
 
-    private static Image<Rgba32> Read(object? output, DecoderOptions options) => output switch
+    // The picture fitted at the zoomed size (its own shape, no border), so
+    // the zoom and the arrows move over the picture, not over a border
+    // around it; the part in view drawn on the background, then quantized.
+    private static TerminalImage Picture(SKBitmap frame, PictureSize size, PictureWindow window)
     {
-        string path => Image.Load<Rgba32>(options, path),
-        FileInfo file => Image.Load<Rgba32>(options, file.FullName),
-        Stream stream => Image.Load<Rgba32>(options, Rewound(stream)),
-        byte[] bytes => Image.Load<Rgba32>(options, bytes),
-        IDictionary pixels => Pixels(pixels["Width"], pixels["Height"], pixels["Rgba"]),
-        PSObject pixels => Pixels(pixels.Properties["Width"]?.Value, pixels.Properties["Height"]?.Value, pixels.Properties["Rgba"]?.Value),
-        _ => throw new ArgumentException($"An image viewer wrote {output?.GetType().Name ?? "null"}: a path, a stream, bytes or @{{ Width; Height; Rgba }} are pictures.", nameof(output)),
-    };
-
-    private static Stream Rewound(Stream stream)
-    {
-        if (stream.CanSeek)
-        {
-            stream.Position = 0; // ConvertTo-Png hands its stream over where it finished writing
-        }
-
-        return stream;
-    }
-
-    private static Image<Rgba32> Pixels(object? width, object? height, object? rgba)
-    {
-        var w = LanguagePrimitives.ConvertTo<int>(Unwrap(width));
-        var h = LanguagePrimitives.ConvertTo<int>(Unwrap(height));
-        if (Unwrap(rgba) is not byte[] bytes || bytes.Length != w * h * 4)
-        {
-            throw new ArgumentException($"Pixels of {w}x{h} need {w * h * 4} bytes of Rgba.", nameof(rgba));
-        }
-
-        return Image.LoadPixelData<Rgba32>(bytes, w, h);
-    }
-
-    private static object? Unwrap(object? value) => value is PSObject { BaseObject: not PSCustomObject } wrapped ? wrapped.BaseObject : value;
-
-    // Turned, fitted, laid on the background, quantized; then indexed into its own palette.
-    private static TerminalImage Picture(Image<Rgba32> frame, PictureSize size, PictureWindow window)
-    {
-        var paper = new Rgba32(size.Background.R, size.Background.G, size.Background.B);
-        var background = SixLabors.ImageSharp.Color.FromPixel(paper);
         var enlarged = Enlarged(size, window);
-        // The picture fitted at the zoomed size (its own shape, no border),
-        // so the zoom and the arrows move over the picture, not over a border
-        // around it; then the part in view, on the background.
-        frame.Mutate(x => x
-            .AutoOrient()
-            .Resize(new ResizeOptions { Size = new Size(enlarged.Width, enlarged.Height), Mode = ResizeMode.Max })
-            .BackgroundColor(background));
-        var across = Axis(frame.Width, size.Width, window.IsWhole ? 0.5 : window.X);
-        var down = Axis(frame.Height, size.Height, window.IsWhole ? 0.5 : window.Y);
-        frame.Mutate(x => x.Crop(new Rectangle(across.From, down.From, across.Length, down.Length)));
-        using var view = new Image<Rgba32>(size.Width, size.Height, paper);
-        view.Mutate(x => x
-            .DrawImage(frame, new Point(across.At, down.At), 1f)
-            .Quantize(new WuQuantizer(new QuantizerOptions { MaxColors = MaxColors })));
-        return Indexed(view);
-    }
+        var scale = Math.Min(enlarged.Width / (double)frame.Width, enlarged.Height / (double)frame.Height);
+        var fitted = (Width: Math.Max(1, (int)Math.Round(frame.Width * scale)), Height: Math.Max(1, (int)Math.Round(frame.Height * scale)));
+        var across = Axis(fitted.Width, size.Width, window.IsWhole ? 0.5 : window.X);
+        var down = Axis(fitted.Height, size.Height, window.IsWhole ? 0.5 : window.Y);
+        var source = new SKRect(
+            (float)(across.From / scale),
+            (float)(down.From / scale),
+            (float)((across.From + across.Length) / scale),
+            (float)((down.From + down.Length) / scale));
+        var target = SKRect.Create(across.At, down.At, across.Length, down.Length);
 
-    // The quantized picture as palette indices.
-    private static TerminalImage Indexed(Image<Rgba32> frame)
-    {
-        var palette = new List<TerminalColor>();
-        var indices = new Dictionary<Rgba32, byte>();
-        var pixels = new byte[frame.Width * frame.Height];
-        frame.ProcessPixelRows(rows =>
+        using var view = new SKBitmap(new SKImageInfo(size.Width, size.Height, SKColorType.Rgba8888, SKAlphaType.Premul));
+        using (var canvas = new SKCanvas(view))
+        using (var paint = new SKPaint { FilterQuality = SKFilterQuality.High })
         {
-            for (var y = 0; y < rows.Height; y++)
-            {
-                var row = rows.GetRowSpan(y);
-                for (var x = 0; x < row.Length; x++)
-                {
-                    pixels[(y * rows.Width) + x] = IndexOf(row[x], indices, palette);
-                }
-            }
-        });
-        return new TerminalImage(frame.Width, frame.Height, palette, pixels);
-    }
-
-    private static byte IndexOf(Rgba32 pixel, Dictionary<Rgba32, byte> indices, List<TerminalColor> palette)
-    {
-        if (!indices.TryGetValue(pixel, out var index))
-        {
-            index = (byte)palette.Count;
-            indices.Add(pixel, index);
-            palette.Add(TerminalColor.FromRgb(pixel.R, pixel.G, pixel.B));
+            canvas.Clear(new SKColor(size.Background.R, size.Background.G, size.Background.B));
+            canvas.DrawBitmap(frame, source, target, paint);
         }
 
-        return index;
+        return PictureQuantizer.Quantize(view.GetPixelSpan(), view.Width, view.Height, view.RowBytes);
     }
 }

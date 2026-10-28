@@ -1,7 +1,5 @@
 using System.Collections;
-using SixLabors.ImageSharp;
-using SixLabors.ImageSharp.Formats.Gif;
-using SixLabors.ImageSharp.PixelFormats;
+using SkiaSharp;
 using TerminalColor = PwrZTree.Terminal.Color;
 using TerminalImage = PwrZTree.Terminal.TerminalImage;
 
@@ -31,19 +29,31 @@ public sealed class ImageFramesTests : IDisposable
         Directory.Delete(_dir, recursive: true);
     }
 
-    private static byte[] Png(int width, int height, Rgba32 colour)
+    // A PNG of one colour, or of two side by side (the left half, then the right).
+    private static byte[] Png(int width, int height, SKColor left, SKColor? right = null)
     {
-        using var image = new Image<Rgba32>(width, height, colour);
-        using var stream = new MemoryStream();
-        image.SaveAsPng(stream);
-        return stream.ToArray();
+        using var bitmap = new SKBitmap(width, height);
+        using (var canvas = new SKCanvas(bitmap))
+        using (var paint = new SKPaint { Color = right ?? left })
+        {
+            canvas.Clear(left);
+            canvas.DrawRect(SKRect.Create(width / 2, 0, width - (width / 2), height), paint);
+        }
+
+        using var image = SKImage.FromBitmap(bitmap);
+        using var png = image.Encode(SKEncodedImageFormat.Png, quality: 100);
+        return png.ToArray();
     }
+
+    // Three frames of ffmpeg's test pattern, 20x10: the second and third
+    // only the strip that changed, drawn over the frame before.
+    private const string MovingGif = "R0lGODlhFAAKAPf/MQAAAAAA/wD/FAD/81Qw/4jG0Ir/AO5Ds/oY//8AAP83Hf+xAP/wAP//AP///////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////wD/ACH/C05FVFNDQVBFMi4wAwEAAAAh+QQFCgAPACwAAAAAFAAKAIMAAAAAAP8A/xQA//NUMP+IxtCK/wDuQ7P6GP//AAD/Nx3/sQD/8AD//wD///8A/wAIcAABCEyQQAACBAECNFgoQMCAhw4cCARA8CBChQwFJIAoceAAiwkXNmhIcEDEiRtBYhypceNJjypFknTZkeLHgyEzlnxpM6ZOmgkULGDAwEBDhwMKEEhI4OABgkKLGm34UOnSpgieokwQ0wDLjSYdBAQAIfkEBQoA/wAsAAAHABIAAwAACCMA/wlsYECgQYEB/hEwqOAfg4P/BvwrgHDhvwMQIRpoALFAQAAh+QQFCgD/ACwAAAcAEwADAAAIIwAVLPhHUADBAf8KECBAEMG/AwQjSjSIMIDEfwkuXmSgEWFAADs=";
 
     [Fact]
     public void An_encoded_picture_is_fitted_inside_the_size_asked_on_the_background()
     {
         var wide = Width * 2; // twice as wide as tall: fills the width, half the height
-        var red = new Rgba32(Full, None, None);
+        var red = new SKColor(Full, None, None);
 
         var picture = Assert.Single(PictureDecoder.Decode(Png(wide, Height, red), Size));
 
@@ -56,17 +66,14 @@ public sealed class ImageFramesTests : IDisposable
     public void A_path_and_a_stream_are_pictures_too_and_an_animation_is_one_per_frame()
     {
         var frames = 3;
-        using var animation = new Image<Rgba32>(Width, Height, new Rgba32(None, Full, None));
-        for (var i = 1; i < frames; i++)
-        {
-            animation.Frames.AddFrame(new Image<Rgba32>(Width, Height, new Rgba32(None, None, (byte)(Full - i))).Frames.RootFrame);
-        }
-
         var path = Path.Combine(_dir, "moving.gif");
-        animation.Save(path, new GifEncoder());
+        File.WriteAllBytes(path, Convert.FromBase64String(MovingGif));
 
-        Assert.Equal(frames, PictureDecoder.Decode(path, Size).Count());
-        using var stream = new MemoryStream(Png(Width, Height, new Rgba32(Full, Full, Full)));
+        var pictures = PictureDecoder.Decode(path, Size).ToList();
+        Assert.Equal(frames, pictures.Count);
+        var (corner, last) = ((0, 0), frames - 1);
+        Assert.Equal(pictures[0].At(corner.Item1, corner.Item2), pictures[last].At(corner.Item1, corner.Item2)); // a later frame keeps what it did not redraw
+        using var stream = new MemoryStream(Png(Width, Height, new SKColor(Full, Full, Full)));
         stream.Position = stream.Length; // as a cmdlet hands it over, where it finished writing
         Assert.Single(PictureDecoder.Decode(stream, Size));
     }
@@ -88,17 +95,7 @@ public sealed class ImageFramesTests : IDisposable
     public void A_zoomed_window_is_made_at_the_enlarged_size_and_shows_the_part_at_its_centre()
     {
         // Left half red, right half blue, the view's shape: fills it whole.
-        using var halves = new Image<Rgba32>(Width, Height, new Rgba32(Full, None, None));
-        halves.ProcessPixelRows(rows =>
-        {
-            for (var y = 0; y < rows.Height; y++)
-            {
-                rows.GetRowSpan(y)[(Width / 2)..].Fill(new Rgba32(None, None, Full));
-            }
-        });
-        using var stream = new MemoryStream();
-        halves.SaveAsPng(stream);
-        var png = stream.ToArray();
+        var png = Png(Width, Height, new SKColor(Full, None, None), new SKColor(None, None, Full));
         var zoom = 2;
         var (left, right, middle) = (0.25, 0.75, 0.5);
 
@@ -116,7 +113,7 @@ public sealed class ImageFramesTests : IDisposable
     {
         // A square picture in a view twice as wide: whole, it has borders left and right.
         var side = Height;
-        var red = new Rgba32(Full, None, None);
+        var red = new SKColor(Full, None, None);
         var zoom = 4; // the square is then as wide as the view
         var farRight = 0.9;
 
