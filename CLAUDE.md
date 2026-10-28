@@ -3323,7 +3323,18 @@ thumbnail, five full screen (user: "decode frames at 1 or 5 fps").
   (or `=`) and `-` step through 100% to 800% (`ImageView.ZoomSteps`), the
   arrows move a quarter of the view at a time and stop at the picture's
   edges, Home shows it whole; the status line says the zoom, the command
-  line the keys.
+  line the keys. The mouse too (user: "does mouse wheel zoom and move click
+  move work?"): the wheel zooms a step keeping the point under the pointer
+  in place (`ImageView.ZoomAt`), a left-button drag moves the picture with
+  the pointer (`Drag`). The wheel was verified through wmux; the drag only
+  by tests, since a wmux capture is text.
+- **ImageSharp 4 needs a Six Labors license key to build** (its package
+  checks when compiling: an error in Release, which `build.ps1` builds, a
+  warning in Debug, which the tests build, so they passed without one).
+  PwrZTree is MIT, so it qualifies for the free open-source key
+  (licensing.sixlabors.com). The key is `sixlabors.lic` at the repository's
+  root (`Directory.Build.props` passes it; ImageSharp searches only below
+  the project). 3.1 needs none, but has open high-severity advisories.
   The part in view is made, not enlarged: the viewer is asked for the
   picture at the view's size times the zoom (`PictureDecoder.Enlarged`, at
   most 8192 px a side), so an SVG is drawn wider and a JPEG decoded at more

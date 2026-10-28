@@ -12,4 +12,10 @@
     <Copyright>Copyright (C) 2026 Oscar Calvo</Copyright>
     <PackageLicenseExpression>MIT</PackageLicenseExpression>
   </PropertyGroup>
+  <!-- ImageSharp 4 checks for a Six Labors license when it builds: an error in
+       Release (build.ps1), a warning in Debug. The key lives at the repository's
+       root; ImageSharp itself only searches below the project's folder. -->
+  <PropertyGroup Condition="'$(SixLaborsLicenseKey)' == '' and '$(SixLaborsLicenseFile)' == '' and Exists('$(MSBuildThisFileDirectory)sixlabors.lic')">
+    <SixLaborsLicenseFile>$(MSBuildThisFileDirectory)sixlabors.lic</SixLaborsLicenseFile>
+  </PropertyGroup>
 </Project>
