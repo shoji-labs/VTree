@@ -116,6 +116,8 @@ public sealed class SessionMode : IDisposable
     private string? _previewWanted; // the file under the cursor
     private DateTime _previewSince; // since when
     private string? _previewChecked; // the file whose viewer was looked up
+    private static readonly TimeSpan RepaintDelay = TimeSpan.FromMilliseconds(200);
+    private DateTime? _repaintAt; // a picture left the screen: everything is drawn again then (SurfaceRenderer.PictureRemoved)
 
     // F11, [ ], Alt+Left/Right: ZTW's bookmarks (spec §1.3.5), the session's
     // last 10 folders, newest first; _bookmarkAt is where [ and ] are in it.
@@ -1622,6 +1624,16 @@ public sealed class SessionMode : IDisposable
         var controller = new ImageController(view);
         controller.Closed += (s, e) => CloseViewer();
         controller.RawRequested += (s, e) => SwitchViewer(e.Mode);
+        // In the text view, the letter of the mode it is in goes back to the
+        // picture, as a mode's letter again goes back to the mode before it.
+        raw.PreviewKeyPressed += (s, e) =>
+        {
+            if (_otherViewer == view && IsModeLetter(e.Key, raw.Model.Mode))
+            {
+                SwitchViewer();
+                e.Handled = true;
+            }
+        };
         var feed = new ImageFeed(view, _ui, ViewFps);
         feed.Failed += (s, message) => _status = message;
         feed.Show(viewer, file.FullName);
@@ -1629,6 +1641,10 @@ public sealed class SessionMode : IDisposable
         _viewed.Add(feed);
         ShowViewer(view, entry, other: raw);
     }
+
+    // The viewer's letter for that mode (A W H D), typed alone.
+    private static bool IsModeLetter(KeyInput key, ViewMode mode) =>
+        key.Key == KeyCode.Character && (key.Modifiers & (KeyModifiers.Control | KeyModifiers.Alt)) == 0 && ViewModeEventArgs.ModeOf(key.Character) == mode;
 
     // The thumbnail follows the file under the file window's cursor, once
     // the cursor rests there; moving on clears it at once.
@@ -4468,6 +4484,12 @@ public sealed class SessionMode : IDisposable
 
     private void ComposeFrame()
     {
+        if (_repaintAt is { } due && DateTime.UtcNow >= due)
+        {
+            _repaintAt = null;
+            _renderer.Invalidate();
+        }
+
         if (_size.Width < MinimumWidth || _size.Height < MinimumHeight)
         {
             // Too small to lay the windows out: say so, until it grows.
@@ -4581,6 +4603,15 @@ public sealed class SessionMode : IDisposable
         else
         {
             _renderer.Render(_surface);
+        }
+
+        // A picture left the screen: Windows Terminal was seen to show that
+        // frame only once more output came (the hex view after the picture
+        // stayed hidden until a key scrolled it), so everything is drawn
+        // again a moment later.
+        if (_renderer.PictureRemoved)
+        {
+            _repaintAt = DateTime.UtcNow + RepaintDelay;
         }
 
         // A pane moved in the layout: the older prompt's scroll region follows it.

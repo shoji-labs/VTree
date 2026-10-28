@@ -57,7 +57,7 @@ public class ImageViewTests
         Assert.Equal((Columns * CellPixels.Width, Rows * CellPixels.Height), view.PixelSize);
 
         view.Caption = "file.png";
-        Assert.Equal((Columns * CellPixels.Width, (Rows - 1) * CellPixels.Height), view.PixelSize); // the caption's row is not the picture's
+        Assert.Equal((Columns * CellPixels.Width, (Rows - ImageView.ViewerLines) * CellPixels.Height), view.PixelSize); // the viewer's lines are not the picture's
     }
 
     [Fact]
@@ -149,21 +149,25 @@ public class ImageViewTests
     }
 
     [Fact]
-    public void The_caption_shows_the_zoom_and_once_zoomed_the_arrows()
+    public void Under_the_picture_are_the_viewers_status_and_command_lines_with_its_modes_always_there()
     {
-        var width = 80;
+        var (width, rows) = (100, Rows + 2);
         var name = "photo.jpg";
-        var view = new ImageView { Bounds = new Rect(0, 0, Rows, width), Caption = name };
+        var view = new ImageView { Bounds = new Rect(0, 0, rows, width), Caption = name };
         var zoomedView = new ImageView { Bounds = view.Bounds, Caption = name };
         zoomedView.ZoomIn();
+        var (statusRow, commandRow) = (rows - ImageView.ViewerLines, rows - 1);
 
-        var fitted = Render(view, Rows, width).RowText(Rows - 1);
-        var zoomed = Render(zoomedView, Rows, width).RowText(Rows - 1);
+        var fitted = Render(view, rows, width);
+        var zoomed = Render(zoomedView, rows, width);
 
-        Assert.Contains("+ - Zoom 100%", fitted, StringComparison.Ordinal);
-        Assert.DoesNotContain("Move", fitted, StringComparison.Ordinal);
-        Assert.Contains("Zoom 150%", zoomed, StringComparison.Ordinal);
-        Assert.Contains("Move", zoomed, StringComparison.Ordinal);
+        Assert.Contains(name, fitted.RowText(statusRow), StringComparison.Ordinal);
+        Assert.Contains("100%", fitted.RowText(statusRow), StringComparison.Ordinal);
+        Assert.Contains("150%", zoomed.RowText(statusRow), StringComparison.Ordinal);
+        foreach (var command in new[] { "VIEW", "Alpha", "Dump", "Hex", "Wrap", "Zoom", "Move", "Quit" })
+        {
+            Assert.Contains(command, fitted.RowText(commandRow), StringComparison.Ordinal);
+        }
     }
 
     [Fact]

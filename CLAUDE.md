@@ -3247,9 +3247,13 @@ viewer shows pictures has its **thumbnail at the Info panel's foot** while
 the file window's cursor rests on it (user: "less wasted real estate"),
 and **`V` shows it full screen**: the picture is what the viewer shows by
 default when a plug-in takes the extension, not an option of its own (user:
-"there should not be Raw option, don't create a new option"); the viewer's
-mode letters (`A` `W` `H` `D`) still show the file in that mode. A video
-plays in both: a frame a second in the
+"there should not be Raw option, don't create a new option"). The viewer's
+own lines are always there (user: the hex and ASCII views, "those always
+present"): under the picture its status line (the file, the zoom) and its
+VIEW command line (Alpha, Dump, Hex, Wrap, the zoom keys, Quit); a mode's
+letter shows the file in that mode, and in the text view the letter of the
+mode it is in goes back to the picture, as a mode's letter again goes back
+to the mode before it. A video plays in both: a frame a second in the
 thumbnail, five full screen (user: "decode frames at 1 or 5 fps").
 `docs/design/image-thumbnail-video.png`, `docs/design/image-viewer-svg.png`.
 
@@ -3274,7 +3278,8 @@ thumbnail, five full screen (user: "decode frames at 1 or 5 fps").
   has `4`), else half blocks (`▀`, two pixels a cell, 24-bit colour; seen
   through wmux, whose conhost has no Sixel). `PixelSize` is the size to
   make the picture at (`CSI 16 t`'s cell size, else 10×20); `Caption`
-  keeps the full-screen picture off the last row. `InfoPanel.Preview`:
+  gives the full-screen picture the viewer's status and command lines,
+  which also keep it off the last row. `InfoPanel.Preview`:
   square in pixels, in what the lines leave or half the panel, whichever
   is more (a file's own list view can fill any panel), none below 4 rows.
 - **Module:** a viewer with `Show = 'Image'` has an `Image` script, run with
@@ -3296,6 +3301,12 @@ thumbnail, five full screen (user: "decode frames at 1 or 5 fps").
   draw in a terminal.
 - The demo's sandbox has a `media` folder made up on the spot (an SVG,
   and with ffmpeg a test pattern, a Mandelbrot set, a video zooming into it).
+- **Windows Terminal showed the first frame after a picture only once more
+  output came** (measured 2026-10-27: after `h` the hex view stayed hidden
+  until a key scrolled it; the frame was sent, and written straight to
+  Windows Terminal, by any route tried, the same sequence showed at once).
+  `SurfaceRenderer.PictureRemoved` says a render took a picture off the
+  screen, and the session draws everything again 200 ms later.
 - Gotchas: **PwrSvg's manifest computes its root module and exports `*`**,
   so `Get-Command ConvertTo-Png` finds nothing until it is imported, and
   `Get-Module -ListAvailable` takes seconds (a viewer's `Test` runs on the
@@ -3310,7 +3321,8 @@ thumbnail, five full screen (user: "decode frames at 1 or 5 fps").
   arrow keys should move around the image"): in the full-screen view `+`
   (or `=`) and `-` step through 100% to 800% (`ImageView.ZoomSteps`), the
   arrows move a quarter of the view at a time and stop at the picture's
-  edges, Home shows it whole; the line under it says the zoom and the keys.
+  edges, Home shows it whole; the status line says the zoom, the command
+  line the keys.
   The part in view is made, not enlarged: the viewer is asked for the
   picture at the view's size times the zoom (`PictureDecoder.Enlarged`, at
   most 8192 px a side), so an SVG is drawn wider and a JPEG decoded at more

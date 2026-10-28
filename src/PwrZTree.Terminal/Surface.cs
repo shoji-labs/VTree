@@ -529,6 +529,13 @@ public sealed class SurfaceRenderer
     public void Invalidate() => _previous = null;
 
     /// <summary>
+    /// The last render took a picture off the screen (its cells written over).
+    /// Windows Terminal was seen not to show that frame until more output
+    /// came: the host draws everything again a moment later (<see cref="Invalidate"/>).
+    /// </summary>
+    public bool PictureRemoved { get; private set; }
+
+    /// <summary>
     /// Sends the changes in <paramref name="surface"/> (placed at
     /// <paramref name="origin"/>) since the last render, then puts the cursor
     /// back where it was. The surface must fit on the screen.
@@ -544,6 +551,7 @@ public sealed class SurfaceRenderer
         var previous = _previous is { } p && p.Height == surface.Height && p.Width == surface.Width ? p : null;
         var images = surface.WholeImages();
         var shown = previous?.WholeImages() ?? [];
+        PictureRemoved = shown.Any(i => !images.Contains(i));
         if (previous is not null && images.SequenceEqual(shown) && Enumerable.Range(0, surface.Height).All(r => SameRow(surface, previous, r) && surface.OverlaysOn(r).SequenceEqual(previous.OverlaysOn(r))))
         {
             return; // nothing changed: nothing to send, not even the cursor hidden and shown

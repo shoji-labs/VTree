@@ -26,11 +26,20 @@ public sealed class ImageView : Element
     public string? Message { get; set; }
 
     /// <summary>
-    /// A line under the picture (the full-screen viewer's: the file), or
-    /// null for none. It also keeps the picture off the element's last row:
-    /// a Sixel image reaching the screen's last row would scroll the screen.
+    /// The full-screen viewer's: the file named on a status line, and the
+    /// viewer's command line under it (Alpha, Dump, Hex, Wrap, the zoom, Quit),
+    /// as for any file the viewer shows (user, 2026-10-27: the hex and ASCII
+    /// views are "always present"); null for neither (the thumbnail). The
+    /// two lines also keep the picture off the screen's last row: a Sixel
+    /// image reaching it would scroll the screen.
     /// </summary>
     public string? Caption { get; set; }
+
+    /// <summary>The rows under the picture with a <see cref="Caption"/>: a status line and the command line.</summary>
+    public const int ViewerLines = 2;
+
+    /// <summary>The viewer's command line under the picture: its modes, the zoom, Quit.</summary>
+    public static CommandLine Commands { get; } = new("VIEW",["&Alpha", "&Dump", "&Hex", "&Wrap", "{+ -} Zoom", "{←↑↓→} Move", "{Home} Whole", "&Quit"]);
 
     /// <summary>The steps of <see cref="ZoomIn"/> and <see cref="ZoomOut"/>: 1 is the whole picture fitted.</summary>
     public static IReadOnlyList<double> ZoomSteps { get; } = [1, 1.5, 2, 3, 4, 6, 8];
@@ -100,16 +109,16 @@ public sealed class ImageView : Element
         return (Math.Clamp(x, half, 1 - half), Math.Clamp(y, half, 1 - half));
     }
 
-    // After the caption: the zoom and its keys; the arrows once there is somewhere to move.
-    private string ZoomKeys()
+    // The rows the picture may take: all, or all but the viewer's lines.
+    private int PictureRows(int rows) => Caption is null ? rows : Math.Max(0, rows - ViewerLines);
+
+    // The status line: the file, then how far it is zoomed.
+    private void DrawStatus(Canvas canvas, int row, string caption, ViewerColors colors)
     {
         var percent = (int)Math.Round(Zoom * 100);
-        var zoom = $"  ·  + - Zoom {percent}%";
-        return Zoom > ZoomSteps[0] ? zoom + "  ·  ←↑↓→ Move  ·  Home Whole" : zoom;
+        var column = canvas.Write(row, 0, TextCells.Truncate(caption, canvas.Width), colors.Value);
+        canvas.Write(row, column + 2, $"Picture  {percent}%", colors.Status);
     }
-
-    // The rows the picture may take: all, or all but the caption's.
-    private int PictureRows(int rows) => Caption is null ? rows : Math.Max(0, rows - 1);
 
     /// <summary>The picture's size in pixels for the element's cells: the cells' pixels for Sixel, two pixels a cell for half blocks.</summary>
     public (int Width, int Height) PixelSize => PixelSizeFor(Bounds.Width, PictureRows(Bounds.Height));
@@ -123,9 +132,12 @@ public sealed class ImageView : Element
     {
         var background = Theme.Background;
         canvas.Clear(background);
-        if (Caption is { } caption && canvas.Height > 0)
+        if (Caption is { } caption && canvas.Height > ViewerLines)
         {
-            canvas.Write(canvas.Height - 1, 0, TextCells.Truncate(caption + ZoomKeys(), canvas.Width), Theme.Frame);
+            var colors = ViewerColors.From(Theme);
+            var status = canvas.Height - ViewerLines;
+            DrawStatus(canvas, status, caption, colors);
+            ViewerView.DrawCommands(canvas, status + 1, Commands, colors);
             canvas = canvas.Sub(new Rect(0, 0, PictureRows(canvas.Height), canvas.Width));
         }
 

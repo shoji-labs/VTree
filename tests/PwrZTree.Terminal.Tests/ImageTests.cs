@@ -123,6 +123,24 @@ public class ImageTests
     }
 
     [Fact]
+    public void The_renderer_says_when_a_render_took_a_picture_off_the_screen()
+    {
+        var (_, renderer) = Renderer(ScreenHeight, ScreenWidth);
+        var image = Columns(PictureWidth, PictureHeight, Red, Blue);
+        var withPicture = new Surface(ScreenHeight, ScreenWidth);
+        withPicture.Canvas.Image(Area, image);
+
+        renderer.Render(withPicture);
+        Assert.False(renderer.PictureRemoved);
+
+        renderer.Render(new Surface(ScreenHeight, ScreenWidth));
+        Assert.True(renderer.PictureRemoved);
+
+        renderer.Render(new Surface(ScreenHeight, ScreenWidth));
+        Assert.False(renderer.PictureRemoved);
+    }
+
+    [Fact]
     public void A_picture_that_does_not_fit_its_canvas_is_not_placed()
     {
         var image = Columns(PictureWidth, PictureHeight, Red, Blue);
