@@ -3305,7 +3305,17 @@ thumbnail, five full screen (user: "decode frames at 1 or 5 fps").
   written separator broke it on Linux.
 - Not built: the Kitty and iTerm2 protocols, a thumbnail cache and the
   operating systems' caches, EXIF previews, HEIC (ImageSharp cannot read
-  it), zoom and pan, ffplay to play with sound.
+  it), ffplay to play with sound.
+- **Zoom and move** (user, 2026-10-27: "+ - show zoom in and zoom out and
+  arrow keys should move around the image"): in the full-screen view `+`
+  (or `=`) and `-` step through 100% to 800% (`ImageView.ZoomSteps`), the
+  arrows move a quarter of the view at a time and stop at the picture's
+  edges, Home shows it whole; the line under it says the zoom and the keys.
+  The part in view is made, not enlarged: the viewer is asked for the
+  picture at the view's size times the zoom (`PictureDecoder.Enlarged`, at
+  most 8192 px a side), so an SVG is drawn wider and a JPEG decoded at more
+  pixels, and `PictureWindow` cuts the view out. A video starts again from
+  its beginning when the view changes.
 
 ## The file window (built 2026-10-16)
 

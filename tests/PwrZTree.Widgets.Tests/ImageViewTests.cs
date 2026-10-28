@@ -111,6 +111,62 @@ public class ImageViewTests
     }
 
     [Fact]
+    public void Plus_and_minus_zoom_by_steps_and_the_arrows_move_only_inside_the_picture()
+    {
+        var view = new ImageView { Bounds = new Rect(0, 0, Rows, Columns), IsFocusable = true };
+        _ = new ImageController(view);
+        var screen = new Screen(Rows, Columns, new UiThread());
+        screen.Add(view);
+        screen.Focus.Focus(view);
+        var whole = ImageView.ZoomSteps[0];
+        var middle = 0.5;
+
+        screen.Dispatch(new KeyInput(KeyCode.Right));
+        Assert.Equal((middle, middle), view.Center); // the whole picture shown: nowhere to move
+
+        screen.Dispatch(new KeyInput(KeyCode.Character, '+'));
+        screen.Dispatch(new KeyInput(KeyCode.Character, '+'));
+        Assert.Equal(ImageView.ZoomSteps[2], view.Zoom);
+
+        var arrows = 10; // far more than the picture allows
+        for (var i = 0; i < arrows; i++)
+        {
+            screen.Dispatch(new KeyInput(KeyCode.Right));
+            screen.Dispatch(new KeyInput(KeyCode.Up));
+        }
+
+        var halfView = 0.5 / view.Zoom;
+        Assert.Equal((1 - halfView, halfView), view.Center); // stopped at the top right corner
+
+        screen.Dispatch(new KeyInput(KeyCode.Character, '-'));
+        Assert.Equal(ImageView.ZoomSteps[1], view.Zoom);
+        var wider = 0.5 / view.Zoom;
+        Assert.Equal((1 - wider, wider), view.Center); // still on the picture at the smaller zoom
+
+        screen.Dispatch(new KeyInput(KeyCode.Home));
+        Assert.Equal(whole, view.Zoom);
+        Assert.Equal((middle, middle), view.Center);
+    }
+
+    [Fact]
+    public void The_caption_shows_the_zoom_and_once_zoomed_the_arrows()
+    {
+        var width = 80;
+        var name = "photo.jpg";
+        var view = new ImageView { Bounds = new Rect(0, 0, Rows, width), Caption = name };
+        var zoomedView = new ImageView { Bounds = view.Bounds, Caption = name };
+        zoomedView.ZoomIn();
+
+        var fitted = Render(view, Rows, width).RowText(Rows - 1);
+        var zoomed = Render(zoomedView, Rows, width).RowText(Rows - 1);
+
+        Assert.Contains("+ - Zoom 100%", fitted, StringComparison.Ordinal);
+        Assert.DoesNotContain("Move", fitted, StringComparison.Ordinal);
+        Assert.Contains("Zoom 150%", zoomed, StringComparison.Ordinal);
+        Assert.Contains("Move", zoomed, StringComparison.Ordinal);
+    }
+
+    [Fact]
     public void The_panels_preview_is_square_at_its_foot_under_a_rule_and_the_lines_stop_above_it()
     {
         var (height, width) = (30, 22);

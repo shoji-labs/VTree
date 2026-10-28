@@ -32,6 +32,82 @@ public sealed class ImageView : Element
     /// </summary>
     public string? Caption { get; set; }
 
+    /// <summary>The steps of <see cref="ZoomIn"/> and <see cref="ZoomOut"/>: 1 is the whole picture fitted.</summary>
+    public static IReadOnlyList<double> ZoomSteps { get; } = [1, 1.5, 2, 3, 4, 6, 8];
+
+    /// <summary>How much of a view an arrow moves it: a quarter.</summary>
+    public const double PanShare = 0.25;
+
+    /// <summary>The magnification: 1 shows the whole picture, 2 half of it twice as big.</summary>
+    public double Zoom { get; private set; } = 1;
+
+    /// <summary>The point of the picture at the view's centre, each from 0 to 1 (0.5, 0.5: the middle).</summary>
+    public (double X, double Y) Center { get; private set; } = (0.5, 0.5);
+
+    /// <summary>Raised when <see cref="Zoom"/> or <see cref="Center"/> changes (the host makes the picture again).</summary>
+    public event EventHandler? ViewChanged;
+
+    /// <summary>The next step up of <see cref="ZoomSteps"/>; false at the last.</summary>
+    public bool ZoomIn() => ZoomTo(ZoomSteps.FirstOrDefault(z => z > Zoom, Zoom));
+
+    /// <summary>The next step down of <see cref="ZoomSteps"/>; false at the whole picture.</summary>
+    public bool ZoomOut() => ZoomTo(ZoomSteps.LastOrDefault(z => z < Zoom, Zoom));
+
+    /// <summary>The whole picture again.</summary>
+    public bool Fit() => ZoomTo(ZoomSteps[0]);
+
+    /// <summary>
+    /// Moves the view by <paramref name="columns"/> and <paramref name="rows"/>
+    /// of <see cref="PanShare"/> each, never past the picture's edges; false
+    /// when it cannot move that way (the whole picture is shown, or an edge).
+    /// </summary>
+    public bool Pan(int columns, int rows)
+    {
+        var step = PanShare / Zoom;
+        return MoveTo(Center.X + (columns * step), Center.Y + (rows * step));
+    }
+
+    private bool ZoomTo(double zoom)
+    {
+        if (zoom == Zoom)
+        {
+            return false;
+        }
+
+        Zoom = zoom;
+        Center = Inside(Center.X, Center.Y); // the view stays on the picture at its new size
+        ViewChanged?.Invoke(this, EventArgs.Empty);
+        return true;
+    }
+
+    private bool MoveTo(double x, double y)
+    {
+        var inside = Inside(x, y);
+        if (inside == Center)
+        {
+            return false;
+        }
+
+        Center = inside;
+        ViewChanged?.Invoke(this, EventArgs.Empty);
+        return true;
+    }
+
+    // The nearest centre that keeps the whole view on the picture.
+    private (double X, double Y) Inside(double x, double y)
+    {
+        var half = 0.5 / Zoom; // half the view, as a share of the picture
+        return (Math.Clamp(x, half, 1 - half), Math.Clamp(y, half, 1 - half));
+    }
+
+    // After the caption: the zoom and its keys; the arrows once there is somewhere to move.
+    private string ZoomKeys()
+    {
+        var percent = (int)Math.Round(Zoom * 100);
+        var zoom = $"  ·  + - Zoom {percent}%";
+        return Zoom > ZoomSteps[0] ? zoom + "  ·  ←↑↓→ Move  ·  Home Whole" : zoom;
+    }
+
     // The rows the picture may take: all, or all but the caption's.
     private int PictureRows(int rows) => Caption is null ? rows : Math.Max(0, rows - 1);
 
@@ -49,7 +125,7 @@ public sealed class ImageView : Element
         canvas.Clear(background);
         if (Caption is { } caption && canvas.Height > 0)
         {
-            canvas.Write(canvas.Height - 1, 0, TextCells.Truncate(caption, canvas.Width), Theme.Frame);
+            canvas.Write(canvas.Height - 1, 0, TextCells.Truncate(caption + ZoomKeys(), canvas.Width), Theme.Frame);
             canvas = canvas.Sub(new Rect(0, 0, PictureRows(canvas.Height), canvas.Width));
         }
 
@@ -96,7 +172,9 @@ public sealed class ImageView : Element
 }
 
 /// <summary>
-/// The image viewer's keys: Esc or <c>Q</c> close it; the viewer's mode
+/// The image viewer's keys: <c>+</c> and <c>-</c> zoom in and out,
+/// the arrows move around a zoomed picture, Home shows it whole again
+/// (user, 2026-10-27); Esc or <c>Q</c> close it; the viewer's mode
 /// letters (<c>A</c> <c>W</c> <c>H</c> <c>D</c>) show the file in that mode,
 /// as they do for any file. The picture is not an option of its own: it is
 /// what the viewer shows when a plug-in takes the file (user, 2026-10-27).
@@ -110,11 +188,28 @@ public sealed class ImageController
         view.KeyPressed += OnKey;
         view.Navigate += (_, e) =>
         {
-            if (e.Action == NavigationAction.Back)
+            switch (e.Action)
             {
-                Closed?.Invoke(this, EventArgs.Empty);
-                e.Handled = true;
+                case NavigationAction.Back:
+                    Closed?.Invoke(this, EventArgs.Empty);
+                    break;
+                case NavigationAction.Left:
+                    View.Pan(-1, 0);
+                    break;
+                case NavigationAction.Right:
+                    View.Pan(1, 0);
+                    break;
+                case NavigationAction.Up:
+                    View.Pan(0, -1);
+                    break;
+                case NavigationAction.Down:
+                    View.Pan(0, 1);
+                    break;
+                default:
+                    return;
             }
+
+            e.Handled = true; // an arrow at an edge stays here: focus has nowhere to go in a full-screen view
         };
     }
 
@@ -129,13 +224,28 @@ public sealed class ImageController
 
     private void OnKey(object? sender, KeyEventArgs e)
     {
+        if (e.Key.Key == KeyCode.Home)
+        {
+            View.Fit();
+            e.Handled = true;
+            return;
+        }
+
         if (!IsPlainLetter(e.Key))
         {
             return;
         }
 
         var letter = char.ToLowerInvariant(e.Key.Character);
-        if (letter == 'q')
+        if (letter is '+' or '=') // = is + without Shift
+        {
+            View.ZoomIn();
+        }
+        else if (letter is '-' or '_')
+        {
+            View.ZoomOut();
+        }
+        else if (letter == 'q')
         {
             Closed?.Invoke(this, EventArgs.Empty);
         }

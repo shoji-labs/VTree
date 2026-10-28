@@ -109,7 +109,7 @@ terminal's indicator.
 - [ ] Split screen (F8), compare, macros, mirror and graft.
 - [ ] Delete on other providers (registry, Env:), the Recycle Bin.
 - [ ] Archives as a PowerShell provider (1.1).
-- [ ] Viewer: tail mode, bookmarks, gather, the hex editor; for images, Kitty and iTerm2, zoom and pan, HEIC, a thumbnail cache.
+- [ ] Viewer: tail mode, bookmarks, gather, the hex editor; for images, Kitty and iTerm2, HEIC, a thumbnail cache.
 - [ ] Autoview (F7), Megaview, thumbnails in the file list.
 - [ ] Decorators: git status and folder prompts in the tree.
 - [ ] PowerShell remoting (`Enter-PSSession`): refuse clearly, or browse

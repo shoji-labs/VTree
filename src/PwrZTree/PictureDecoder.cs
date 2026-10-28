@@ -16,6 +16,16 @@ namespace PwrZTree;
 /// <param name="Background">What shows around a picture of another shape, and through a transparent one (RGB).</param>
 public readonly record struct PictureSize(int Width, int Height, TerminalColor Background);
 
+/// <summary>Which part of a picture is shown: all of it, or a zoomed part.</summary>
+/// <param name="Zoom">The magnification; 1 or less (and the default): the whole picture.</param>
+/// <param name="X">The share of the picture's width at the view's centre (0 to 1).</param>
+/// <param name="Y">The share of its height at the view's centre.</param>
+public readonly record struct PictureWindow(double Zoom, double X, double Y)
+{
+    /// <summary>The whole picture.</summary>
+    public bool IsWhole => Zoom <= 1;
+}
+
 /// <summary>
 /// What an image viewer's PowerShell writes, made into pictures the terminal
 /// draws (<see cref="TerminalImage"/>): decoded (a JPEG scaled down while it
@@ -28,22 +38,56 @@ public static class PictureDecoder
     /// <summary>The most colours a picture keeps (a Sixel image's palette).</summary>
     public const int MaxColors = 256;
 
+    /// <summary>The longest side a zoomed picture is made at (8192 px: 256 MB of pixels at most); a deeper zoom stops there.</summary>
+    public const int MaxSide = 8192;
+
+    /// <summary>
+    /// The size the whole picture is made at for <paramref name="window"/>:
+    /// the view's size times the zoom, so a zoomed part is made, not
+    /// enlarged (an SVG drawn wider, a JPEG decoded at more pixels).
+    /// </summary>
+    public static (int Width, int Height) Enlarged(PictureSize size, PictureWindow window)
+    {
+        if (window.IsWhole)
+        {
+            return (size.Width, size.Height);
+        }
+
+        var zoom = Math.Min(window.Zoom, MaxSide / (double)Math.Max(1, Math.Max(size.Width, size.Height)));
+        return ((int)Math.Round(size.Width * zoom), (int)Math.Round(size.Height * zoom));
+    }
+
     /// <summary>
     /// The pictures of one object a viewer wrote: a file path or
     /// <see cref="FileInfo"/>, a <see cref="Stream"/> or bytes of an encoded
     /// image (each frame of an animated one), or pixels
     /// (<c>@{ Width; Height; Rgba }</c>, four bytes a pixel). Throws for
-    /// anything else, or an image it cannot read.
+    /// anything else, or an image it cannot read. With a zoomed
+    /// <paramref name="window"/>, the picture is fitted at its
+    /// <see cref="Enlarged"/> size and the part in view is cut out.
     /// </summary>
-    public static IEnumerable<TerminalImage> Decode(object? output, PictureSize size)
+    public static IEnumerable<TerminalImage> Decode(object? output, PictureSize size, PictureWindow window = default)
     {
-        var options = new DecoderOptions { TargetSize = new Size(size.Width, size.Height) };
+        var (width, height) = Enlarged(size, window);
+        var options = new DecoderOptions { TargetSize = new Size(width, height) };
         using var image = Read(Unwrap(output), options);
         for (var i = 0; i < image.Frames.Count; i++)
         {
             using var frame = image.Frames.CloneFrame(i);
-            yield return Picture(frame, size);
+            yield return Picture(frame, size, window);
         }
+    }
+
+    // The part of the enlarged picture in view: the view's size, its centre where the window says, never past an edge.
+    private static Rectangle InView(PictureSize size, (int Width, int Height) enlarged, PictureWindow window)
+    {
+        var left = (int)Math.Round((window.X * enlarged.Width) - (size.Width / 2.0));
+        var top = (int)Math.Round((window.Y * enlarged.Height) - (size.Height / 2.0));
+        return new Rectangle(
+            Math.Clamp(left, 0, enlarged.Width - size.Width),
+            Math.Clamp(top, 0, enlarged.Height - size.Height),
+            size.Width,
+            size.Height);
     }
 
     private static Image<Rgba32> Read(object? output, DecoderOptions options) => output switch
@@ -82,13 +126,15 @@ public static class PictureDecoder
     private static object? Unwrap(object? value) => value is PSObject { BaseObject: not PSCustomObject } wrapped ? wrapped.BaseObject : value;
 
     // Turned, fitted, laid on the background, quantized; then indexed into its own palette.
-    private static TerminalImage Picture(Image<Rgba32> frame, PictureSize size)
+    private static TerminalImage Picture(Image<Rgba32> frame, PictureSize size, PictureWindow window)
     {
         var background = SixLabors.ImageSharp.Color.FromPixel(new Rgba32(size.Background.R, size.Background.G, size.Background.B));
+        var enlarged = Enlarged(size, window);
         frame.Mutate(x => x
             .AutoOrient()
-            .Resize(new ResizeOptions { Size = new Size(size.Width, size.Height), Mode = ResizeMode.Pad, PadColor = background })
+            .Resize(new ResizeOptions { Size = new Size(enlarged.Width, enlarged.Height), Mode = ResizeMode.Pad, PadColor = background })
             .BackgroundColor(background)
+            .Crop(InView(size, enlarged, window))
             .Quantize(new WuQuantizer(new QuantizerOptions { MaxColors = MaxColors })));
         var palette = new List<TerminalColor>();
         var indices = new Dictionary<Rgba32, byte>();

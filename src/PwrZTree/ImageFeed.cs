@@ -58,7 +58,8 @@ public sealed class ImageFeed : IDisposable
         }
 
         var background = Theme.AsRgb(_view.Theme.Background.Background ?? Terminal.Color.Black);
-        var request = new ImageRequest(file.Viewer, file.Path, new PictureSize(width, height, background), _fps);
+        var window = new PictureWindow(_view.Zoom, _view.Center.X, _view.Center.Y);
+        var request = new ImageRequest(file.Viewer, file.Path, new PictureSize(width, height, background), _fps, window);
         if (request == _started)
         {
             return;

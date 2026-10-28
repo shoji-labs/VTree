@@ -20,7 +20,16 @@ public sealed class ImageFramesTests : IDisposable
 
     private readonly string _dir = Directory.CreateTempSubdirectory("pwrztree-images-").FullName;
 
-    public void Dispose() => Directory.Delete(_dir, recursive: true);
+    // Bypass for the process, as every engine of the tests sets it: a Windows
+    // runner's default (Restricted) refuses the plug-in module these tests
+    // write. In a session, the user's own policy applies to plug-ins.
+    private readonly Engine _engine = new();
+
+    public void Dispose()
+    {
+        _engine.Dispose();
+        Directory.Delete(_dir, recursive: true);
+    }
 
     private static byte[] Png(int width, int height, Rgba32 colour)
     {
@@ -76,6 +85,33 @@ public sealed class ImageFramesTests : IDisposable
     }
 
     [Fact]
+    public void A_zoomed_window_is_made_at_the_enlarged_size_and_shows_the_part_at_its_centre()
+    {
+        // Left half red, right half blue, the view's shape: fills it whole.
+        using var halves = new Image<Rgba32>(Width, Height, new Rgba32(Full, None, None));
+        halves.ProcessPixelRows(rows =>
+        {
+            for (var y = 0; y < rows.Height; y++)
+            {
+                rows.GetRowSpan(y)[(Width / 2)..].Fill(new Rgba32(None, None, Full));
+            }
+        });
+        using var stream = new MemoryStream();
+        halves.SaveAsPng(stream);
+        var png = stream.ToArray();
+        var zoom = 2;
+        var (left, right, middle) = (0.25, 0.75, 0.5);
+
+        var onTheLeft = Assert.Single(PictureDecoder.Decode(png, Size, new PictureWindow(zoom, left, middle)));
+        var onTheRight = Assert.Single(PictureDecoder.Decode(png, Size, new PictureWindow(zoom, right, middle)));
+
+        Assert.Equal((Width * zoom, Height * zoom), PictureDecoder.Enlarged(Size, new PictureWindow(zoom, left, middle)));
+        Assert.Equal((Width, Height), (onTheLeft.Width, onTheLeft.Height)); // the view's size, cut from the enlarged picture
+        Assert.Equal(TerminalColor.FromRgb(Full, None, None), onTheLeft.At(Width - 1, Height / 2));
+        Assert.Equal(TerminalColor.FromRgb(None, None, Full), onTheRight.At(0, Height / 2));
+    }
+
+    [Fact]
     public void Anything_else_is_not_a_picture()
     {
         var number = 42;
@@ -120,7 +156,7 @@ public sealed class ImageFramesTests : IDisposable
         var (pictures, frames) = await RunAsync(viewer, fps);
         using (frames)
         {
-            Assert.Null(frames.Error);
+            Assert.True(frames.Error is null, frames.Error);
             Assert.Equal(count, frames.Count);
             Assert.All(pictures, p => Assert.Equal((Width, Height), (p.Width, p.Height)));
         }

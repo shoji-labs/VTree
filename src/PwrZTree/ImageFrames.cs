@@ -10,7 +10,8 @@ namespace PwrZTree;
 /// <param name="Path">The file.</param>
 /// <param name="Size">The pictures' size in pixels, and the background around them.</param>
 /// <param name="Fps">Frames a second, for a viewer that writes several (a video, an animation).</param>
-public sealed record ImageRequest(ViewerEntry Viewer, string Path, PictureSize Size, double Fps);
+/// <param name="Window">The part shown: the whole picture (the default), or a zoomed part (the viewer is asked for the picture at its enlarged size).</param>
+public sealed record ImageRequest(ViewerEntry Viewer, string Path, PictureSize Size, double Fps, PictureWindow Window = default);
 
 /// <summary>
 /// The pictures of a file, for the image viewer and the Info panel's
@@ -40,7 +41,7 @@ public sealed class ImageFrames : IDisposable
         _pipeline = PSPowerShell.Create();
         _pipeline.Runspace = _runspace;
         _pipeline.AddScript(Script(request.Viewer))
-            .AddArgument(request.Path).AddArgument(request.Size.Width).AddArgument(request.Size.Height).AddArgument(request.Fps)
+            .AddArgument(request.Path).AddArgument(Enlarged(request).Width).AddArgument(Enlarged(request).Height).AddArgument(request.Fps)
             .AddArgument(request.Viewer.Module ?? string.Empty);
         var output = new PSDataCollection<PSObject>();
         output.DataAdded += (s, e) => Show(output);
@@ -91,6 +92,9 @@ public sealed class ImageFrames : IDisposable
         }
     }
 
+    // The size the viewer makes the whole picture at: the view's, times the zoom.
+    private static (int Width, int Height) Enlarged(ImageRequest request) => PictureDecoder.Enlarged(request.Size, request.Window);
+
     private bool HasEnded() => _pipeline.InvocationStateInfo.State is PSInvocationState.Completed or PSInvocationState.Failed or PSInvocationState.Stopped;
 
     // The plug-in imported (a module of its own), then the viewer's PowerShell with its variables.
@@ -123,7 +127,7 @@ public sealed class ImageFrames : IDisposable
     {
         try
         {
-            return PictureDecoder.Decode(written, _request.Size).ToList();
+            return PictureDecoder.Decode(written, _request.Size, _request.Window).ToList();
         }
 #pragma warning disable CA1031 // An unreadable picture is said in the status line, never thrown on the pipeline's thread.
         catch (Exception ex)
