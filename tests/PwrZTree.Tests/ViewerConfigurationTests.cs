@@ -105,16 +105,16 @@ public sealed class ViewerConfigurationTests : IDisposable
     }
 
     [Fact]
-    public void A_plug_in_is_named_by_the_configuration_a_module_file_relative_to_it_or_a_module_name()
+    public void A_plug_in_is_named_by_the_configuration_the_parts_of_its_path_joined_from_its_folder_or_a_module_name()
     {
         var folder = UserFolder();
-        var relative = Path.Combine("Plugins", "Mine.psm1");
+        var (plugins, script) = ("Plugins", "Mine.psm1");
         var named = "SomeInstalledModule";
         var other = "Other";
         File.WriteAllText(Path.Combine(folder, FileName), $$"""
             @{
                 Viewers = @(
-                    @{ Name = '{{Mine}}'; Extensions = '.mine'; Show = 'Image'; Image = 'Get-MinePicture $Path'; Module = '{{relative}}' }
+                    @{ Name = '{{Mine}}'; Extensions = '.mine'; Show = 'Image'; Image = 'Get-MinePicture $Path'; Module = '{{plugins}}', '{{script}}' }
                     @{ Name = '{{other}}'; Extensions = '.other'; Show = 'Image'; Image = 'Get-OtherPicture $Path'; Module = '{{named}}' }
                 )
             }
@@ -122,7 +122,7 @@ public sealed class ViewerConfigurationTests : IDisposable
 
         var viewers = new ViewerConfiguration(_engine.Session).Load();
 
-        Assert.Equal(Path.Combine(folder, relative), viewers.Single(v => v.Name == Mine).Module);
+        Assert.Equal(Path.Combine(folder, plugins, script), viewers.Single(v => v.Name == Mine).Module);
         Assert.Equal(named, viewers.Single(v => v.Name == other).Module);
     }
 

@@ -8,7 +8,8 @@
 #   Requires    commands that must exist (they may autoload); else skipped
 #   Test        PowerShell run with $Path: true when the file is this kind
 #   Module      the plug-in: a module imported before the entry's PowerShell
-#               runs, by name or as a .psm1/.psd1 path (relative to this file)
+#               runs: its name, or the parts of its .psm1/.psd1 path from this
+#               file's folder (joined for the platform: no separators written)
 #   Show        Tree    its records, a tree of objects (Records)
 #               Grid    its records, rows of columns (Records)
 #               Drive   mounted as a drive (Mount), its items a tree
@@ -69,7 +70,7 @@
             Name       = 'Svg'
             Extensions = '.svg'
             Test       = '@($env:PSModulePath -split [IO.Path]::PathSeparator | Where-Object { $_ -and (Test-Path -LiteralPath (Join-Path $_ PwrSvg)) }).Count -gt 0'
-            Module     = '../Plugins/Svg/PwrZTree.Svg.psm1'
+            Module     = 'Plugins', 'Svg', 'PwrZTree.Svg.psm1'
             Show       = 'Image'
             Image      = 'Get-ZTreeSvgPicture -Path $Path -Width $Width'
         }
@@ -78,7 +79,7 @@
             Name       = 'Video'
             Extensions = '.mp4', '.m4v', '.mov', '.mkv', '.webm', '.avi', '.wmv', '.mpg', '.mpeg', '.ts'
             Requires   = 'ffmpeg'
-            Module     = '../Plugins/Video/PwrZTree.Video.psm1'
+            Module     = 'Plugins', 'Video', 'PwrZTree.Video.psm1'
             Show       = 'Image'
             Image      = 'Get-ZTreeVideoFrame -Path $Path -Width $Width -Height $Height -Fps $Fps'
         }

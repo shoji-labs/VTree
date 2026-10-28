@@ -45,8 +45,8 @@
   <ItemGroup>
     <!-- The module's configuration level, next to the assembly (lib/Configuration). -->
     <None Include="Configuration\*.psd1;Configuration\*.ps1" CopyToOutputDirectory="PreserveNewest" />
-    <!-- The plug-ins the module's configuration names (Viewers.psd1's Module), each a module of its own. -->
-    <None Include="Plugins\**\*.psm1;Plugins\**\*.psd1" CopyToOutputDirectory="PreserveNewest" />
+    <!-- The plug-ins the module's configuration names (Viewers.psd1's Module), each a module of its own, next to it. -->
+    <None Include="Configuration\Plugins\**\*.psm1;Configuration\Plugins\**\*.psd1" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
 
 </Project>

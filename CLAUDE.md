@@ -3286,9 +3286,9 @@ thumbnail, five full screen (user: "decode frames at 1 or 5 fps").
   size or background changes (a border dragged, another theme). The
   thumbnail waits for the cursor to rest 150 ms: holding Down reads nothing.
 - **Shipped viewers** (`Viewers.psd1`): `Image` (ImageSharp's formats, read
-  by PwrZTree), `Svg` (plug-in `Plugins/Svg/PwrZTree.Svg.psm1`: PwrSvg's
+  by PwrZTree), `Svg` (plug-in `PwrZTree.Svg.psm1`: PwrSvg's
   `ConvertTo-Png` at the width shown, sharp at any size), `Video` (plug-in
-  `Plugins/Video/PwrZTree.Video.psm1`: ffmpeg decodes `fps=$Fps`, scaled
+  `PwrZTree.Video.psm1`: ffmpeg decodes `fps=$Fps`, scaled
   and padded, as raw RGBA). ffplay plays in a window of its own and cannot
   draw in a terminal.
 - The demo's sandbox has a `media` folder made up on the spot (an SVG,
@@ -3298,7 +3298,8 @@ thumbnail, five full screen (user: "decode frames at 1 or 5 fps").
   `Get-Module -ListAvailable` takes seconds (a viewer's `Test` runs on the
   UI thread): the entry tests for a `PwrSvg` folder on `PSModulePath`.
   `ConvertTo-Png` hands its stream over at its end: it is rewound. A
-  plug-in path in the configuration takes `/` (it is read on Linux too).
+  plug-in's path is written as its parts, joined for the platform: a
+  written separator broke it on Linux.
 - Not built: the Kitty and iTerm2 protocols, a thumbnail cache and the
   operating systems' caches, EXIF previews, HEIC (ImageSharp cannot read
   it), zoom and pan, ffplay to play with sound.
@@ -3666,14 +3667,16 @@ format-specific arrives as a plug-in. Archives are the first one.
 Rules:
 - **Plug-ins are configured statically** (user, 2026-10-27: "plug ins are
   configured statically via config files. Psm1 files"): a configuration
-  entry names its plug-in (`Module`: a `.psm1`/`.psd1` path relative to the
-  configuration file, or a module name), and PwrZTree imports it where the
+  entry names its plug-in (`Module`: a module's name, or the parts of its
+  `.psm1`/`.psd1` path from the configuration file's folder, joined by
+  `Path.Combine`; user: "use join path and don't hard code / or \"), and
+  PwrZTree imports it where the
   entry's PowerShell runs. Nothing is discovered: no module manifest is
   read for declarations (the earlier `PrivateData.PwrZTree` level is gone).
   Providers need no registration at all.
 - **Image viewers are the first** (see "Images in the viewer"): `Svg` and
-  `Video` are modules of their own (`src/PwrZTree/Plugins/`, built to
-  `lib/Plugins/`), each a function that writes pictures for `$Path` at
+  `Video` are modules of their own (`src/PwrZTree/Configuration/Plugins/`,
+  built to `lib/Configuration/Plugins/`), each a function that writes pictures for `$Path` at
   `$Width` x `$Height`, `$Fps` a second.
 - Plug-ins are cross-platform pwsh 7 modules like the core, and degrade
   cleanly: a viewer that needs graphics falls back to text when the

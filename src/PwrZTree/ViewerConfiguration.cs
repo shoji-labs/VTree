@@ -51,8 +51,8 @@ public sealed record ViewerEntry(string Name)
 
     /// <summary>
     /// The plug-in it needs: a module imported before its PowerShell runs, by
-    /// name, or a <c>.psm1</c> / <c>.psd1</c> path (relative to the file the
-    /// entry is in); null for none.
+    /// name, or the full path of its <c>.psm1</c> / <c>.psd1</c> (written in
+    /// the file as the parts of the path from its folder); null for none.
     /// </summary>
     public string? Module { get; init; }
 
@@ -167,7 +167,7 @@ public sealed class ViewerConfiguration
             Records = Text(data, "Records"),
             Mount = Text(data, "Mount"),
             Image = Text(data, "Image"),
-            Module = ModuleOf(Text(data, "Module"), path),
+            Module = ModuleOf(Texts(data, "Module"), path),
             Level = level,
             Path = path,
         };
@@ -196,14 +196,16 @@ public sealed class ViewerConfiguration
         _ => entry.Records is null ? "Records" : null,
     };
 
-    // A module file named relative to the configuration file is found next to it (either separator, on any platform); a name stays a name.
-    private static string? ModuleOf(string? module, string file) =>
-        module is { Length: > 0 } && IsModuleFile(module) && !System.IO.Path.IsPathRooted(module)
-            ? System.IO.Path.GetFullPath(System.IO.Path.Combine(System.IO.Path.GetDirectoryName(file)!, WithThisPlatformsSeparator(module)))
-            : module;
-
-    private static string WithThisPlatformsSeparator(string path) =>
-        path.Replace('\\', System.IO.Path.DirectorySeparatorChar).Replace('/', System.IO.Path.DirectorySeparatorChar);
+    // The plug-in's parts joined from the configuration file's folder
+    // (Path.Combine: the platform's separator, none written in the file; a
+    // rooted part starts again there); one part that is no module file is a
+    // module's name.
+    private static string? ModuleOf(List<string> module, string file) => module switch
+    {
+        [] => null,
+        [var name] when !IsModuleFile(name) => name,
+        _ => System.IO.Path.GetFullPath(System.IO.Path.Combine([System.IO.Path.GetDirectoryName(file)!, .. module])),
+    };
 
     private static bool IsModuleFile(string module) =>
         module.EndsWith(".psm1", StringComparison.OrdinalIgnoreCase) || module.EndsWith(".psd1", StringComparison.OrdinalIgnoreCase);
