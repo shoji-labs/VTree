@@ -96,9 +96,10 @@ public sealed class ImageView : Element
 }
 
 /// <summary>
-/// The image viewer's keys: Esc or <c>Q</c> close it; the raw viewer of the
-/// same file is one key away, as in every viewer (<c>R</c>, or <c>A</c>
-/// <c>W</c> <c>H</c> <c>D</c> for that mode at once).
+/// The image viewer's keys: Esc or <c>Q</c> close it; the viewer's mode
+/// letters (<c>A</c> <c>W</c> <c>H</c> <c>D</c>) show the file in that mode,
+/// as they do for any file. The picture is not an option of its own: it is
+/// what the viewer shows when a plug-in takes the file (user, 2026-10-27).
 /// </summary>
 public sealed class ImageController
 {
@@ -123,10 +124,7 @@ public sealed class ImageController
     /// <summary>Raised when the viewer is to close (Esc, Q).</summary>
     public event EventHandler? Closed;
 
-    /// <summary>Raised for <c>R</c>: the raw view of the file.</summary>
-    public event EventHandler? SwitchRequested;
-
-    /// <summary>Raised for the raw viewer's mode letters (<c>A</c>, <c>W</c>, <c>H</c>, <c>D</c>): its view, in that mode.</summary>
+    /// <summary>Raised for the viewer's mode letters (<c>A</c>, <c>W</c>, <c>H</c>, <c>D</c>): the file in that mode.</summary>
     public event EventHandler<ViewModeEventArgs>? RawRequested;
 
     private void OnKey(object? sender, KeyEventArgs e)
@@ -140,10 +138,6 @@ public sealed class ImageController
         if (letter == 'q')
         {
             Closed?.Invoke(this, EventArgs.Empty);
-        }
-        else if (letter == 'r')
-        {
-            SwitchRequested?.Invoke(this, EventArgs.Empty);
         }
         else if (ViewModeEventArgs.ModeOf(e.Key.Character) is { } mode)
         {

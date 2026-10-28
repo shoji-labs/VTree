@@ -3245,8 +3245,11 @@ User: "the killer feature ... this will be very flashy and will make
 people turn their head and see this is just not a clone". A file whose
 viewer shows pictures has its **thumbnail at the Info panel's foot** while
 the file window's cursor rests on it (user: "less wasted real estate"),
-and **`V` shows it full screen**; the raw viewer stays one key away (`R`,
-or `A` `W` `H` `D`). A video plays in both: a frame a second in the
+and **`V` shows it full screen**: the picture is what the viewer shows by
+default when a plug-in takes the extension, not an option of its own (user:
+"there should not be Raw option, don't create a new option"); the viewer's
+mode letters (`A` `W` `H` `D`) still show the file in that mode. A video
+plays in both: a frame a second in the
 thumbnail, five full screen (user: "decode frames at 1 or 5 fps").
 `docs/design/image-thumbnail-video.png`, `docs/design/image-viewer-svg.png`.
 

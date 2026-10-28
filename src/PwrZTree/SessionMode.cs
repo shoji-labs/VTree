@@ -1612,15 +1612,16 @@ public sealed class SessionMode : IDisposable
     private static Element FocusOf(Element view) => view is DataTreeView tree ? tree.Tree : view;
 
     // An image viewer's pictures, full screen (a video at ViewFps frames a
-    // second), the file under them; the raw view one key away (R, A W H D).
+    // second), the file's name under them. No option of its own (user,
+    // 2026-10-27: "don't create a new option, just add the image as default
+    // when viewing a file if a plug in exist"): the viewer's mode letters
+    // (A W H D) show the file in that mode, as for any file.
     private void ShowPictures(ViewerView raw, FileEntry entry, ViewerEntry viewer, FileInfo file)
     {
-        var view = new ImageView { IsFocusable = true, Sixel = _preview.Sixel, CellPixels = _preview.CellPixels, Caption = $"{file.Name}  ·  R raw view  ·  Esc close" };
+        var view = new ImageView { IsFocusable = true, Sixel = _preview.Sixel, CellPixels = _preview.CellPixels, Caption = file.Name };
         var controller = new ImageController(view);
         controller.Closed += (s, e) => CloseViewer();
-        controller.SwitchRequested += (s, e) => SwitchViewer();
         controller.RawRequested += (s, e) => SwitchViewer(e.Mode);
-        raw.CanSwitch = true;
         var feed = new ImageFeed(view, _ui, ViewFps);
         feed.Failed += (s, message) => _status = message;
         feed.Show(viewer, file.FullName);

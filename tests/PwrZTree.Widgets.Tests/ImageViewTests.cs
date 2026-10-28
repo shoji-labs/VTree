@@ -88,15 +88,13 @@ public class ImageViewTests
     }
 
     [Fact]
-    public void The_viewers_keys_close_it_and_switch_to_the_raw_view()
+    public void The_viewers_keys_close_it_and_its_mode_letters_show_the_file_in_that_mode_with_no_R_option()
     {
         var view = new ImageView { Bounds = new Rect(0, 0, Rows, Columns), IsFocusable = true };
         var controller = new ImageController(view);
         var closed = 0;
-        var switched = 0;
         ViewMode? raw = null;
         controller.Closed += (s, e) => closed++;
-        controller.SwitchRequested += (s, e) => switched++;
         controller.RawRequested += (s, e) => raw = e.Mode;
         var screen = new Screen(Rows, Columns, new UiThread());
         screen.Add(view);
@@ -109,8 +107,7 @@ public class ImageViewTests
 
         var closings = 2;
         Assert.Equal(closings, closed);
-        Assert.Equal(1, switched);
-        Assert.Equal(ViewMode.Hex, raw);
+        Assert.Equal(ViewMode.Hex, raw); // the r before it did nothing
     }
 
     [Fact]
