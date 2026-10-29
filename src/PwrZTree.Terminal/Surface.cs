@@ -551,7 +551,9 @@ public sealed class SurfaceRenderer
         var previous = _previous is { } p && p.Height == surface.Height && p.Width == surface.Width ? p : null;
         var images = surface.WholeImages();
         var shown = previous?.WholeImages() ?? [];
-        PictureRemoved = shown.Any(i => !images.Contains(i));
+        // Another picture in the same place (a video's next frame, a picture
+        // moved over) is not a removal: it is drawn there in this frame.
+        PictureRemoved = shown.Any(i => !images.Contains(i) && !images.Any(n => n.Area == i.Area));
         if (previous is not null && images.SequenceEqual(shown) && Enumerable.Range(0, surface.Height).All(r => SameRow(surface, previous, r) && surface.OverlaysOn(r).SequenceEqual(previous.OverlaysOn(r))))
         {
             return; // nothing changed: nothing to send, not even the cursor hidden and shown

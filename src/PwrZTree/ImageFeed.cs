@@ -65,6 +65,14 @@ public sealed class ImageFeed : IDisposable
             return;
         }
 
+        // Moved over a still at the same zoom: the new part is made from the
+        // picture already decoded, not by reading the file again.
+        if (_started is { } started && request with { Window = started.Window } == started && _frames!.Move(window))
+        {
+            _started = request;
+            return;
+        }
+
         Stop();
         _started = request;
         var frames = ImageFrames.Start(request);

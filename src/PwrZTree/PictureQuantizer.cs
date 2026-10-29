@@ -111,80 +111,102 @@ public static class PictureQuantizer
         }
     }
 
-    // Boxes of occupied bins, the widest split at its median (by pixels) until there are enough.
+    // Boxes of occupied bins, the widest split at its median (by pixels)
+    // until there are enough. Each box's widest channel is worked out once,
+    // when it is made, not again for every split.
     private static List<TerminalColor> MedianCut(Histogram histogram)
     {
         var occupied = Enumerable.Range(0, histogram.Count.Length).Where(bin => histogram.Count[bin] > 0).ToList();
-        var boxes = new List<List<int>> { occupied };
+        var boxes = new List<(List<int> Box, int Channel, int Range)> { Widest(occupied) };
         while (boxes.Count < MaxColors)
         {
-            var (box, channel, range) = boxes.Select(b => Widest(b)).MaxBy(w => w.Range);
+            var widest = 0;
+            for (var i = 1; i < boxes.Count; i++)
+            {
+                if (boxes[i].Range > boxes[widest].Range)
+                {
+                    widest = i;
+                }
+            }
+
+            var (box, channel, range) = boxes[widest];
             if (range == 0)
             {
                 break; // every box is one bin
             }
 
             box.Sort((a, b) => Channel(a, channel).CompareTo(Channel(b, channel)));
-            var half = box.Sum(bin => histogram.Count[bin]) / 2;
+            long total = 0;
+            foreach (var bin in box)
+            {
+                total += histogram.Count[bin];
+            }
+
             var split = 1;
-            for (long seen = histogram.Count[box[0]]; split < box.Count - 1 && seen < half; split++)
+            for (long seen = histogram.Count[box[0]]; split < box.Count - 1 && seen < total / 2; split++)
             {
                 seen += histogram.Count[box[split]];
             }
 
-            boxes.Remove(box);
-            boxes.Add(box[..split]);
-            boxes.Add(box[split..]);
+            boxes[widest] = Widest(box[..split]);
+            boxes.Add(Widest(box[split..]));
         }
 
-        return boxes.Select(histogram.Mean).ToList();
+        return boxes.Select(b => histogram.Mean(b.Box)).ToList();
     }
 
     private static (List<int> Box, int Channel, int Range) Widest(List<int> box)
     {
+        Span<int> low = [Levels, Levels, Levels];
+        Span<int> high = [-1, -1, -1];
+        foreach (var bin in box)
+        {
+            for (var channel = 0; channel < 3; channel++)
+            {
+                var value = Channel(bin, channel);
+                low[channel] = Math.Min(low[channel], value);
+                high[channel] = Math.Max(high[channel], value);
+            }
+        }
+
         var best = (Box: box, Channel: 0, Range: 0);
         for (var channel = 0; channel < 3; channel++)
         {
-            var values = box.Select(bin => Channel(bin, channel)).ToList();
-            var range = values.Max() - values.Min();
-            if (range > best.Range)
+            if (high[channel] - low[channel] > best.Range)
             {
-                best = (box, channel, range);
+                best = (box, channel, high[channel] - low[channel]);
             }
         }
 
         return best;
     }
 
-    // Each pixel the nearest colour, its error spread to the pixels not yet done (7/16 right, 3/16, 5/16, 1/16 below).
+    // Each pixel the nearest colour, its error spread to the pixels not yet
+    // done (7/16 right, 3/16, 5/16, 1/16 below). The errors of a row are
+    // three ints a pixel, with a pixel's room either side.
     private static TerminalImage Dithered(ReadOnlySpan<byte> rgba, int width, int height, int rowBytes, List<TerminalColor> palette)
     {
         var nearest = new Nearest(palette);
+        var colors = palette.Select(c => (R: (int)c.R, G: (int)c.G, B: (int)c.B)).ToArray();
         var pixels = new byte[width * height];
-        var errors = new int[width + 2, 3];
-        var below = new int[width + 2, 3];
+        var errors = new int[(width + 2) * 3];
+        var below = new int[(width + 2) * 3];
         for (var y = 0; y < height; y++)
         {
+            var row = y * rowBytes;
             for (var x = 0; x < width; x++)
             {
-                var at = (y * rowBytes) + (x * BytesPerPixel);
-                var wanted = new int[3];
-                for (var c = 0; c < 3; c++)
-                {
-                    wanted[c] = Math.Clamp(rgba[at + c] + (errors[x + 1, c] / 16), 0, byte.MaxValue);
-                }
-
-                var index = nearest.Of(wanted[0], wanted[1], wanted[2]);
+                var at = row + (x * BytesPerPixel);
+                var here = (x + 1) * 3;
+                var r = Math.Clamp(rgba[at] + (errors[here] / 16), 0, byte.MaxValue);
+                var g = Math.Clamp(rgba[at + 1] + (errors[here + 1] / 16), 0, byte.MaxValue);
+                var b = Math.Clamp(rgba[at + 2] + (errors[here + 2] / 16), 0, byte.MaxValue);
+                var index = nearest.Of(r, g, b);
                 pixels[(y * width) + x] = index;
-                var got = palette[index];
-                int[] error = [wanted[0] - got.R, wanted[1] - got.G, wanted[2] - got.B];
-                for (var c = 0; c < 3; c++)
-                {
-                    errors[x + 2, c] += error[c] * 7;
-                    below[x, c] += error[c] * 3;
-                    below[x + 1, c] += error[c] * 5;
-                    below[x + 2, c] += error[c];
-                }
+                var got = colors[index];
+                Spread(errors, below, here, r - got.R);
+                Spread(errors, below, here + 1, g - got.G);
+                Spread(errors, below, here + 2, b - got.B);
             }
 
             (errors, below) = (below, errors);
@@ -192,6 +214,15 @@ public static class PictureQuantizer
         }
 
         return new TerminalImage(width, height, palette, pixels);
+    }
+
+    // One channel's error from the pixel at `here` (its index in the row's errors).
+    private static void Spread(int[] errors, int[] below, int here, int error)
+    {
+        errors[here + 3] += error * 7;
+        below[here - 3] += error * 3;
+        below[here] += error * 5;
+        below[here + 3] += error;
     }
 
     // The palette's nearest colour to a 5-bit bin, worked out once per bin.

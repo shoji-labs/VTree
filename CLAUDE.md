@@ -3345,6 +3345,21 @@ thumbnail, five full screen (user: "decode frames at 1 or 5 fps").
   most 8192 px a side), so an SVG is drawn wider and a JPEG decoded at more
   pixels, and `PictureWindow` cuts the view out. A video starts again from
   its beginning when the view changes.
+- **Moving does not read the file again** (user, 2026-10-28: the arrows
+  seemed to block the UI thread). They did not block it, but each press
+  started the viewer again (read, decode at the zoomed size, reduce the
+  colours: 180–600 ms), and each press cancelled the one before, so held
+  arrows showed nothing until they stopped. Now `ImageFrames` keeps a
+  still's decoded frame (`PictureFrame`) and `ImageFeed` asks it for the
+  moved view (`ImageFrames.Move`, off the UI thread, only the latest
+  window asked for is made next); another zoom, a video or an animation
+  still starts the viewer again. The quantizer lost its per-pixel
+  allocations and the median cut's rescans (2–3x faster). A picture
+  replaced in the same place is no longer a `PictureRemoved` (it sent
+  every new picture twice, 200 ms apart). Measured in Windows Terminal,
+  debug build: four quick Rights, the last picture 44 ms after the last
+  key; the UI thread's part of a full-screen picture is the Sixel
+  encoding (~27 ms) and the write (~28 ms for 1.4 MB).
 - **Open: a thumbnail sometimes stays unseen in Windows Terminal**
   (measured 2026-10-28, with ImageSharp and with SkiaSharp alike, 1 run in
   3): the output log has the frame with the Sixel, sent 100 ms after

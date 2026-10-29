@@ -205,6 +205,47 @@ public sealed class ImageFramesTests : IDisposable
     }
 
     [Fact]
+    public async Task Moving_over_a_still_makes_the_new_part_from_the_picture_already_decoded()
+    {
+        // Left half red, right half blue; the viewer deletes the file once it is
+        // decoded, so the moved view can only come from what was kept.
+        var path = Path.Combine(_dir, "halves.png");
+        File.WriteAllBytes(path, Png(Width, Height, new SKColor(Full, None, None), new SKColor(None, None, Full)));
+        var viewer = Viewer("$Path; Remove-Item -LiteralPath $Path");
+        var (zoom, left, right, middle) = (2, 0.25, 0.75, 0.5);
+        var first = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var moved = new TaskCompletionSource<TerminalImage>(TaskCreationOptions.RunContinuationsAsynchronously);
+        using var frames = ImageFrames.Start(new ImageRequest(viewer, path, Size, Fps: 1, new PictureWindow(zoom, left, middle)));
+        frames.Frame += (s, picture) => { if (!first.TrySetResult()) { moved.TrySetResult(picture); } };
+        var done = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        frames.Completed += (s, e) => done.TrySetResult();
+        await first.Task.WaitAsync(Patience);
+        await done.Task.WaitAsync(Patience);
+
+        Assert.False(File.Exists(path));
+        Assert.False(frames.Move(new PictureWindow(zoom * 2, right, middle))); // another zoom: read again
+        Assert.True(frames.Move(new PictureWindow(zoom, right, middle)));
+        var picture = await moved.Task.WaitAsync(Patience);
+
+        Assert.True(frames.Error is null, frames.Error);
+        Assert.Equal(TerminalColor.FromRgb(None, None, Full), picture.At(0, Height / 2));
+    }
+
+    [Fact]
+    public async Task Several_frames_are_not_moved_over_but_read_again()
+    {
+        var (count, fps) = (2, 50);
+        var (whole, left, middle) = (1, 0.25, 0.5);
+        var viewer = Viewer($"Get-TestFrame -Width $Width -Height $Height -Count {count}", Plugin());
+
+        var (_, frames) = await RunAsync(viewer, fps);
+        using (frames)
+        {
+            Assert.False(frames.Move(new PictureWindow(whole, left, middle)));
+        }
+    }
+
+    [Fact]
     public async Task Disposing_stops_an_endless_stream()
     {
         var fps = 50;

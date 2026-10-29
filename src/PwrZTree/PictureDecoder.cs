@@ -66,25 +66,45 @@ public static class PictureDecoder
     /// </summary>
     public static IEnumerable<TerminalImage> Decode(object? output, PictureSize size, PictureWindow window = default)
     {
+        foreach (var frame in Frames(output, size, window))
+        {
+            using (frame)
+            {
+                yield return frame.View(size, window);
+            }
+        }
+    }
+
+    /// <summary>
+    /// As <see cref="Decode"/>, the decoded frames themselves, upright, each
+    /// to make views from (<see cref="PictureFrame.View"/>): moving over a
+    /// zoomed picture makes the new view from the frame already decoded.
+    /// The caller disposes each frame.
+    /// </summary>
+    public static IEnumerable<PictureFrame> Frames(object? output, PictureSize size, PictureWindow window = default)
+    {
         NativeLibraries.Register();
         var value = Unwrap(output);
         if (value is IDictionary or PSObject)
         {
-            using var pixels = value is IDictionary map
+            yield return new PictureFrame(value is IDictionary map
                 ? Pixels(map["Width"], map["Height"], map["Rgba"])
-                : Pixels(((PSObject)value).Properties["Width"]?.Value, ((PSObject)value).Properties["Height"]?.Value, ((PSObject)value).Properties["Rgba"]?.Value);
-            yield return Picture(pixels, size, window);
+                : Pixels(((PSObject)value).Properties["Width"]?.Value, ((PSObject)value).Properties["Height"]?.Value, ((PSObject)value).Properties["Rgba"]?.Value));
             yield break;
         }
 
         using var data = Encoded(value);
         using var codec = SKCodec.Create(data) ?? throw new ArgumentException("Not an image SkiaSharp can read.", nameof(output));
-        foreach (var frame in Frames(codec, Enlarged(size, window)))
+        foreach (var frame in BitmapsOf(codec, Enlarged(size, window)))
         {
-            using (frame)
+            if (Oriented(frame, codec.EncodedOrigin) is { } oriented)
             {
-                using var oriented = Oriented(frame, codec.EncodedOrigin);
-                yield return Picture(oriented ?? frame, size, window);
+                frame.Dispose();
+                yield return new PictureFrame(oriented);
+            }
+            else
+            {
+                yield return new PictureFrame(frame);
             }
         }
     }
@@ -129,7 +149,7 @@ public static class PictureDecoder
     // Each frame as a bitmap of its own. A still picture is decoded at the
     // smallest size the codec offers (a JPEG in eighths) that still fills
     // the size it is shown at; an animation's frames build on earlier ones.
-    private static IEnumerable<SKBitmap> Frames(SKCodec codec, (int Width, int Height) shown)
+    private static IEnumerable<SKBitmap> BitmapsOf(SKCodec codec, (int Width, int Height) shown)
     {
         var frames = codec.FrameInfo;
         if (frames.Length <= 1)
@@ -250,7 +270,7 @@ public static class PictureDecoder
     // The picture fitted at the zoomed size (its own shape, no border), so
     // the zoom and the arrows move over the picture, not over a border
     // around it; the part in view drawn on the background, then quantized.
-    private static TerminalImage Picture(SKBitmap frame, PictureSize size, PictureWindow window)
+    internal static TerminalImage Picture(SKBitmap frame, PictureSize size, PictureWindow window)
     {
         var enlarged = Enlarged(size, window);
         var scale = Math.Min(enlarged.Width / (double)frame.Width, enlarged.Height / (double)frame.Height);
@@ -274,4 +294,28 @@ public static class PictureDecoder
 
         return PictureQuantizer.Quantize(view.GetPixelSpan(), view.Width, view.Height, view.RowBytes);
     }
+}
+
+/// <summary>
+/// One decoded frame of a picture, upright (<see cref="PictureDecoder.Frames"/>):
+/// any part of it is made into a picture the terminal draws, without
+/// decoding the file again.
+/// </summary>
+public sealed class PictureFrame : IDisposable
+{
+    private readonly SKBitmap _bitmap;
+
+    internal PictureFrame(SKBitmap bitmap) => _bitmap = bitmap;
+
+    /// <summary>Its pixels across.</summary>
+    public int Width => _bitmap.Width;
+
+    /// <summary>Its pixels down.</summary>
+    public int Height => _bitmap.Height;
+
+    /// <summary>The part of it in <paramref name="window"/>, fitted as <see cref="PictureDecoder.Decode"/> fits it.</summary>
+    public TerminalImage View(PictureSize size, PictureWindow window = default) => PictureDecoder.Picture(_bitmap, size, window);
+
+    /// <summary>Lets its pixels go.</summary>
+    public void Dispose() => _bitmap.Dispose();
 }

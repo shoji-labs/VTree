@@ -133,6 +133,11 @@ public class ImageTests
         renderer.Render(withPicture);
         Assert.False(renderer.PictureRemoved);
 
+        var replaced = new Surface(ScreenHeight, ScreenWidth); // another picture in its place: drawn there, not removed
+        replaced.Canvas.Image(Area, Columns(PictureWidth, PictureHeight, Blue, Red));
+        renderer.Render(replaced);
+        Assert.False(renderer.PictureRemoved);
+
         renderer.Render(new Surface(ScreenHeight, ScreenWidth));
         Assert.True(renderer.PictureRemoved);
 

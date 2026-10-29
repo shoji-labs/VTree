@@ -32,6 +32,9 @@ public sealed class ImageFrames : IDisposable
     private volatile bool _stopped;
     private DateTime _shown = DateTime.MinValue;
     private int _closing;
+    private PictureFrame? _kept; // the last frame decoded: a still's, to make moved views from
+    private PictureWindow? _pending; // the latest window asked for while a view is being made
+    private bool _moving;
 
     private ImageFrames(ImageRequest request)
     {
@@ -68,6 +71,88 @@ public sealed class ImageFrames : IDisposable
     /// <summary>Pictures made so far.</summary>
     public int Count { get; private set; }
 
+    /// <summary>
+    /// Shows the still picture at another <paramref name="window"/> of the
+    /// same zoom (the arrows, a drag), made from the frame already decoded,
+    /// off the UI thread; while one is being made, only the latest window
+    /// asked for is made next. False when that cannot be done (still
+    /// reading, several frames, another zoom): start the pictures again.
+    /// </summary>
+    public bool Move(PictureWindow window)
+    {
+        if (PictureDecoder.Enlarged(_request.Size, window) != Enlarged(_request) || !HasEnded() || Count != 1)
+        {
+            return false;
+        }
+
+        lock (_gate)
+        {
+            if (_stopped || _kept is null)
+            {
+                return false;
+            }
+
+            _pending = window;
+            if (!_moving)
+            {
+                _moving = true;
+                _ = Task.Run(MakeMoved);
+            }
+        }
+
+        return true;
+    }
+
+    // Off the UI thread: the views asked for, the latest first, until none is waiting.
+    private void MakeMoved()
+    {
+        while (true)
+        {
+            PictureWindow window;
+            lock (_gate)
+            {
+                if (_stopped || _pending is not { } next)
+                {
+                    _moving = false;
+                    if (_stopped)
+                    {
+                        LetKeptGo();
+                    }
+
+                    return;
+                }
+
+                window = next;
+                _pending = null;
+            }
+
+            TerminalImage picture;
+            try
+            {
+                picture = _kept!.View(_request.Size, window);
+            }
+#pragma warning disable CA1031 // Said in the status line, never thrown on a pool thread.
+            catch (Exception ex)
+#pragma warning restore CA1031
+            {
+                Error ??= ex.Message;
+                continue;
+            }
+
+            Frame?.Invoke(this, picture);
+        }
+    }
+
+    // Under the gate: the kept frame goes, unless a view is being made from it (that one lets it go).
+    private void LetKeptGo()
+    {
+        if (!_moving)
+        {
+            _kept?.Dispose();
+            _kept = null;
+        }
+    }
+
     /// <summary>Stops the viewer's pipeline and lets the runspace go.</summary>
     public void Dispose()
     {
@@ -80,6 +165,7 @@ public sealed class ImageFrames : IDisposable
 
             _stopped = true;
             Monitor.PulseAll(_gate); // a pipeline waiting for its next frame's time goes on, and stops
+            LetKeptGo();
         }
 
         if (HasEnded())
@@ -127,7 +213,23 @@ public sealed class ImageFrames : IDisposable
     {
         try
         {
-            return PictureDecoder.Decode(written, _request.Size, _request.Window).ToList();
+            var pictures = new List<TerminalImage>();
+            foreach (var frame in PictureDecoder.Frames(written, _request.Size, _request.Window))
+            {
+                try
+                {
+                    pictures.Add(frame.View(_request.Size, _request.Window));
+                }
+                catch
+                {
+                    frame.Dispose();
+                    throw;
+                }
+
+                Keep(frame);
+            }
+
+            return pictures;
         }
 #pragma warning disable CA1031 // An unreadable picture is said in the status line, never thrown on the pipeline's thread.
         catch (Exception ex)
@@ -135,6 +237,22 @@ public sealed class ImageFrames : IDisposable
         {
             Error ??= ex.Message;
             return [];
+        }
+    }
+
+    // The frame just decoded is kept, the one before it let go: if it was the
+    // only one (a still), moving over the picture starts from it.
+    private void Keep(PictureFrame frame)
+    {
+        lock (_gate)
+        {
+            var before = _kept;
+            _kept = _stopped ? null : frame;
+            before?.Dispose();
+            if (_stopped)
+            {
+                frame.Dispose();
+            }
         }
     }
 
