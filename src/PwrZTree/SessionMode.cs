@@ -131,6 +131,7 @@ public sealed class SessionMode : IDisposable
     private readonly ThreadJobs _threadJobs;
     private readonly OperationIndicator _indicator;
     private ItemOperation? _statusOperation; // the operation _status describes, which colours it
+    private (string Text, Task Work)? _statusWork; // a read _status describes: its ring turns while the text is still shown
     private PromptBar? _prompt; // an item prompt in the command menu's place
     private bool _consoleHasScreen; // a console prompt of the older kind reads at the bottom (EnterPrompt): no command menu
     private bool _paneMoved; // a pane moved or resized in the last layout (its scroll region follows)
@@ -1201,7 +1202,15 @@ public sealed class SessionMode : IDisposable
         var path = View.Cursor.Item.Path;
         if (_files.State != FileListState.Loaded || _files.Container != path)
         {
-            _status = "the folder's files are still being read";
+            if (_files.Read is { } read)
+            {
+                Reading("the folder's files are still being read", read);
+            }
+            else
+            {
+                _status = "the folder's files are still being read";
+            }
+
             return;
         }
 
@@ -2170,6 +2179,16 @@ public sealed class SessionMode : IDisposable
         new ContextMenu(items).Show(_screen, Math.Max(0, at.Row), at.Column + 2);
     }
 
+    // The status line says what is being read, with a BusyRing before it
+    // that turns until `work` ends (a later message replaces both).
+    private T Reading<T>(string text, T work)
+        where T : Task
+    {
+        _status = text;
+        _statusWork = (text, work);
+        return work;
+    }
+
     // B, S, G: the items of every logged container of the branch, the drive,
     // or every logged drive, in the expanded file window; Esc goes back to
     // the folder. Ctrl-: only the tagged ones (ZTW's Tags-Only).
@@ -2183,8 +2202,7 @@ public sealed class SessionMode : IDisposable
         };
         Expand(true);
         var label = scope.ToString().ToUpperInvariant();
-        _status = $"{label}: reading {containers.Count:N0} logged folder{(containers.Count == 1 ? "" : "s")}…";
-        await _files.LoadAsync(containers, scope, tagsOnly);
+        await Reading($"{label}: reading {containers.Count:N0} logged folder{(containers.Count == 1 ? "" : "s")}…", _files.LoadAsync(containers, scope, tagsOnly));
         _status = tagsOnly && _files.Entries.Count == 0 ? $"{label}: no tagged items match {_files.Spec.Text}"
             : $"{label}: {_files.Entries.Count:N0} items in {containers.Count:N0} folders{(tagsOnly ? ", tagged only" : "")}";
     }
@@ -2227,14 +2245,18 @@ public sealed class SessionMode : IDisposable
         }
 
         Collect(node);
-        _status = $"refreshing {node.Item.Name}: {nodes.Count:N0} folder{(nodes.Count == 1 ? "" : "s")}…";
-        var files = _files.Scope == FileScope.Folder ? _files.LoadAsync(node.Item.Path) : _files.ReloadAsync();
-        foreach (var each in nodes)
+        async Task ReadAgainAsync()
         {
-            await model.RefreshAsync(each); // one after the other: the global space reads one at a time anyway
+            var files = _files.Scope == FileScope.Folder ? _files.LoadAsync(node.Item.Path) : _files.ReloadAsync();
+            foreach (var each in nodes)
+            {
+                await model.RefreshAsync(each); // one after the other: the global space reads one at a time anyway
+            }
+
+            await files;
         }
 
-        await files;
+        await Reading($"refreshing {node.Item.Name}: {nodes.Count:N0} folder{(nodes.Count == 1 ? "" : "s")}…", ReadAgainAsync());
         _status = $"{(relog ? "re-logged" : "refreshed")} {node.Item.Name}: {nodes.Count:N0} folder{(nodes.Count == 1 ? "" : "s")}";
     }
 
@@ -2270,12 +2292,18 @@ public sealed class SessionMode : IDisposable
     // thread, tagged in $Tagged.
     private async Task TagContainersAsync(List<string> containers, TagAction action, string where)
     {
-        _status = $"reading {containers.Count:N0} folders of {where} to tag…";
-        var items = new List<FileEntry>();
-        foreach (var container in containers)
+        async Task<List<FileEntry>> ReadAsync()
         {
-            items.AddRange((await _fileSource.GetFilesAsync(container, _stop.Token)).Where(_files.Spec.IsMatch));
+            var found = new List<FileEntry>();
+            foreach (var container in containers)
+            {
+                found.AddRange((await _fileSource.GetFilesAsync(container, _stop.Token)).Where(_files.Spec.IsMatch));
+            }
+
+            return found;
         }
+
+        var items = await Reading($"reading {containers.Count:N0} folders of {where} to tag…", ReadAsync());
 
         var tags = _files.Tags!;
         if (action == TagAction.Invert)
@@ -3669,8 +3697,7 @@ public sealed class SessionMode : IDisposable
             return false;
         }
 
-        _status = $"opening {name}";
-        await _space.InvokeAsync(
+        await Reading($"opening {name}", _space.InvokeAsync(
             "param($path, $folder) Start-Process -FilePath $path -WorkingDirectory $folder -ErrorAction Stop",
             new Dictionary<string, object?>
             {
@@ -3678,7 +3705,7 @@ public sealed class SessionMode : IDisposable
                 ["folder"] = item is FileInfo file ? file.DirectoryName : item.FullName,
             },
             drive: null,
-            CancellationToken.None);
+            CancellationToken.None));
         _status = $"opened {name}";
         return true;
     }
@@ -4560,7 +4587,11 @@ public sealed class SessionMode : IDisposable
         Style? statusStyle = _statusOperation is { } described && _status == described.Describe() ? StatusStyle(described) : null;
         var message = (active.Live.IsBusy && statusStyle is null ? "working · " : "") + _status;
         // The running operation's percent goes first, as a bar of a fixed width (ProgressBar).
-        var statusLine = CommandLine.Message(message, statusStyle) with { Progress = statusStyle is not null && _statusOperation is { IsRunning: true } running ? running.Percent : null };
+        var statusLine = CommandLine.Message(message, statusStyle) with
+        {
+            Progress = statusStyle is not null && _statusOperation is { IsRunning: true } running ? running.Percent : null,
+            Work = _statusWork is { } reading && reading.Text == _status ? reading.Work : null, // a read still described turns its ring
+        };
         _menu.Lines = ConsoleHasFocus()
             ?
             [

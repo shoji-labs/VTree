@@ -24,6 +24,9 @@ public sealed record CommandLine(string Title, IReadOnlyList<string> Commands)
     /// <summary>A literal line's progress (0 to 100), drawn first as a <see cref="ProgressBar"/>, or null.</summary>
     public int? Progress { get; init; }
 
+    /// <summary>What a literal line says is going on (a read), or null: a <see cref="BusyRing"/> turns before the text while it runs.</summary>
+    public Task? Work { get; init; }
+
     /// <summary>A line that says <paramref name="text"/> as it is, in <paramref name="style"/>.</summary>
     public static CommandLine Message(string text, Style? style = null) => new(string.Empty, [text]) { IsLiteral = true, Style = style };
 }
@@ -40,6 +43,11 @@ public sealed class CommandMenu : Element
 
     /// <summary>The lines, top to bottom.</summary>
     public IReadOnlyList<CommandLine> Lines { get; set; } = [];
+
+    /// <summary>The ring before a literal line whose <see cref="CommandLine.Work"/> runs.</summary>
+    public BusyRing Ring => _ring ??= new BusyRing(this);
+
+    private BusyRing? _ring;
 
     /// <summary>Words.</summary>
     public Style Text { get => _text ?? Theme.Frame; set => _text = value; }
@@ -71,6 +79,11 @@ public sealed class CommandMenu : Element
             if (line.IsLiteral && line.Progress is { } progress)
             {
                 column = ProgressBar.Draw(canvas, row, column, progress, line.Style ?? Text) + 1; // first, so it never moves
+            }
+            else if (line.IsLiteral && BusyRing.IsRunning(line.Work))
+            {
+                Ring.Style = line.Style ?? Text;
+                column = Ring.DrawAt(canvas, row, column, line.Work) + 1; // a read still going on
             }
 
             for (var i = 0; i < line.Commands.Count; i++)

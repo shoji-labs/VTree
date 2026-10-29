@@ -810,8 +810,13 @@ or faulted".
   busy mark carries the job as a task (`TreeMark.Work`, from `LiveTree`'s
   `Followed.Running`, ended with the job, faulted when it failed); the
   session's `TreeView.Frame` counter is gone.
-- Not yet: status-line messages ("reading N folders of … to tag") have no
-  ring.
+- **The status line's reading messages turn it too** (user, same day):
+  `SessionMode.Reading(text, task)` sets the message with the read it
+  describes (`CommandLine.Work`; `CommandMenu` draws the ring before the
+  text while it runs, and only while that text is still the message):
+  B/S/G "reading N logged folders…", F3 "refreshing …", tagging a drive
+  or branch "reading N folders of … to tag…", "the folder's files are
+  still being read", O's "opening …".
 
 ### ProgressBar: a job's percent, first and fixed (built 2026-10-28)
 
