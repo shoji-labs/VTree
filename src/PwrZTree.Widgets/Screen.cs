@@ -290,7 +290,7 @@ public sealed class InputDispatcher
     /// <summary>Dispatches one event; returns whether an element handled it.</summary>
     public bool Dispatch(InputEvent input) => input switch
     {
-        KeyInput key => DispatchKey(key) || (NavigationFor(key) is { } action && DispatchNavigation(action, key)),
+        KeyInput key => DispatchKey(key) || DispatchCommand(key) || (NavigationFor(key) is { } action && DispatchNavigation(action, key)),
         NavigationInput navigation => DispatchNavigation(navigation.Action, navigation),
         MouseInput { Action: MouseAction.WheelUp or MouseAction.WheelDown } wheel => DispatchWheel(wheel),
         MouseInput mouse => DispatchButton(mouse),
@@ -338,6 +338,30 @@ public sealed class InputDispatcher
     {
         var target = _screen.Focus.Focused ?? _screen;
         return Route(target, new KeyEventArgs(key, target), static (e, a) => e.RaisePreviewKey(a), static (e, a) => e.RaiseKey(a));
+    }
+
+    /// <summary>
+    /// A key no element handled runs a command (<see cref="RoutedCommand"/>):
+    /// from the focused element to the root, the first binding whose command
+    /// takes the key and can run. Before navigation, so a command may take an
+    /// arrow with a modifier; a plain arrow, Tab, Enter or Esc is navigation
+    /// unless a binding asks for it.
+    /// </summary>
+    private bool DispatchCommand(KeyInput key)
+    {
+        for (var element = _screen.Focus.Focused ?? _screen; element is not null; element = element.Parent)
+        {
+            foreach (var binding in element.CommandBindings)
+            {
+                if (binding.Command.Takes(key) && binding.CanExecute())
+                {
+                    binding.Execute();
+                    return true;
+                }
+            }
+        }
+
+        return false;
     }
 
     /// <summary>

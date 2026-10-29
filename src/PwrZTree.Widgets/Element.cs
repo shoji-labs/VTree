@@ -160,6 +160,36 @@ public class Element
     /// <summary>The screen this element is attached to, if any.</summary>
     public Screen? Screen => this as Screen ?? Parent?.Screen;
 
+    /// <summary>
+    /// The commands this element runs (<see cref="RoutedCommand"/>): a key the
+    /// focused element or one of its ancestors did not handle runs the first
+    /// binding, nearest the focus, whose command takes it and can run.
+    /// </summary>
+    public IList<CommandBinding> CommandBindings { get; } = new List<CommandBinding>();
+
+    /// <summary>
+    /// The bindings within reach from this element: its own, then each
+    /// ancestor's, nearest first, one per command (the nearest), those that
+    /// can run now. The command menu and F1's list are made from them.
+    /// </summary>
+    public IReadOnlyList<CommandBinding> ReachableCommands()
+    {
+        var reachable = new List<CommandBinding>();
+        var seen = new HashSet<RoutedCommand>();
+        for (var element = this; element is not null; element = element.Parent)
+        {
+            foreach (var binding in element.CommandBindings)
+            {
+                if (seen.Add(binding.Command) && binding.CanExecute())
+                {
+                    reachable.Add(binding);
+                }
+            }
+        }
+
+        return reachable;
+    }
+
     /// <summary>Whether this element has logical focus.</summary>
     public bool IsFocused => Screen?.Focus.Focused == this;
 

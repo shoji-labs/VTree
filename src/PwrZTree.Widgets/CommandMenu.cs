@@ -29,6 +29,33 @@ public sealed record CommandLine(string Title, IReadOnlyList<string> Commands)
 
     /// <summary>A line that says <paramref name="text"/> as it is, in <paramref name="style"/>.</summary>
     public static CommandLine Message(string text, Style? style = null) => new(string.Empty, [text]) { IsLiteral = true, Style = style };
+
+    /// <summary>
+    /// ZTW's command menu for <paramref name="commands"/> (the ones within
+    /// reach of the focus, <see cref="Element.ReachableCommands"/>): the letter
+    /// commands in the order of their keys (ZTW's: <c>sHortcut</c> between
+    /// Global and Invert), Quit last, over two lines, <paramref name="title"/>
+    /// then <c>COMMANDS</c>; the key commands on the third, in their order.
+    /// </summary>
+    public static (CommandLine Letters, CommandLine MoreLetters, CommandLine Keys) MenuOf(string title, IEnumerable<RoutedCommand> commands)
+    {
+        ArgumentNullException.ThrowIfNull(commands);
+        var all = commands.ToList();
+        var letters = all.Where(c => c.Placement == CommandPlacement.Letters)
+            .OrderBy(c => c.Last).ThenBy(c => char.ToUpperInvariant(c.AccessKey ?? ' ')).Select(c => c.Label).ToList();
+        var first = (letters.Count + 1) / 2;
+        return (
+            new CommandLine(title, letters.Take(first).ToList()),
+            new CommandLine("COMMANDS", letters.Skip(first).ToList()),
+            new CommandLine(string.Empty, all.Where(c => c.Placement == CommandPlacement.Keys).OrderBy(KeyLineRank).Select(c => c.Label).ToList()));
+    }
+
+    // ZTW's key line: Enter first, then the function keys in order, then the
+    // rest as they came; a line too long for the screen loses its end.
+    private static int KeyLineRank(RoutedCommand command) =>
+        command.Label.Contains('◄', StringComparison.Ordinal) ? 0
+        : command.Keys is [{ Key: >= KeyCode.F1 and <= KeyCode.F12 } key, ..] ? 1 + (key.Key - KeyCode.F1)
+        : 1 + KeyCode.F12 - KeyCode.F1 + 1;
 }
 
 /// <summary>

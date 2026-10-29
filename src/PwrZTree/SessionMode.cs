@@ -255,8 +255,7 @@ public sealed class SessionMode : IDisposable
         _prompts.Rendered += (s, e) => _ui.Post(() => { });
 
         _screen.Navigate += OnNavigate;
-        _screen.KeyPressed += OnCommandKey;
-        _screen.KeyPressed += OnWindowKey;
+        BindCommands();
         _surface = new Surface(_size.Height, _size.Width);
         _renderer = new SurfaceRenderer(_term);
         LoadTheme();
@@ -1219,58 +1218,195 @@ public sealed class SessionMode : IDisposable
 
     private bool _quitToStartup; // Q: Run puts the session back at its startup location
 
-    // The command letters (ZTW's menu): only those that work are bound, and
-    // the menu (DrawFrame) lists exactly these.
-    private void OnCommandKey(object? sender, KeyEventArgs e)
+    // The commands (SessionCommands), bound where they work: on the screen
+    // (any window), on the tree's slot (the tree has the focus) or on the item
+    // list. A key no element handled runs the nearest binding that takes it;
+    // the command menu and F1's list are made from the bindings within reach
+    // of the focus (RoutedCommand), so they show what works and only that.
+    private void BindCommands()
     {
-        if (e.Handled)
+        // The viewer's keys are its own: past it only x, X and F12 reach the windows.
+        var anywhere = _screen.CommandBindings;
+        void Anywhere(RoutedCommand command, Action execute, Func<bool>? can = null) =>
+            anywhere.Add(new CommandBinding(command, execute, () => !IsViewing && (can?.Invoke() ?? true)));
+
+        Anywhere(SessionCommands.Quit, () => Guarded("Quit", () => QuitAsync(toStartup: true)));
+        Anywhere(SessionCommands.QuitHere, () => Guarded("Quit", () => QuitAsync(toStartup: false)));
+        if (_options.LeaveKey is { } leave)
         {
-            return; // a prompt or a menu took it
+            anywhere.Add(new CommandBinding(new RoutedCommand("Leave PwrZTree", "Leave PwrZTree, the prompt at the UI's location (the hotkey)", leave), _ui.Exit));
         }
 
-        if (_options.LeaveKey is { } leave && e.Key == leave)
+        Anywhere(SessionCommands.Log, ChooseDrive);
+        Anywhere(SessionCommands.Open, OpenCurrent);
+        Anywhere(SessionCommands.Clipboard, PutCurrentOnClipboard);
+        Anywhere(SessionCommands.Filter, AskSpec);
+        Anywhere(SessionCommands.FilterToggle, ToggleSpec);
+        foreach (var (command, scope, tagged) in new[]
         {
-            _ui.Exit();
-            e.Handled = true;
+            (SessionCommands.Branch, PSItemScope.Branch, false), (SessionCommands.BranchTagged, PSItemScope.Branch, true),
+            (SessionCommands.Showall, PSItemScope.Showall, false), (SessionCommands.ShowallTagged, PSItemScope.Showall, true),
+            (SessionCommands.Global, PSItemScope.Global, false), (SessionCommands.GlobalTagged, PSItemScope.Global, true),
+        })
+        {
+            Anywhere(command, () => Guarded(scope.ToString(), () => ListScopeAsync(scope, tagsOnly: tagged)));
+        }
+
+        Anywhere(SessionCommands.Sort, ShowSortMenu);
+        Anywhere(PSItemListCommands.Format, _itemView.CycleFormat); // from the tree too, as in ZTW
+        Anywhere(SessionCommands.Help, ShowHelp);
+        Anywhere(SessionCommands.Refresh, () => Refresh(oneLevel: false, relog: false));
+        Anywhere(SessionCommands.RefreshOneLevel, () => Refresh(oneLevel: true, relog: false));
+        Anywhere(SessionCommands.Relog, () => Refresh(oneLevel: false, relog: true));
+        Anywhere(SessionCommands.Menu, () => Guarded("Menu", ShowMenuAsync));
+        Anywhere(SessionCommands.Bookmarks, () => Guarded("Bookmarks", async () =>
+        {
+            if (await PickBookmarkAsync(string.Empty) is { } path)
+            {
+                await GoToFolderAsync(path);
+            }
+        }));
+        Anywhere(SessionCommands.OlderBookmark, () => Guarded("Bookmarks", () => StepBookmarkAsync(older: true)));
+        Anywhere(SessionCommands.NewerBookmark, () => Guarded("Bookmarks", () => StepBookmarkAsync(older: false)));
+        Anywhere(SessionCommands.Theme, ShowThemes);
+        Anywhere(SessionCommands.CopyTagged, () => OnTagged("copies", (subject, tagged) => AskCopy("COPY", subject, tagged, AllNames, move: false)));
+        Anywhere(SessionCommands.RenameTagged, () => OnTagged("renames", (subject, tagged) => AskRename("RENAME", subject, tagged, AllNames, ZtwHistory.FileRename, "$Tagged")));
+        Anywhere(SessionCommands.MoveTagged, () => OnTagged("moves", (subject, tagged) => AskCopy("MOVE", subject, tagged, AllNames, move: true)));
+        Anywhere(SessionCommands.DeleteTagged, () => Guarded("Delete", DeleteTaggedAsync));
+        Anywhere(SessionCommands.NewDateTagged, () => NewDateOrAttributes(tagged: true, container: false, dates: true));
+        Anywhere(SessionCommands.AttributesTagged, () => NewDateOrAttributes(tagged: true, container: false, dates: false));
+
+        // x, X and F12 reach past the viewer (ZTW's viewer runs commands too).
+        anywhere.Add(new CommandBinding(SessionCommands.Execute, () => Guarded("eXecute", () => ExecuteAsync(ConsoleFor(_active!)))));
+        anywhere.Add(new CommandBinding(SessionCommands.AnotherConsole, () => Guarded("eXecute", () => ExecuteAsync(NewConsole(_active!)))));
+        anywhere.Add(new CommandBinding(SessionCommands.Window, () => _desktop.Restore((_editWindow ?? _current?.Window)!), () => (_editWindow ?? _current?.Window) is not null));
+
+        // The tree's: its container (the tree view in the slot has the focus).
+        var tree = _treeSlot.CommandBindings;
+        tree.Add(new CommandBinding(SessionCommands.Delete, () => Guarded("Delete", () => DeleteFolderAsync(View.Cursor))));
+        tree.Add(new CommandBinding(SessionCommands.Make, () => AskMakeFolder(View.Cursor)));
+        tree.Add(new CommandBinding(SessionCommands.Rename, RenameContainer, () => View.Cursor != _active?.Model.Root)); // a drive's root has no name to change
+        tree.Add(new CommandBinding(SessionCommands.NewDate, () => NewDateOrAttributes(tagged: false, container: true, dates: true)));
+        tree.Add(new CommandBinding(SessionCommands.AttributesContainer, () => NewDateOrAttributes(tagged: false, container: true, dates: false)));
+        tree.Add(new CommandBinding(SessionCommands.Prune, () => Guarded("Prune", () => PruneAsync(View.Cursor))));
+        tree.Add(new CommandBinding(PSItemListCommands.Tag, () => Guarded("Tag", () => TagContainerAsync('t'))));
+        tree.Add(new CommandBinding(PSItemListCommands.Untag, () => Guarded("Tag", () => TagContainerAsync('u'))));
+        tree.Add(new CommandBinding(PSItemListCommands.Flip, () => Guarded("Tag", () => TagContainerAsync(' '))));
+        tree.Add(new CommandBinding(PSItemListCommands.Invert, () =>
+        {
+            _itemList.InvertTags(_itemList.Entries); // the container's listed items, then the next container (as T and U)
+            View.MoveBy(1);
+        }));
+        tree.Add(new CommandBinding(SessionCommands.TagDrive, () => Guarded("Tag", () => TagContainersAsync(LoggedBelow(_active!.Model.Root), TagAction.Tag, "the drive"))));
+        tree.Add(new CommandBinding(SessionCommands.UntagDrive, () => Guarded("Tag", () => TagContainersAsync(LoggedBelow(_active!.Model.Root), TagAction.Untag, "the drive"))));
+        tree.Add(new CommandBinding(SessionCommands.TagBranch, () => Guarded("Tag", () => TagContainersAsync(LoggedBelow(View.Cursor), TagAction.Tag, "the branch"))));
+        tree.Add(new CommandBinding(SessionCommands.UntagBranch, () => Guarded("Tag", () => TagContainersAsync(LoggedBelow(View.Cursor), TagAction.Untag, "the branch"))));
+        tree.Add(new CommandBinding(SessionCommands.InvertBranch, () => Guarded("Tag", () => TagContainersAsync(LoggedBelow(View.Cursor), TagAction.Invert, "the branch"))));
+        tree.Add(new CommandBinding(SessionCommands.ToItems, () => { })); // Enter: the tree's own (TreeController); here for the menu and F1
+        tree.Add(new CommandBinding(SessionCommands.LogKeys, () => { }));
+        tree.Add(new CommandBinding(SessionCommands.Sibling, () => { }));
+
+        // The item list's: the item under its cursor (Tag, Untag, Invert and
+        // Format are the list's own, bound by PSItemListController).
+        var items = _itemView.CommandBindings;
+        bool HasItem() => _itemView.Current is not null;
+        items.Add(new CommandBinding(SessionCommands.Copy, () => AskCopy("COPY item", _itemView.Current!.Name, [_itemView.Current.Path], _itemView.Current.Name, move: false), HasItem));
+        items.Add(new CommandBinding(SessionCommands.Move, () => AskCopy("MOVE item", _itemView.Current!.Name, [_itemView.Current.Path], _itemView.Current.Name, move: true), HasItem));
+        items.Add(new CommandBinding(SessionCommands.Delete, () => Guarded("Delete", () => DeleteItemAsync(_itemView.Current!.Path, _itemView.Current.Name, _itemView.Current.Data)), HasItem));
+        items.Add(new CommandBinding(SessionCommands.Rename, () => AskRename("RENAME item", _itemView.Current!.Name, [_itemView.Current.Path], _itemView.Current.Name, ZtwHistory.FileRename, $"Get-Item -LiteralPath {Quoted(_itemView.Current.Path)}"), HasItem));
+        items.Add(new CommandBinding(SessionCommands.Edit, () => Guarded("Edit", () => EditAsync(_itemView.Current!)), HasItem));
+        items.Add(new CommandBinding(SessionCommands.View, () => Guarded("View", () => ViewAsync(_itemView.Current!)), HasItem));
+        items.Add(new CommandBinding(SessionCommands.NewDate, () => NewDateOrAttributes(tagged: false, container: false, dates: true), HasItem));
+        items.Add(new CommandBinding(SessionCommands.Attributes, () => NewDateOrAttributes(tagged: false, container: false, dates: false), HasItem));
+        items.Add(new CommandBinding(SessionCommands.ToTree, () => { })); // Enter and Esc: the list's own; here for the menu and F1
+    }
+
+    // O: the item under the list's cursor, else the tree's container.
+    private void OpenCurrent()
+    {
+        var (name, data) = _expanded && _itemView.Current is { } entry
+            ? (entry.Name, entry.Data)
+            : (View.Cursor.Item.Name, View.Cursor.Item.Data);
+        Guarded("Open", () => OpenAsync(name, data));
+    }
+
+    // P (ZTW's Print, replaced): the tagged items, else the item under the
+    // cursor, on the clipboard, so a paste in Explorer or Finder copies them.
+    private void PutCurrentOnClipboard()
+    {
+        var items = ClipboardItems();
+        if (items.Count > 0)
+        {
+            Guarded("Clipboard", () => PutOnClipboardAsync(items, tagged: _tags.Count > 0));
+        }
+    }
+
+    // A command on the tagged items, with how many as its subject; says so when none are.
+    private void OnTagged(string verb, Action<string, List<string>> ask)
+    {
+        var tagged = _tags.Select(o => o.Properties["PSPath"]?.Value as string).OfType<string>().ToList();
+        if (tagged.Count == 0)
+        {
+            _status = $"it {verb} the tagged items: none are tagged";
             return;
         }
 
-        if (e.Key == new KeyInput(KeyCode.Character, 'q', KeyModifiers.Alt) && !IsViewing)
+        ask(TaggedSubject(tagged.Count), tagged);
+    }
+
+    // R in the tree: the container's name (ZTW keeps a directory's renames in their own list).
+    private void RenameContainer()
+    {
+        var (path, name) = (View.Cursor.Item.Path, View.Cursor.Item.Name);
+        AskRename("RENAME item", name, [path], name, ZtwHistory.DirectoryRename, $"Get-Item -LiteralPath {Quoted(path)}");
+    }
+
+    // N and A: of the tagged items, the tree's container (Alt+A there), or the list's item.
+    private void NewDateOrAttributes(bool tagged, bool container, bool dates)
+    {
+        var targets = DateOrAttributeTargets(control: tagged, alt: container && !dates, dates);
+        if (targets is null)
         {
-            Guarded("Quit", () => QuitAsync(toStartup: false)); // ZTW's Alt-Quit: exit at the UI's location
-            e.Handled = true;
             return;
         }
 
-        if (e.Key == new KeyInput(KeyCode.Character, 'f', KeyModifiers.Alt) && !IsViewing)
+        if (dates)
         {
-            _itemView.CycleFormat(); // Alt+F from the tree too, as in ZTW: the item list's display format
-            e.Handled = true;
+            AskNewDate(targets, tagged);
+        }
+        else
+        {
+            AskAttributes(targets, tagged, folder: container && !tagged ? View.Cursor : null);
+        }
+    }
+
+    // F3: what has the focus is read again (Shift: one level; Alt: re-logged, its tags go).
+    private void Refresh(bool oneLevel, bool relog) =>
+        Guarded("Refresh", () => RefreshAsync(inFiles: _screen.Focus.Focused == _itemView, oneLevel, relog));
+
+    // F: the filespec, with ZTW's list of them.
+    private void AskSpec() => Ask(new ItemPrompt("FILESPEC", _itemList.Spec.IsAll ? "everything" : _itemList.Spec.Text, "list:", line =>
+    {
+        SetSpec(line.Length == 0 ? PSItemSpec.All : PSItemSpec.Parse(line)); // empty: everything again (ZTW)
+        return Task.CompletedTask;
+    })
+    {
+        Initial = _itemList.Spec.IsAll ? string.Empty : _itemList.Spec.Text,
+        AcceptEmpty = true,
+        List = ZtwHistory.PSItemSpec,
+    });
+
+    // Ctrl+F: everything, or the last filespec.
+    private void ToggleSpec()
+    {
+        var spec = _itemList.Spec.IsAll ? _lastSpec : PSItemSpec.All;
+        if (spec is null)
+        {
+            _status = "Ctrl+F switches to the last filespec: there is none yet (F sets one)";
             return;
         }
 
-        if (e.Key.Key != KeyCode.Character || (e.Key.Modifiers & (KeyModifiers.Control | KeyModifiers.Alt)) != 0 || IsViewing)
-        {
-            return; // the viewer's letters are its own
-        }
-
-        switch (e.Key.Character)
-        {
-            case 'q' or 'Q':
-                Guarded("Quit", () => QuitAsync(toStartup: true));
-                break;
-            case 'l' or 'L':
-                ChooseDrive();
-                break;
-            case 't' or 'u' or 'T' or 'U' or ' ':
-                var key = e.Key.Character;
-                Guarded("Tag", () => TagContainerAsync(key));
-                break;
-            default:
-                return;
-        }
-
-        e.Handled = true;
+        SetSpec(spec);
     }
 
     // In the tree, T / U / Space act on the folder's files, then move to the
@@ -1328,74 +1464,6 @@ public sealed class SessionMode : IDisposable
         var tagIt = key == ' ' ? _itemList.TaggedCount < _itemList.Entries.Count : char.ToLowerInvariant(key) == 't';
         _itemList.SetTagged(_itemList.Entries, tagIt);
         View.MoveBy(1);
-    }
-
-    // Keys for the windows that run programs: E, x, X, F12.
-    private void OnWindowKey(object? sender, KeyEventArgs e)
-    {
-        if (e.Handled)
-        {
-            return;
-        }
-
-        if (e.Key.Key == KeyCode.F12 && (_editWindow ?? _current?.Window) is { } back)
-        {
-            _desktop.Restore(back); // F12 from anywhere: back to the window that runs something
-            e.Handled = true;
-        }
-        else if (IsViewing && e.Key != new KeyInput(KeyCode.Character, 'x') && e.Key != new KeyInput(KeyCode.Character, 'X'))
-        {
-            // In the viewer only eXecute (ZTW's viewer runs commands too) and F12 reach the windows.
-        }
-        else if (e.Key == new KeyInput(KeyCode.Character, 'v') || e.Key == new KeyInput(KeyCode.Character, 'V'))
-        {
-            if (_expanded && _itemView.Current is { } entry)
-            {
-                Guarded("View", () => ViewAsync(entry));
-            }
-            else
-            {
-                _status = "V: open the item list (Enter), then V views the item under the cursor";
-            }
-
-            e.Handled = true;
-        }
-        else if (e.Key == new KeyInput(KeyCode.Character, 'e') || e.Key == new KeyInput(KeyCode.Character, 'E'))
-        {
-            if (_expanded && _itemView.Current is { } entry)
-            {
-                Guarded("Edit", () => EditAsync(entry));
-            }
-            else
-            {
-                _status = "E: open the item list (Enter), then E edits the item under the cursor";
-            }
-
-            e.Handled = true;
-        }
-        else if (e.Key == new KeyInput(KeyCode.Character, 'o') || e.Key == new KeyInput(KeyCode.Character, 'O'))
-        {
-            // The file under the cursor in the file window, else the tree's folder.
-            var (name, data) = _expanded && _itemView.Current is { } entry
-                ? (entry.Name, entry.Data)
-                : (View.Cursor.Item.Name, View.Cursor.Item.Data);
-            Guarded("Open", () => OpenAsync(name, data));
-            e.Handled = true;
-        }
-        else if (ItemCommand(e.Key) || ListCommand(e.Key))
-        {
-            e.Handled = true;
-        }
-        else if (e.Key == new KeyInput(KeyCode.Character, 'x'))
-        {
-            e.Handled = true;
-            Guarded("eXecute", () => ExecuteAsync(ConsoleFor(_active!))); // the drive's console
-        }
-        else if (e.Key == new KeyInput(KeyCode.Character, 'X'))
-        {
-            e.Handled = true;
-            Guarded("eXecute", () => ExecuteAsync(NewConsole(_active!))); // another console on the same drive
-        }
     }
 
     // A program's window (E's editor, x's consoles): a terminal pane in a
@@ -1981,280 +2049,6 @@ public sealed class SessionMode : IDisposable
     // The program it starts (vim) runs in a terminal pane window: a
     // NativeCommandRoute sends it onto the pane's pseudo console. The UI
     // thread awaits the end; the console's thread waits for the program.
-    // C, M and R on the current item, Ctrl+C on the tagged ones: ZTW's
-    // prompt in the command menu's place, then the cmdlet as a thread job.
-    // Items, not files: whatever the provider lists. In the tree, C and M
-    // are ZTW's Compare and Make (not built yet); R renames the folder.
-    private bool ItemCommand(KeyInput key)
-    {
-        // D and Del delete (the item; in the tree the folder, when empty),
-        // Ctrl+D and Ctrl+Del the tagged items, Alt+P prunes the tree's folder.
-        var control = (key.Modifiers & KeyModifiers.Control) != 0;
-        var alt = (key.Modifiers & KeyModifiers.Alt) != 0;
-        var isD = key.Key == KeyCode.Character && char.ToLowerInvariant(key.Character) == 'd' && !alt;
-        if (isD || (key.Key == KeyCode.Delete && !alt))
-        {
-            if (control)
-            {
-                Guarded("Delete", DeleteTaggedAsync);
-            }
-            else if (_expanded)
-            {
-                if (_itemView.Current is { } entry)
-                {
-                    Guarded("Delete", () => DeleteItemAsync(entry.Path, entry.Name, entry.Data));
-                }
-            }
-            else
-            {
-                Guarded("Delete", () => DeleteFolderAsync(View.Cursor));
-            }
-
-            return true;
-        }
-
-        // N: New date, A: Attributes, of the item (the tree's folder for N);
-        // Ctrl+N, Ctrl+A: of the tagged items; Alt+A: the tree's folder's attributes.
-        if (key.Key == KeyCode.Character && char.ToLowerInvariant(key.Character) is 'n' or 'a' && !(control && alt))
-        {
-            var dates = char.ToLowerInvariant(key.Character) == 'n';
-            var targets = DateOrAttributeTargets(control, alt, dates);
-            if (targets is null)
-            {
-                return false; // A in the tree is ZTW's Avail (not built): left alone
-            }
-
-            if (dates)
-            {
-                AskNewDate(targets, tagged: control);
-            }
-            else
-            {
-                AskAttributes(targets, tagged: control, folder: alt && !control ? View.Cursor : null);
-            }
-
-            return true;
-        }
-
-        if (key.Key == KeyCode.F6 && alt && !control)
-        {
-            ShowThemes();
-            return true;
-        }
-
-        // P (ZTW's Print, replaced): the tagged items, else the item under the
-        // cursor, on the clipboard, so a paste in Explorer or Finder copies them.
-        if (key.Key == KeyCode.Character && char.ToLowerInvariant(key.Character) == 'p' && !alt && !control)
-        {
-            var items = ClipboardItems();
-            if (items.Count > 0)
-            {
-                Guarded("Clipboard", () => PutOnClipboardAsync(items, tagged: _tags.Count > 0));
-            }
-
-            return true;
-        }
-
-        // Alt+M: move the tagged items (ZTW's Ctrl-M is Enter on the wire).
-        if (key.Key == KeyCode.Character && char.ToLowerInvariant(key.Character) == 'm' && alt && !control)
-        {
-            var tagged = _tags.Select(o => o.Properties["PSPath"]?.Value as string).OfType<string>().ToList();
-            if (tagged.Count == 0)
-            {
-                _status = "Alt+M moves the tagged items: none are tagged";
-            }
-            else
-            {
-                AskCopy("MOVE", TaggedSubject(tagged.Count), tagged, AllNames, move: true);
-            }
-
-            return true;
-        }
-
-        if (key.Key == KeyCode.Character && char.ToLowerInvariant(key.Character) == 'p' && alt && !control)
-        {
-            if (_expanded)
-            {
-                _status = "Alt+P prunes a container's branch: go back to the tree (Esc) first";
-            }
-            else
-            {
-                Guarded("Prune", () => PruneAsync(View.Cursor));
-            }
-
-            return true;
-        }
-
-        if (key.Key != KeyCode.Character || alt)
-        {
-            return false;
-        }
-
-        var letter = char.ToLowerInvariant(key.Character);
-        if ((key.Modifiers & KeyModifiers.Control) != 0)
-        {
-            if (letter is not ('c' or 'r'))
-            {
-                return false;
-            }
-
-            var tagged = _tags.Select(o => o.Properties["PSPath"]?.Value as string).OfType<string>().ToList();
-            if (tagged.Count == 0)
-            {
-                _status = $"Ctrl+{char.ToUpperInvariant(letter)} {(letter == 'c' ? "copies" : "renames")} the tagged items: none are tagged";
-                return true;
-            }
-
-            var subject = TaggedSubject(tagged.Count);
-            if (letter == 'r')
-            {
-                AskRename("RENAME", subject, tagged, AllNames, ZtwHistory.FileRename, "$Tagged");
-            }
-            else
-            {
-                AskCopy("COPY", subject, tagged, AllNames, move: false);
-            }
-
-            return true;
-        }
-
-        var item = _expanded ? _itemView.Current : null;
-        switch (letter)
-        {
-            case 'c' when item is not null:
-                AskCopy("COPY item", item.Name, [item.Path], item.Name, move: false);
-                return true;
-            case 'm' when item is not null:
-                AskCopy("MOVE item", item.Name, [item.Path], item.Name, move: true);
-                return true;
-            case 'm' when !_expanded:
-                AskMakeFolder(View.Cursor); // in the tree, ZTW's M is Make
-                return true;
-            case 'c':
-                _status = "C copies an item: Enter opens the container's items, then C (in the tree C is Compare: not built yet)";
-                return true;
-            case 'r':
-                if (item is null && View.Cursor == _active!.Model.Root)
-                {
-                    _status = "R renames an item: the drive's root has no name to change";
-                    return true;
-                }
-
-                // ZTW keeps a file's and a directory's renames in lists of their own (File and Dir).
-                var (path, name, list) = item is not null
-                    ? (item.Path, item.Name, ZtwHistory.FileRename)
-                    : (View.Cursor.Item.Path, View.Cursor.Item.Name, ZtwHistory.DirectoryRename);
-                AskRename("RENAME item", name, [path], name, list, $"Get-Item -LiteralPath {Quoted(path)}");
-                return true;
-            default:
-                return false;
-        }
-    }
-
-    // What the file window lists and how (spec §1.2.4, §1.4, DN-02/07/17):
-    // F the filespec (Ctrl-F: everything or the last one), Alt-S the sort,
-    // B / S / G a branch, the drive, every logged drive (Ctrl-: the tagged
-    // items only); in the tree Ctrl-T / Ctrl-U tag the drive, Ctrl-F7 / F8 /
-    // F9 tag, untag or invert the branch, I inverts the folder; F1 the keys.
-    private bool ListCommand(KeyInput key)
-    {
-        var control = (key.Modifiers & KeyModifiers.Control) != 0;
-        var alt = (key.Modifiers & KeyModifiers.Alt) != 0;
-        if (key.Key == KeyCode.F1)
-        {
-            ShowHelp();
-            return true;
-        }
-
-        if (control && key.Key is KeyCode.F7 or KeyCode.F8 or KeyCode.F9)
-        {
-            var action = key.Key == KeyCode.F7 ? TagAction.Tag : key.Key == KeyCode.F8 ? TagAction.Untag : TagAction.Invert;
-            Guarded("Tag", () => TagContainersAsync(LoggedBelow(View.Cursor), action, "the branch"));
-            return true;
-        }
-
-        if (key.Key == KeyCode.F11)
-        {
-            Guarded("Bookmarks", async () =>
-            {
-                if (await PickBookmarkAsync(string.Empty) is { } path)
-                {
-                    await GoToFolderAsync(path);
-                }
-            });
-            return true;
-        }
-
-        if (key.Key == KeyCode.F9 && !control && !alt)
-        {
-            Guarded("Menu", ShowMenuAsync);
-            return true;
-        }
-
-        // [ and Alt+Left: an older bookmark; ] and Alt+Right: a newer one. The list keeps its order.
-        if (key is { Key: KeyCode.Character, Character: '[' or ']' } or { Key: KeyCode.Left or KeyCode.Right, Modifiers: KeyModifiers.Alt })
-        {
-            var older = key.Key == KeyCode.Left || key.Character == '[';
-            Guarded("Bookmarks", () => StepBookmarkAsync(older));
-            return true;
-        }
-
-        if (key.Key == KeyCode.F3 && !control)
-        {
-            var oneLevel = (key.Modifiers & KeyModifiers.Shift) != 0;
-            Guarded("Refresh", () => RefreshAsync(inFiles: _screen.Focus.Focused == _itemView, oneLevel, relog: alt));
-            return true;
-        }
-
-        if (key.Key != KeyCode.Character)
-        {
-            return false;
-        }
-
-        var letter = char.ToLowerInvariant(key.Character);
-        switch (letter)
-        {
-            case 'f' when control:
-                var spec = _itemList.Spec.IsAll ? _lastSpec : PSItemSpec.All;
-                if (spec is null)
-                {
-                    _status = "Ctrl+F switches to the last filespec: there is none yet (F sets one)";
-                    return true;
-                }
-
-                SetSpec(spec);
-                return true;
-            case 'f' when !alt:
-                Ask(new ItemPrompt("FILESPEC", _itemList.Spec.IsAll ? "everything" : _itemList.Spec.Text, "list:", line =>
-                {
-                    SetSpec(line.Length == 0 ? PSItemSpec.All : PSItemSpec.Parse(line)); // empty: everything again (ZTW)
-                    return Task.CompletedTask;
-                })
-                {
-                    Initial = _itemList.Spec.IsAll ? string.Empty : _itemList.Spec.Text,
-                    AcceptEmpty = true,
-                    List = ZtwHistory.PSItemSpec,
-                });
-                return true;
-            case 's' when alt:
-                ShowSortMenu();
-                return true;
-            case 'b' or 's' or 'g' when !alt:
-                var scope = letter == 'b' ? PSItemScope.Branch : letter == 's' ? PSItemScope.Showall : PSItemScope.Global;
-                Guarded(scope.ToString(), () => ListScopeAsync(scope, tagsOnly: control));
-                return true;
-            case 't' or 'u' when control && !_expanded:
-                Guarded("Tag", () => TagContainersAsync(LoggedBelow(_active!.Model.Root), letter == 't' ? TagAction.Tag : TagAction.Untag, "the drive"));
-                return true;
-            case 'i' when !control && !_expanded:
-                _itemList.InvertTags(_itemList.Entries); // the folder's listed items, then the next folder (as T and U)
-                View.MoveBy(1);
-                return true;
-            default:
-                return false;
-        }
-    }
-
     // F: the items that pass `spec` are listed; Total, Matching and Tagged in the panel.
     private void SetSpec(PSItemSpec spec)
     {
@@ -2432,38 +2226,38 @@ public sealed class SessionMode : IDisposable
         _status = $"{verb} {items.Count:N0} items in {containers.Count:N0} containers of {where}";
     }
 
-    // F1: the keys of the window in focus.
+    // Where the commands are looked for: the item list when it is expanded, else the tree.
+    private Element CommandSource => _expanded ? _itemView : View;
+
+    // The command menu: the commands within reach of the window in focus
+    // (CommandLine.MenuOf), its key line replaced by a message while there is one.
+    private CommandLine[] CommandMenuLines(CommandLine statusLine, bool hasMessage)
+    {
+        var (letters, more, keys) = CommandLine.MenuOf(_expanded ? "FILE" : "TREE", CommandSource.ReachableCommands().Select(b => b.Command));
+        return [letters, more, hasMessage ? statusLine : keys];
+    }
+
+    // F1: the keys of the window in focus: moving (its controller's own keys),
+    // then every command within reach, from its bindings, so the list is
+    // always what works here.
     private void ShowHelp()
     {
-        (string Key, string What)[] keys = _expanded
-            ?
-            [
-                ("C / M / R", "Copy, move, rename the item"), ("E / V / O", "Edit, view, open the item"),
-                ("T / U / I / Space", "Tag, untag, flip the item"), ("Ctrl+T / Ctrl+U / Alt+I", "Tag, untag, flip every item listed"),
-                ("Ctrl+C / Ctrl+R / Alt+M", "Copy, rename, move the tagged items"), ("D / Del, Ctrl+D", "Delete the item, the tagged items"),
-                ("N / Ctrl+N", "New date of the item, the tagged items"), ("A / Ctrl+A", "Attributes (Unix: mode) of the item, the tagged items"),
-                ("F / Ctrl+F", "Filespec / everything or the last one"),
-                ("Alt+S", "Sort"), ("Alt+F", "Display format"), ("B / S / G", "Branch, Showall, Global (Ctrl: tagged only)"),
-                ("x / X", "eXecute: the drive's console / another"), ("F12", "Back to the window running a program"),
-                ("F3 / Alt+F3", "Read the list again / and untag it"),
-                ("Enter / Esc", "Back to the tree"), ("Q", "Quit"),
-            ]
+        (string Key, string What)[] moving = _expanded
+            ? [("Arrows, PgUp/PgDn, Home/End", "Move"), ("Enter / Esc", "Back to the tree")]
             :
             [
                 ("Arrows, PgUp/PgDn, Home/End", "Move"), ("Tab / Shift+Tab", "Next, previous sibling"),
                 ("+ / * / -", "Log, log the branch, release"), ("Enter", "The container's items"),
-                ("L", "Log a drive"), ("R / O / M", "Rename, open the container, make a container in it"),
-                ("D / Del, Alt+P", "Delete the container (empty), prune the branch"), ("Alt+M", "Move the tagged items"),
-                ("N / Alt+A", "New date, attributes of the container"), ("Ctrl+N / Ctrl+A", "Of the tagged items"),
-                ("T / U / I / Space", "Tag, untag, flip the container's items"), ("Ctrl+T / Ctrl+U", "Tag, untag the drive"),
-                ("Ctrl+F7 / F8 / F9", "Tag, untag, flip the branch"), ("Ctrl+C", "Copy the tagged items"),
-                ("F / Ctrl+F", "Filespec / everything or the last one"), ("Alt+S", "Sort"),
-                ("B / S / G", "Branch, Showall, Global (Ctrl: tagged only)"), ("x / X", "eXecute: the drive's console / another"),
-                ("F3 / Shift+F3", "Read the branch / one level again"), ("Alt+F3", "Re-log: the container's tags go"),
-                ("F5 / F6", "Hide, show the grandchildren / children"),
-                ("Shift+F10", "The node's menu"), ("Q / Esc", "Quit"),
+                ("F5 / F6", "Hide, show the grandchildren / children"), ("Shift+F10", "The node's menu"), ("Esc", "Quit"),
             ];
-        var items = keys.Select(k => new MenuItem(k.What) { Detail = k.Key }).ToList();
+        var items = moving.Select(k => new MenuItem(k.What) { Detail = k.Key }).ToList();
+        items.Add(MenuItem.Separator);
+        items.AddRange(CommandSource.ReachableCommands()
+            .Select(b => b.Command)
+            .Where(c => c.Keys.Count > 0) // the menu's labels for keys moving already covers
+            .OrderBy(c => c.Placement switch { CommandPlacement.Letters => 0, CommandPlacement.Keys => 1, _ => 2 })
+            .ThenBy(c => c.KeysText, StringComparer.OrdinalIgnoreCase)
+            .Select(c => new MenuItem(c.Description) { Detail = c.KeysText }));
         var at = _treeWindow.ScreenBounds;
         new ContextMenu(items).Show(_screen, at.Row + 1, at.Column + 2);
     }
@@ -4736,22 +4530,7 @@ public sealed class SessionMode : IDisposable
                 new("COMMANDS", ["{Esc} Tree (on an empty line)", "{exit} Close", "{Alt+z} Leave PwrZTree"]),
                 message.Length > 0 ? statusLine : new("", ["{↑↓} History", "{Tab} Complete"]),
             ]
-            : _expanded
-            ?
-            [
-                // Every command letter that works here, as ZTW lays its menu out:
-                // alphabetical over two lines, the keys on the third (Ctrl and
-                // Alt ones are on F1's list: a terminal cannot show them while held).
-                new("FILE", ["&Attributes", "&Branch", "&Copy", "&Delete", "&Edit", "&Filter", "&Global", "&Invert", "&Move"]),
-                new("COMMANDS", ["&New date", "&Open", "cli&Pboard", "&Rename", "&Showall", "&Tag", "&Untag", "&View", "e&Xecute", "&Quit"]),
-                message.Length > 0 ? statusLine : new("", ["{◄─┘} Tree", "{F1} Help", "{F3} Refresh", "{F9} Menu", "{F11} Bookmarks", "{Alt+F} Format", "{Alt+S} Sort", "{F12} Window"]),
-            ]
-            :
-            [
-                new("TREE", ["&Branch", "&Delete", "&Filter", "&Global", "&Invert", "&Log", "&Make", "&New date"]),
-                new("COMMANDS", ["&Open", "cli&Pboard", "&Rename", "&Showall", "&Tag", "&Untag", "e&Xecute", "&Quit"]),
-                message.Length > 0 ? statusLine : new("", ["{◄─┘} File", "{F1} Help", "{F3} Refresh", "{F9} Menu", "{F11} Bookmarks", "{+ * -} Log", "{Tab} Sibling", "{Alt+Q} Quit here"]),
-            ];
+            : CommandMenuLines(statusLine, message.Length > 0);
         (_viewer as ViewerView)?.Model.FollowGrowth(); // text still growing shows as it comes
 
         // The command menu stays, as ZTW's does, and shows the commands of what

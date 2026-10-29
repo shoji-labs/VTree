@@ -443,6 +443,32 @@ Every one has a `Preview…` tunnel pass, then a bubble pass, stopping at
 - **The wheel is its own event**, not a raw `Mouse` action.
 - `MouseButton` is a Terminal enum: `None` for the wheel and buttonless motion.
 
+### Commands: `RoutedCommand` and `CommandBinding` (built 2026-10-28)
+
+User: "build the RoutedCommand concept, key binding are automatic using
+&Rename, but optionally we can add more at construction". As WPF's:
+- **`RoutedCommand`** (Widgets, `Commands/`) is a label, a description and
+  keys, nothing of what it does. `&Rename` runs on `r` and `R`
+  (`EitherCase = false`: only `x`, so `X` can be another command); more keys
+  are given at construction (`Ctrl+R`, `Del`). A `{F1} Help` label goes on
+  the menu's key line; a label with neither mark is F1's list only (Ctrl and
+  Alt variants). `Last` keeps Quit at the end.
+- **`CommandBinding(command, execute, canExecute)`** on
+  `Element.CommandBindings`. A key no element handled goes from the focused
+  element to the root, and the first binding of a command that takes it,
+  and can run, runs (`Screen.DispatchCommand`, before navigation). One
+  command, several bindings: Rename in the tree renames the container, in
+  the list the item.
+- **The menu and F1 are made from them** (`Element.ReachableCommands`:
+  nearest first, one per command, those that can run;
+  `CommandLine.MenuOf`: letters by key over two lines, Quit last; the key
+  line Enter first, then F1 to F12, then the rest). So they list what works
+  where the focus is, and only that.
+- The commands are `SessionCommands` (module) and `PSItemListCommands`
+  (Widgets); `SessionMode.BindCommands` binds them on the screen (any
+  window; not past the viewer, except x, X and F12), the tree's slot and
+  the item list. Moving keys stay the controllers' keymaps.
+
 ### Navigation: arrows, Tab, Enter, Esc and gamepads (2026-10-14)
 
 Input devices produce **intents** (`NavigationAction`: Up, Down, Left,
@@ -2253,11 +2279,11 @@ first"):
 
 **Superseded in part (user, 2026-10-26: "leave the F1 experience as is.
 Get-Help is still a prompt experience").** F1 stays what it is: the keys
-of the window in focus, a hand-written list in `SessionMode.ShowHelp`. It
-does not open help topics or draw `Get-Help` in a window, and the design
+of the window in focus (`SessionMode.ShowHelp`: the controller's moving
+keys, then every command within reach, from its bindings; see "Commands").
+It does not open help topics or draw `Get-Help` in a window, and the design
 below for a help window is not to be built. `Get-Help` is read at a
-prompt (an eXecute console, or the user's own), as for any module. F9,
-F11 and `[` `]` are not in F1's list, and that is accepted. What remains
+prompt (an eXecute console, or the user's own), as for any module. What remains
 of the design below is the help content itself.
 
 The earlier design, kept for the help content. User: "the F1 of the app

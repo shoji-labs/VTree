@@ -3,6 +3,36 @@ using PwrZTree.Terminal;
 
 namespace PwrZTree.Widgets;
 
+/// <summary>The item list's own commands (<see cref="RoutedCommand"/>), bound on its view by <see cref="PSItemListController"/>.</summary>
+public static class PSItemListCommands
+{
+    /// <summary>T: tag the current item, then the next one.</summary>
+    public static RoutedCommand Tag { get; } = new("&Tag", "Tag the item, then the next");
+
+    /// <summary>U: untag the current item, then the next one.</summary>
+    public static RoutedCommand Untag { get; } = new("&Untag", "Untag the item, then the next");
+
+    /// <summary>I: flip the current item's tag, then the next one.</summary>
+    public static RoutedCommand Invert { get; } = new("&Invert", "Flip the item's tag, then the next");
+
+    /// <summary>Space: as I (user: Space tags or untags, as in most file managers).</summary>
+    public static RoutedCommand Flip { get; } = new("Flip", "Flip the item's tag (as I)", new KeyInput(KeyCode.Character, ' '));
+
+    /// <summary>Ctrl+T: tag every item listed.</summary>
+    public static RoutedCommand TagAll { get; } = new("Tag all", "Tag every item listed", new KeyInput(KeyCode.Character, 't', KeyModifiers.Control));
+
+    /// <summary>Ctrl+U: untag every item listed.</summary>
+    public static RoutedCommand UntagAll { get; } = new("Untag all", "Untag every item listed", new KeyInput(KeyCode.Character, 'u', KeyModifiers.Control));
+
+    /// <summary>Alt+I (and Ctrl+I where the terminal tells it from Tab): flip every item listed.</summary>
+    public static RoutedCommand InvertAll { get; } = new(
+        "Invert all", "Flip the tags of every item listed",
+        new KeyInput(KeyCode.Character, 'i', KeyModifiers.Alt), new KeyInput(KeyCode.Character, 'i', KeyModifiers.Control));
+
+    /// <summary>Alt+F: the next display format.</summary>
+    public static RoutedCommand Format { get; } = new("{Alt+F} Format", "Display format", new KeyInput(KeyCode.Character, 'f', KeyModifiers.Alt));
+}
+
 /// <summary>ZTW's display formats of its list (Alt-F cycles them), in its order.</summary>
 public enum PSItemListFormat
 {
@@ -469,6 +499,7 @@ public sealed class PSItemListController
     public PSItemListController(PSItemListView view)
     {
         View = view ?? throw new ArgumentNullException(nameof(view));
+        BindCommands(view);
         view.KeyPressed += OnKey;
         view.Navigate += OnNavigate;
         view.Wheel += (_, e) => { View.ScrollBy(-e.Delta); e.Handled = true; };
@@ -485,20 +516,23 @@ public sealed class PSItemListController
         [new KeyInput(KeyCode.End)] = v => v.ToEnd(),
         [new KeyInput(KeyCode.PageUp)] = v => v.PageUp(),
         [new KeyInput(KeyCode.PageDown)] = v => v.PageDown(),
-        [new KeyInput(KeyCode.Character, ' ')] = InvertCurrent, // user: Space tags or untags, as in most file managers
-        [new KeyInput(KeyCode.Character, 'f', KeyModifiers.Alt)] = v => v.CycleFormat(),
-        [new KeyInput(KeyCode.Character, 't')] = v => TagCurrent(v, tagged: true),
-        [new KeyInput(KeyCode.Character, 'T')] = v => TagCurrent(v, tagged: true),
-        [new KeyInput(KeyCode.Character, 'u')] = v => TagCurrent(v, tagged: false),
-        [new KeyInput(KeyCode.Character, 'U')] = v => TagCurrent(v, tagged: false),
-        [new KeyInput(KeyCode.Character, 'i')] = InvertCurrent,
-        [new KeyInput(KeyCode.Character, 'I')] = InvertCurrent,
-        // The whole list: every item is read first (a container is read a viewport at a time).
-        [new KeyInput(KeyCode.Character, 't', KeyModifiers.Control)] = v => _ = v.Model.SetAllTaggedAsync(tagged: true),
-        [new KeyInput(KeyCode.Character, 'u', KeyModifiers.Control)] = v => _ = v.Model.SetAllTaggedAsync(tagged: false),
-        [new KeyInput(KeyCode.Character, 'i', KeyModifiers.Control)] = v => _ = v.Model.InvertAllAsync(),
-        [new KeyInput(KeyCode.Character, 'i', KeyModifiers.Alt)] = v => _ = v.Model.InvertAllAsync(), // Ctrl-I is Tab on the wire
     };
+
+    // The list's commands (RoutedCommand): bound on the view, so the command
+    // menu and F1 show them; the keys come from their labels.
+    private static void BindCommands(PSItemListView view)
+    {
+        var commands = view.CommandBindings;
+        commands.Add(new CommandBinding(PSItemListCommands.Tag, () => TagCurrent(view, tagged: true)));
+        commands.Add(new CommandBinding(PSItemListCommands.Untag, () => TagCurrent(view, tagged: false)));
+        commands.Add(new CommandBinding(PSItemListCommands.Invert, () => InvertCurrent(view)));
+        commands.Add(new CommandBinding(PSItemListCommands.Flip, () => InvertCurrent(view)));
+        // The whole list: every item is read first (a container is read a viewport at a time).
+        commands.Add(new CommandBinding(PSItemListCommands.TagAll, () => _ = view.Model.SetAllTaggedAsync(tagged: true)));
+        commands.Add(new CommandBinding(PSItemListCommands.UntagAll, () => _ = view.Model.SetAllTaggedAsync(tagged: false)));
+        commands.Add(new CommandBinding(PSItemListCommands.InvertAll, () => _ = view.Model.InvertAllAsync()));
+        commands.Add(new CommandBinding(PSItemListCommands.Format, view.CycleFormat));
+    }
 
     // T / U: the current item, then the next one, so the key can be held down the list.
     private static void TagCurrent(PSItemListView view, bool tagged)
