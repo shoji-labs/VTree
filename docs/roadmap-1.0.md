@@ -103,9 +103,10 @@ terminal's indicator.
 
 ## After 1.0
 
-- [x] Linux and macOS: verified by the user on both (2026-10-28). Over SSH,
-      and the automated tests on CI (not run since 2026-10-27: Actions
-      billing), still to confirm.
+- [x] Linux and macOS: verified by the user on both (2026-10-28), and Linux
+      over SSH too (atlas, Debian 13, the .NET 10 SDK from `dotnet-install.sh`).
+      The automated tests on CI (not run since 2026-10-27: Actions billing)
+      are still to confirm.
 - [ ] PowerShell Gallery publishing, and tagging 1.0.
 - [ ] Split screen (F8), compare, macros, mirror and graft.
 - [ ] Delete on other providers (registry, Env:), the Recycle Bin.
