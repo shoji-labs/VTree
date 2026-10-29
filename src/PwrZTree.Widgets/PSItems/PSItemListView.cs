@@ -46,11 +46,11 @@ public sealed record PSItemListColors
         ArgumentNullException.ThrowIfNull(theme);
         return new()
         {
-            Normal = theme.File,
+            Normal = theme.Item,
             Highlight = theme.Bar,
-            Message = Theme.On(theme.Frame, theme.File),
-            Error = Theme.On(theme.Error, theme.File),
-            Tag = Theme.On(theme.Tag, theme.File),
+            Message = Theme.On(theme.Frame, theme.Item),
+            Error = Theme.On(theme.Error, theme.Item),
+            Tag = Theme.On(theme.Tag, theme.Item),
         };
     }
 }

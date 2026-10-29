@@ -26,7 +26,7 @@ public sealed class DataTreeView : Element
     public static TreeViewColors DataColors(Theme theme)
     {
         ArgumentNullException.ThrowIfNull(theme);
-        return TreeViewColors.From(theme) with { Detail = Theme.On(theme.Value, theme.Folder) };
+        return TreeViewColors.From(theme) with { Detail = Theme.On(theme.Value, theme.Container) };
     }
 
     /// <summary>The tree (focus it, not this element).</summary>

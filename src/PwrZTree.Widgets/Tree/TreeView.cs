@@ -33,12 +33,12 @@ public sealed record TreeViewColors
         ArgumentNullException.ThrowIfNull(theme);
         return new()
         {
-            Normal = theme.Folder,
+            Normal = theme.Container,
             Highlight = theme.Bar,
-            Detail = theme.Folder,
-            Error = Theme.On(theme.Error, theme.Folder),
-            Changed = Theme.On(theme.Changed, theme.Folder),
-            Busy = Theme.On(theme.Busy, theme.Folder),
+            Detail = theme.Container,
+            Error = Theme.On(theme.Error, theme.Container),
+            Changed = Theme.On(theme.Changed, theme.Container),
+            Busy = Theme.On(theme.Busy, theme.Container),
         };
     }
 

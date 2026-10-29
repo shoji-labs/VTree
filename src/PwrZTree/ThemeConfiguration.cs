@@ -95,26 +95,42 @@ public sealed class ThemeConfiguration
         return themes.Count > 0 ? themes : [Theme.Ansi];
     }
 
-    /// <summary>The theme <c>$PwrZTreeTheme</c> names among <paramref name="themes"/>, else <see cref="DefaultTheme"/>, else the first.</summary>
+    /// <summary>The setting in <see cref="UserSettings"/> that keeps the theme chosen (Alt+F6).</summary>
+    public const string ThemeSetting = "Theme";
+
+    /// <summary>The setting that keeps the title bars chosen.</summary>
+    public const string WindowStyleSetting = "WindowStyle";
+
+    /// <summary>
+    /// The theme <c>$PwrZTreeTheme</c> names among <paramref name="themes"/>,
+    /// else the one kept in <c>Settings.psd1</c> (the last chosen), else
+    /// <see cref="DefaultTheme"/>, else the first.
+    /// </summary>
     public Theme Chosen(IReadOnlyList<Theme> themes, List<string> problems)
     {
         ArgumentNullException.ThrowIfNull(themes);
         ArgumentNullException.ThrowIfNull(problems);
-        var wanted = VariableText(Variable) ?? DefaultTheme;
+        var wanted = VariableText(Variable) ?? UserSettings.Get(_session, ThemeSetting, problems, ModuleFolder) ?? DefaultTheme;
         if (Find(themes, wanted) is { } theme)
         {
             return theme;
         }
 
-        problems.Add($"${Variable}: no theme named '{wanted}' (there are {string.Join(", ", themes.Select(t => t.Name))})");
+        problems.Add($"no theme named '{wanted}' (there are {string.Join(", ", themes.Select(t => t.Name))})");
         return Find(themes, DefaultTheme) ?? themes[0];
     }
 
-    /// <summary>Remembers <paramref name="theme"/> for the rest of the session (<c>$PwrZTreeTheme</c>; a profile sets it for good).</summary>
-    public void Remember(Theme theme)
+    /// <summary>
+    /// Keeps <paramref name="theme"/>: for this session (<c>$PwrZTreeTheme</c>)
+    /// and in the current user's <c>Settings.psd1</c>, so the next session
+    /// starts with it; returns that file, or null when there is no profile
+    /// folder to keep it in.
+    /// </summary>
+    public string? Remember(Theme theme)
     {
         ArgumentNullException.ThrowIfNull(theme);
         _session.PSVariable.Set("global:" + Variable, theme.Name); // the user's, not a script's scope
+        return UserSettings.Set(_session, ThemeSetting, theme.Name);
     }
 
     /// <summary>The variable that chooses the windows' title bars whatever the theme: <c>MacOS</c> or <c>Windows</c>.</summary>
@@ -125,7 +141,7 @@ public sealed class ThemeConfiguration
     {
         ArgumentNullException.ThrowIfNull(theme);
         ArgumentNullException.ThrowIfNull(problems);
-        if (VariableText(WindowStyleVariable) is not { } wanted)
+        if ((VariableText(WindowStyleVariable) ?? UserSettings.Get(_session, WindowStyleSetting, problems, ModuleFolder)) is not { } wanted)
         {
             return theme;
         }
@@ -139,8 +155,12 @@ public sealed class ThemeConfiguration
         return theme;
     }
 
-    /// <summary>Remembers the title bars chosen for the rest of the session (<c>$PwrZTreeWindowStyle</c>).</summary>
-    public void Remember(WindowChrome chrome) => _session.PSVariable.Set("global:" + WindowStyleVariable, chrome.ToString());
+    /// <summary>Keeps the title bars chosen, as <see cref="Remember(Theme)"/> keeps a theme; returns the file, or null.</summary>
+    public string? Remember(WindowChrome chrome)
+    {
+        _session.PSVariable.Set("global:" + WindowStyleVariable, chrome.ToString());
+        return UserSettings.Set(_session, WindowStyleSetting, chrome.ToString());
+    }
 
     // A variable of the user's session as text, or null when it is not set or empty.
     private string? VariableText(string name) =>
@@ -183,6 +203,13 @@ public sealed class ThemeConfiguration
             {
                 var roleName = LanguagePrimitives.ConvertTo<string>(role.Key);
                 var text = LanguagePrimitives.ConvertTo<string>(Unwrap(role.Value)) ?? string.Empty;
+                if (Theme.RenamedRoles.TryGetValue(roleName, out var renamed))
+                {
+                    // Folder and File are Container and Item now: still applied, and said until the file is changed.
+                    problems.Add($"{path}: theme {name}: the role '{roleName}' is called '{renamed}' now");
+                    roleName = renamed;
+                }
+
                 if (!Theme.Roles.Contains(roleName, StringComparer.Ordinal))
                 {
                     problems.Add($"{path}: theme {name}: '{roleName}' is not a role ({string.Join(", ", Theme.Roles)})");

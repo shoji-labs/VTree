@@ -36,8 +36,8 @@ public sealed class ThemeConfigurationTests : IDisposable
         string[] shipped = [XTreeGold, Dark, "Light", DarkColourBlind, "Light (colour-blind)", "Dark ANSI", "Light ANSI"];
         Assert.Equal(shipped, themes.Select(t => t.Name));
         Assert.Equal(XTreeGold, chosen.Name);
-        Assert.Equal(new Style { Foreground = VgaBrightYellow, Background = VgaBlue }, chosen.Folder); // ZTW's DIRECTORY: bright yellow on blue
-        Assert.Equal(Theme.Ansi.Folder, themes.Single(t => t.Name == "Dark ANSI").Folder);
+        Assert.Equal(new Style { Foreground = VgaBrightYellow, Background = VgaBlue }, chosen.Container); // ZTW's DIRECTORY: bright yellow on blue
+        Assert.Equal(Theme.Ansi.Container, themes.Single(t => t.Name == "Dark ANSI").Container);
     }
 
     [Fact]
@@ -51,7 +51,7 @@ public sealed class ThemeConfigurationTests : IDisposable
 
         var chosen = configuration.Chosen(themes, []);
 
-        Assert.Equal(dark.Folder, colourBlind.Folder);      // from its base
+        Assert.Equal(dark.Container, colourBlind.Container);      // from its base
         Assert.NotEqual(dark.Done, colourBlind.Done);       // blue, not green
         Assert.Equal(Dark, chosen.Name);
 
@@ -82,10 +82,48 @@ public sealed class ThemeConfigurationTests : IDisposable
         Assert.Equal(WindowChrome.Windows, mine.Chrome);
         Assert.Equal(WindowChrome.MacOS, styled.Chrome);
         Assert.Equal(Style.Colors(Color.Black, Color.BrightCyan), mine.Bar);
-        Assert.Equal(new Style { Foreground = VgaBrightYellow, Background = VgaBlue }, mine.Folder); // XTreeGold's
+        Assert.Equal(new Style { Foreground = VgaBrightYellow, Background = VgaBlue }, mine.Container); // XTreeGold's
         Assert.Equal(2, configuration.Problems.Count);    // the role that is not one, the colour that is not one
         Assert.Contains(configuration.Problems, p => p.Contains("Nope", StringComparison.Ordinal));
         Assert.Contains(configuration.Problems, p => p.Contains("Puce", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public void The_theme_chosen_is_kept_in_the_users_settings_and_the_next_session_starts_with_it()
+    {
+        var profile = Path.Combine(_dir, "profile", "profile.ps1");
+        _engine.Run($"$global:PROFILE = [pscustomobject]@{{ CurrentUserAllHosts = '{profile}' }}");
+        var configuration = new ThemeConfiguration(_engine.Session);
+        var themes = configuration.Load();
+        var dark = themes.Single(t => t.Name == Dark);
+
+        var kept = configuration.Remember(dark);
+        _engine.Run($"Remove-Variable -Name {ThemeConfiguration.Variable} -Scope Global"); // a new session: no variable
+        var next = new ThemeConfiguration(_engine.Session).Chosen(themes, []);
+        _engine.Run($"$global:{ThemeConfiguration.Variable} = '{XTreeGold}'");
+        var named = new ThemeConfiguration(_engine.Session).Chosen(themes, []);
+
+        Assert.Equal(Path.Combine(_dir, "profile", "PwrZTree", UserSettings.FileName), kept);
+        Assert.Equal(Dark, next.Name);                    // what was chosen last
+        Assert.Equal(XTreeGold, named.Name);              // the variable still wins
+    }
+
+    [Fact]
+    public void A_theme_written_with_the_roles_former_names_still_applies_and_says_so()
+    {
+        var profile = Path.Combine(_dir, "profile", "profile.ps1");
+        _engine.Run($"$global:PROFILE = [pscustomobject]@{{ CurrentUserAllHosts = '{profile}' }}");
+        var folder = Directory.CreateDirectory(Path.Combine(_dir, "profile", "PwrZTree")).FullName;
+        File.WriteAllText(Path.Combine(folder, ThemeConfiguration.FileName), $$"""
+            @{ Themes = @( @{ Name = '{{Mine}}'; Roles = @{ Folder = 'Red on Black'; File = 'Green on Black' } } ) }
+            """);
+        var configuration = new ThemeConfiguration(_engine.Session);
+
+        var mine = configuration.Load().Single(t => t.Name == Mine);
+
+        Assert.Equal(Style.Colors(Color.Red, Color.Black), mine.Container);
+        Assert.Equal(Style.Colors(Color.Green, Color.Black), mine.Item);
+        Assert.Equal(Theme.RenamedRoles.Count, configuration.Problems.Count(p => p.Contains("now", StringComparison.Ordinal)));
     }
 
     [Theory]

@@ -1970,6 +1970,16 @@ theme for the Window style MacOs/WindowsOs".
   Enter keeps it, Esc goes back; then the two window styles. A choice sets
   the variable globally for the session. A problem in a file is said in
   the status line, and the theme falls back.
+- **The choice is kept** (user, 2026-10-28: "my theme selection is not
+  saved"): Alt+F6 writes it to the current user's `Settings.psd1` (next to
+  their profile, `UserSettings`; data only, `Theme` and `WindowStyle`), and
+  a session starts with it: `$PwrZTreeTheme` if set, else the setting, else
+  XTreeGold. The status line says where it was kept, or that it lasts this
+  session only (no profile folder, the file not writable).
+- **Roles say Container and Item** (user, same day), not Folder and File; a
+  theme file still written with the old names applies them under the new
+  ones and says so (`Theme.RenamedRoles`). The indexer is `Role`, so it is
+  not taken for the `Item` role.
 - Screenshots: `docs/design/theme-xtreegold.png`, `docs/design/theme-dark-windows.png`.
 - Not built: per-extension file colours (ZTW's filespec colour list),
   ZTW's Global (green) colour for Branch/Showall lists, a light-or-dark
@@ -2762,6 +2772,10 @@ The Widgets parts (`src/PwrZTree.Widgets/Windows`):
   title bar, lights or taskbar entry. Expanding (Enter on a folder) hides
   the tree half. The window's status shows both ordinals
   (`4/15 · n 1/9`).
+- **Log (`L`) takes a drive's letter as ZTW's does** (user, 2026-10-28): a
+  one-letter drive's letter is its menu key, so `L` then `S` logs `S:` with
+  no Enter; longer names (`Env:`, `HKCU:`) are reached by typing their
+  first letter. `Alt+F` (the list's format) works from the tree too.
 - **Log (`L`):** the session's drives, `Get-PSDrive`, in a menu. Each item's
   view model is the `PSDriveInfo` itself, with its `Free` (an ETS property
   of the PSObject) as detail. Choosing one logs it: a `LoggedDrive`

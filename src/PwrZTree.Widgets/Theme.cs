@@ -33,11 +33,18 @@ public sealed record Theme
     /// <summary>Values, keys in menus and typed text.</summary>
     public Style Value { get; init; } = Style.Colors(Color.BrightYellow, Color.Black);
 
-    /// <summary>The tree's folders (ZTW's DIRECTORY).</summary>
-    public Style Folder { get; init; } = Style.Colors(Color.BrightCyan, Color.Black);
+    /// <summary>The tree's containers (ZTW's DIRECTORY).</summary>
+    public Style Container { get; init; } = Style.Colors(Color.BrightCyan, Color.Black);
 
-    /// <summary>The file window's items (ZTW's NORMAL).</summary>
-    public Style File { get; init; } = Style.Colors(Color.BrightYellow, Color.Black);
+    /// <summary>The item list's items (ZTW's NORMAL).</summary>
+    public Style Item { get; init; } = Style.Colors(Color.BrightYellow, Color.Black);
+
+    /// <summary>The roles' former names (a theme written before 2026-10-28), each to its name now.</summary>
+    public static IReadOnlyDictionary<string, string> RenamedRoles { get; } = new Dictionary<string, string>(StringComparer.Ordinal)
+    {
+        ["Folder"] = nameof(Container),
+        ["File"] = nameof(Item),
+    };
 
     /// <summary>The highlight bar (ZTW's BAR).</summary>
     public Style Bar { get; init; } = Style.Colors(Color.Black, Color.BrightCyan);
@@ -119,9 +126,10 @@ public sealed record Theme
 
     /// <summary>The roles by name, for themes read as data.</summary>
     public static IReadOnlyList<string> Roles { get; } =
-        typeof(Theme).GetProperties().Where(p => p.PropertyType == typeof(Style)).Select(p => p.Name).ToList();
+        typeof(Theme).GetProperties().Where(p => p.PropertyType == typeof(Style) && p.GetIndexParameters().Length == 0).Select(p => p.Name).ToList();
 
     /// <summary>A role's style by name (see <see cref="Roles"/>).</summary>
+    [System.Runtime.CompilerServices.IndexerName("Role")] // Item is a role
     public Style this[string role] =>
         typeof(Theme).GetProperty(role) is { } property && property.PropertyType == typeof(Style)
             ? (Style)property.GetValue(this)!

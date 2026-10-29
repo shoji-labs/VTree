@@ -1151,6 +1151,9 @@ public sealed class SessionMode : IDisposable
             var free = o.Properties["Free"]?.Value is { } value and IConvertible ? $"{Convert.ToInt64(value, CultureInfo.InvariantCulture) / (1024L * 1024 * 1024):N0} GB free" : null;
             return new MenuItem($"{DriveLabel(d),-10} {d.Provider.Name,-12} {d.Root}", () => Log(d, DriveRoot(d)))
             {
+                // ZTW's Log takes the drive's letter: L then S logs S: at once, no Enter.
+                // Longer names (Env, HKCU) are reached by typing their first letter.
+                Key = d.Name.Length == 1 ? char.ToLowerInvariant(d.Name[0]) : null,
                 Detail = free,
                 Light = _drives.Any(l => l.Drive.Name == d.Name) ? _desktop.TaskBar.IdleLight : null,
             };
@@ -1206,6 +1209,13 @@ public sealed class SessionMode : IDisposable
         if (_options.LeaveKey is { } leave && e.Key == leave)
         {
             _ui.Exit();
+            e.Handled = true;
+            return;
+        }
+
+        if (e.Key == new KeyInput(KeyCode.Character, 'f', KeyModifiers.Alt) && !IsViewing)
+        {
+            _itemView.CycleFormat(); // Alt+F from the tree too, as in ZTW: the item list's display format
             e.Handled = true;
             return;
         }
@@ -2448,8 +2458,7 @@ public sealed class SessionMode : IDisposable
             items.Add(new MenuItem(theme.Name, () =>
             {
                 keep = themed;
-                _themeConfiguration.Remember(theme);
-                _status = $"theme: {theme.Name} (for this session; $PwrZTreeTheme = '{theme.Name}' in your profile keeps it)";
+                _status = Kept($"theme: {theme.Name}", () => _themeConfiguration.Remember(theme));
             }) { Detail = theme.Description });
         }
 
@@ -2459,8 +2468,7 @@ public sealed class SessionMode : IDisposable
             items.Add(new MenuItem(chrome == WindowChrome.MacOS ? "macOS windows" : "Windows windows", () =>
             {
                 keep = original with { Chrome = chrome };
-                _themeConfiguration.Remember(chrome);
-                _status = $"windows: {chrome} style ($PwrZTreeWindowStyle = '{chrome}' in your profile keeps it)";
+                _status = Kept($"windows: {chrome} style", () => _themeConfiguration.Remember(chrome));
             }) { Detail = chrome == WindowChrome.MacOS ? "lights on the left, the title centred" : "the title on the left, ─ □ × on the right" });
         }
 
@@ -2470,6 +2478,20 @@ public sealed class SessionMode : IDisposable
         menu.Closed += (s, e) => _ui.Post(() => SetTheme(keep)); // after the item ran, if one was chosen
         var at = _treeWindow.ScreenBounds;
         menu.Show(_screen, at.Row + 1, at.Column + 2);
+    }
+
+    // A choice kept in Settings.psd1: says where, or that it lasts only this
+    // session (no profile folder, or the file could not be written).
+    private static string Kept(string chosen, Func<string?> keep)
+    {
+        try
+        {
+            return keep() is { } path ? $"{chosen}, kept in {path}" : $"{chosen}, for this session (no profile folder to keep it in)";
+        }
+        catch (RuntimeException ex)
+        {
+            return $"{chosen}, for this session: it could not be kept ({ex.Message})";
+        }
     }
 
     // N's and A's items: Ctrl the tagged ones; in the file window the item;
