@@ -283,7 +283,7 @@ public sealed class ViewerView : Element
         var m = Model;
         var place = m.Mode is ViewMode.Hex or ViewMode.Dump
             ? $"Offset {m.Top.Offset:X}"
-            : m.TopLine is { } line ? $"Line {line:N0}"
+            : m.TopLine is { } line ? FormattableString.Invariant($"Line {line}") // digits alone, as in the gutter
             : m.CountPercent is { } counted ? $"Line … (counting, {counted}%)"
             : "Line …";
         var percent = m.Length == 0 ? 100 : m.PageEnd * 100 / m.Length;
