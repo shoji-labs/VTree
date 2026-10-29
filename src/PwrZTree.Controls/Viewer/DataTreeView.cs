@@ -49,7 +49,7 @@ public sealed class DataTreeView : Element
 
     /// <summary>The command line at the bottom.</summary>
     public CommandLine Commands => new("VIEW", ViewerCommands.With(this, CanSwitch
-        ? ["&Raw", "&Hex", "&Dump", "{←→} Collapse/Expand", "{+} Expand", "{*} All", "{-} Collapse", "&Quit"]
+        ? ["&Text", "&Hex", "&Dump", "{←→} Collapse/Expand", "{+} Expand", "{*} All", "{-} Collapse", "&Quit"]
         : ["{←→} Collapse/Expand", "{+} Expand", "{*} All", "{-} Collapse", "&Quit"]));
 
     private static string DefaultPlace(TreeNode node)
@@ -154,6 +154,9 @@ public sealed class DataTreeController
     /// <summary>Raised for <c>R</c> when the view can switch (<see cref="DataTreeView.CanSwitch"/>).</summary>
     public event EventHandler? SwitchRequested;
 
+    /// <summary>Raised for <c>T</c> when the view can switch: the file's text (the raw view in a text mode).</summary>
+    public event EventHandler? TextRequested;
+
     /// <summary>Raised for the raw viewer's mode letters (<c>A</c>, <c>W</c>, <c>H</c>, <c>D</c>): its view, in that mode.</summary>
     public event EventHandler<ViewModeEventArgs>? RawRequested;
 
@@ -168,6 +171,11 @@ public sealed class DataTreeController
         if (letter == 'q')
         {
             Closed?.Invoke(this, EventArgs.Empty);
+            e.Handled = true;
+        }
+        else if (View.CanSwitch && letter == 't')
+        {
+            TextRequested?.Invoke(this, EventArgs.Empty);
             e.Handled = true;
         }
         else if (View.CanSwitch && letter == 'r')

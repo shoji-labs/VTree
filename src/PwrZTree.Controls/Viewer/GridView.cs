@@ -145,7 +145,7 @@ public sealed class GridView : Element
 
     /// <summary>The command line at the bottom.</summary>
     public CommandLine Commands => new("VIEW", ViewerCommands.With(this, CanSwitch
-        ? ["&Raw", "&Hex", "&Dump", "{←↑→↓} Cell", "{Home End} Row", "{Ctrl+Home Ctrl+End} Sheet", "&Quit"]
+        ? ["&Text", "&Hex", "&Dump", "{←↑→↓} Cell", "{Home End} Row", "{Ctrl+Home Ctrl+End} Sheet", "&Quit"]
         : ["{←↑→↓} Cell", "{Home End} Row", "{Ctrl+Home Ctrl+End} Sheet", "&Quit"]));
 
     /// <summary>Moves the current cell (clamped to the rows read and the columns), and scrolls it into view.</summary>
@@ -411,6 +411,9 @@ public sealed class GridController
     /// <summary>Raised for <c>R</c> when the view can switch (<see cref="GridView.CanSwitch"/>).</summary>
     public event EventHandler? SwitchRequested;
 
+    /// <summary>Raised for <c>T</c> when the view can switch: the file's text (the raw view in a text mode).</summary>
+    public event EventHandler? TextRequested;
+
     /// <summary>Raised for the raw viewer's mode letters (<c>A</c>, <c>W</c>, <c>H</c>, <c>D</c>): its view, in that mode.</summary>
     public event EventHandler<ViewModeEventArgs>? RawRequested;
 
@@ -443,6 +446,9 @@ public sealed class GridController
                 break;
             case KeyCode.Character when !control && char.ToLowerInvariant(e.Key.Character) == 'q':
                 Closed?.Invoke(this, EventArgs.Empty);
+                break;
+            case KeyCode.Character when !control && char.ToLowerInvariant(e.Key.Character) == 't' && view.CanSwitch:
+                TextRequested?.Invoke(this, EventArgs.Empty);
                 break;
             case KeyCode.Character when !control && char.ToLowerInvariant(e.Key.Character) == 'r' && view.CanSwitch:
                 SwitchRequested?.Invoke(this, EventArgs.Empty);

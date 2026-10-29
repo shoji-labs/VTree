@@ -63,7 +63,7 @@ public sealed class ViewerView : Element
 {
     private static readonly string[] CommonCommands =
     [
-        "&Alpha", "&Dump", "&Hex", "&Wrap", "&Charset", "&Tab", "&Find", "&Back", "{/\\} Search", "{+-} Next", "&Goto", "{F3} Reload", "&Quit",
+        "&Alpha", "&Dump", "&Hex", "&Wrap", "&Line numbers", "&Charset", "&Tab", "&Find", "&Back", "{/\\} Search", "{+-} Next", "&Goto", "{F3} Reload", "&Quit",
     ];
 
     /// <summary>The command line at the bottom (with <c>Records</c> when the host can switch, <see cref="CanSwitch"/>).</summary>
@@ -101,23 +101,60 @@ public sealed class ViewerView : Element
     /// <summary>Rows of content (the rest is the status and command lines).</summary>
     public int ContentRows => Math.Max(1, Bounds.Height - (Bounds.Height >= 4 ? 2 : 1));
 
+    /// <summary>
+    /// Text shows each line's number in a gutter on the left (<c>L</c> toggles
+    /// it; user, 2026-10-28). Hex and Dump show offsets instead.
+    /// </summary>
+    public bool LineNumbers
+    {
+        get => _lineNumbers;
+        set
+        {
+            if (value != _lineNumbers)
+            {
+                _lineNumbers = value;
+                LineNumbersChanged?.Invoke(this, EventArgs.Empty);
+            }
+        }
+    }
+
+    private bool _lineNumbers;
+
+    /// <summary>Line numbers were turned on or off (a host keeps the choice for the next file).</summary>
+    public event EventHandler? LineNumbersChanged;
+
     /// <inheritdoc/>
     public override void Render(Canvas canvas)
     {
         canvas.Clear(Colors.Text);
         var rows = Math.Max(1, canvas.Height - (canvas.Height >= 4 ? 2 : 1));
-        _ = Model.ResizeAsync(rows, canvas.Width); // nothing when it has not changed
+        var text = Model.Mode is not (ViewMode.Hex or ViewMode.Dump);
+        var gutter = text && LineNumbers ? GutterWidth(rows, canvas.Width) : 0;
+        var content = gutter == 0 ? canvas : canvas.Sub(new Rect(0, gutter, canvas.Height, canvas.Width - gutter));
+        _ = Model.ResizeAsync(rows, content.Width); // nothing when it has not changed
         var page = Model.Page;
+        var number = Model.TopLine;
         for (var i = 0; i < Math.Min(rows, page.Count); i++)
         {
-            if (Model.Mode is ViewMode.Hex or ViewMode.Dump)
+            if (!text)
             {
                 DrawBytes(canvas, i, page[i]);
+                continue;
             }
-            else
+
+            var first = page[i].Position.Row == 0; // a wrapped line's first row
+            if (i > 0 && first)
             {
-                DrawText(canvas, i, page[i]);
+                number++;
             }
+
+            if (gutter > 0 && first && number is { } line)
+            {
+                var shown = line.ToString(CultureInfo.InvariantCulture); // digits alone: no separators in a gutter
+                canvas.Write(i, gutter - 1 - shown.Length, shown, Colors.Offset);
+            }
+
+            DrawText(content, i, page[i]);
         }
 
         if (page.Count == 0 && Model.Length == 0 && !Model.IsBusy)
@@ -152,6 +189,16 @@ public sealed class ViewerView : Element
         {
             DrawCommands(canvas, status + 1);
         }
+    }
+
+    // The gutter: room for the page's largest line number and a space (blank
+    // while the numbers are still being counted), never most of the width.
+    private int GutterWidth(int rows, int width)
+    {
+        const int least = 4, space = 1;
+        var last = (Model.TopLine ?? 1) + rows;
+        var digits = last.ToString(CultureInfo.InvariantCulture).Length;
+        return Math.Min(Math.Max(least, digits + space), width / 2);
     }
 
     private void DrawText(Canvas canvas, int row, ViewRow line)
@@ -329,7 +376,7 @@ public sealed class ViewerView : Element
 public enum ViewerCommand
 {
 #pragma warning disable CS1591 // The names are the documentation (spec §3.8).
-    Alpha, Wrap, Hex, Dump, Charset, TabWidth, CaseSensitivity,
+    Alpha, Wrap, Hex, Dump, Charset, TabWidth, CaseSensitivity, LineNumbers,
     GoTo, SearchFromStart, SearchFromEnd, SearchDown, SearchUp, NextHit, PreviousHit, RepeatSearch,
     PageDown, PageUp, Start, End, WideLeft, WideRight, FarLeft, FarRight, Reload, Quit, Switch,
 #pragma warning restore CS1591
@@ -391,6 +438,7 @@ public sealed class ViewerController
         [new KeyInput(KeyCode.Character, 'h')] = ViewerCommand.Hex,
         [new KeyInput(KeyCode.Character, 'd')] = ViewerCommand.Dump,
         [new KeyInput(KeyCode.Character, 'c')] = ViewerCommand.Charset,
+        [new KeyInput(KeyCode.Character, 'l')] = ViewerCommand.LineNumbers,
         [new KeyInput(KeyCode.Character, 't')] = ViewerCommand.TabWidth,
         [new KeyInput(KeyCode.Character, 'g')] = ViewerCommand.GoTo,
         [new KeyInput(KeyCode.Character, 'o')] = ViewerCommand.GoTo,
@@ -444,6 +492,9 @@ public sealed class ViewerController
     {
         switch (command)
         {
+            case ViewerCommand.LineNumbers:
+                View.LineNumbers = !View.LineNumbers;
+                break;
             case ViewerCommand.WideLeft:
                 Model.ScrollSideways(-20);
                 break;

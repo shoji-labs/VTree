@@ -30,6 +30,45 @@ public class ViewerTests
     private static string[] Texts(ViewerModel model) => model.Page.Select(r => r.Text).ToArray();
 
     [Fact]
+    public async Task Line_numbers_go_in_a_gutter_and_a_wrapped_line_is_numbered_once()
+    {
+        const int width = 20, rows = 3, viewRows = rows + 2; // the status and command lines below
+        const int longLine = 30;
+        using var model = await OpenAsync($"one\n{new string('x', longLine)}\nthree\n", rows, width);
+        await model.SetModeAsync(ViewMode.Wrap);
+        var screen = new Screen(viewRows, width, new UiThread());
+        screen.Add(new ViewerView(model) { Bounds = new Rect(0, 0, viewRows, width), LineNumbers = true });
+        var surface = new Surface(viewRows, width);
+
+        screen.Render(surface); // the page takes the width the gutter leaves
+        await SettleAsync(model);
+        screen.Render(surface);
+
+        Assert.StartsWith("  1 one", surface.RowText(0), StringComparison.Ordinal);
+        Assert.StartsWith("  2 xxx", surface.RowText(1), StringComparison.Ordinal);
+        Assert.StartsWith("    xxx", surface.RowText(2), StringComparison.Ordinal); // the same line, wrapped: no number
+    }
+
+    [Fact]
+    public async Task L_turns_line_numbers_on_and_off_and_says_so()
+    {
+        using var model = await OpenAsync(Lines(3));
+        var view = new ViewerView(model);
+        var controller = new ViewerController(view);
+        var changes = 0;
+        view.LineNumbersChanged += (s, e) => changes++;
+
+        controller.Execute(ViewerCommand.LineNumbers);
+        var on = view.LineNumbers;
+        controller.Execute(ViewerCommand.LineNumbers);
+
+        const int twice = 2;
+        Assert.True(on);
+        Assert.False(view.LineNumbers);
+        Assert.Equal(twice, changes);
+    }
+
+    [Fact]
     public async Task It_pages_through_lines_and_knows_the_line_number()
     {
         using var model = await OpenAsync(Lines(100));

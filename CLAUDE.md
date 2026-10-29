@@ -3906,6 +3906,17 @@ viewer (spec §3.8), on any provider and any size.
   - Quitting the editor, or F12 `k` or the red light (which close the
     edit's console), brings the viewer back, reading the file again.
   - Verified by the user in Windows Terminal.
+- **`&Text` and line numbers** (2026-10-28; user: "a view as &Text option
+  is missing", "the text viewer does not display line numbers (make this a
+  toggle option)", then "lines number do not have , comma"):
+  - In the tree and the grid, `&Text` (`T`; it replaced `&Raw` on the
+    line, `R` still switches) shows the file's text: the raw view, in
+    Alpha if it was left in Hex or Dump (`TextRequested`).
+  - In the text viewer, `L` toggles a gutter of line numbers (`ViewerView.LineNumbers`):
+    digits alone, as wide as the page's largest number, a wrapped line
+    numbered on its first row, blank while the lines are being counted;
+    none in Hex or Dump (they show offsets). The choice carries to the next
+    file. Verified by the user.
   - Not built: searching in the tree or the grid, sorting or filtering the
     grid.
 - (The user first called PwrSqlite's test `Test-IsSqlite`; PwrSqlite ships

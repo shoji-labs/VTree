@@ -82,6 +82,7 @@ public sealed class SessionMode : IDisposable
     private PaneSession? _editing;
     private Window? _editWindow;
     private Action? _endEdit; // ends an edit made in the viewer's place (its own console, or its program)
+    private bool _lineNumbers; // the text viewer shows line numbers (L), kept for the next file
     private DriveConsole? _current; // the console whose prompt is open, or was last
     private volatile bool _reading; // a console's prompt is reading (PSReadLine owns the cursor)
     private PromptInput? _promptInput;
@@ -1956,6 +1957,7 @@ public sealed class SessionMode : IDisposable
         var controller = new DataTreeController(view);
         controller.Closed += (s, e) => CloseViewer();
         controller.SwitchRequested += (s, e) => SwitchViewer();
+        controller.TextRequested += (s, e) => SwitchViewer(TextMode());
         controller.RawRequested += (s, e) => SwitchViewer(e.Mode);
         view.Tree.CursorMoved += (s, e) => ReadMore(view.Tree, source);
         return view;
@@ -1988,13 +1990,15 @@ public sealed class SessionMode : IDisposable
         var controller = new GridController(view);
         controller.Closed += (s, e) => CloseViewer();
         controller.SwitchRequested += (s, e) => SwitchViewer();
+        controller.TextRequested += (s, e) => SwitchViewer(TextMode());
         controller.RawRequested += (s, e) => SwitchViewer(e.Mode);
         return view;
     }
 
     private ViewerView NewViewer(ViewerModel model)
     {
-        var view = new ViewerView(model);
+        var view = new ViewerView(model) { LineNumbers = _lineNumbers }; // as the last file was shown
+        view.LineNumbersChanged += (s, e) => _lineNumbers = view.LineNumbers;
         var controller = new ViewerController(view)
         {
             History = () => PromptHistory.Recent(_session),
@@ -2010,6 +2014,10 @@ public sealed class SessionMode : IDisposable
         controller.SwitchRequested += (s, e) => SwitchViewer();
         return view;
     }
+
+    // T in a tree or grid: the file's text, the raw view in a text mode (Alpha
+    // if it was left in Hex or Dump, else as it was).
+    private ViewMode? TextMode() => _otherViewer is ViewerView { Model.Mode: ViewMode.Hex or ViewMode.Dump } ? ViewMode.Alpha : null;
 
     // R: the tree or grid and the raw view of the same file, each where it
     // was left; A, W, H, D in a tree or grid: the raw view in that mode.
