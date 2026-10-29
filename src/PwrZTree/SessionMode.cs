@@ -2,6 +2,7 @@ using System.Collections;
 using System.Globalization;
 using System.Management.Automation;
 using System.Management.Automation.Language;
+using PwrZTree.Hosting;
 using PwrZTree.Pty;
 using PwrZTree.Terminal;
 using PwrZTree.Widgets;
@@ -39,15 +40,14 @@ public sealed class SessionMode : IDisposable
 
     private readonly SessionState _session;
     private readonly SessionModeOptions _options;
+    private readonly Application _app; // the terminal, the UI thread, the input thread, frames
     private readonly Terminal.Terminal _term;
-    private readonly UiThread _ui = new();
+    private readonly UiThread _ui;
     private readonly TagSet _tags;
     // Smaller than this, the windows cannot be laid out: the screen says so instead.
-    private const int MinimumWidth = 40;
-    private const int MinimumHeight = 10;
+    private static readonly TerminalSize MinimumSize = new(40, 10);
 
-    private TerminalSize _size; // follows the console's window (FollowWindowSize)
-    private int _settleTicks; // after a resize: ticks of the same size before the screen is drawn once more
+    private TerminalSize _size; // follows the console's window (OnResized)
     private readonly Screen _screen;
     private readonly ProviderSpace _space = new();
     private readonly ProviderTreeSource _source;
@@ -69,22 +69,13 @@ public sealed class SessionMode : IDisposable
     private readonly Desktop _desktop;
     private readonly FolderPrompts _prompts;
     private readonly List<LoggedDrive> _drives = [];
-    private Surface _surface;
-    private readonly SurfaceRenderer _renderer;
     private readonly CancellationTokenSource _stop = new();
 
     private string _status;
     private bool _expanded;
     private LoggedDrive? _active;
 
-    // Session scopes the prompt gives back while it runs (closed LIFO, reopened after).
-    private IDisposable? _alternate;
-    private readonly IDisposable _frames; // the terminal held between frames: one write per frame
-    private IDisposable _hidden;
-    private IDisposable _mouse;
-    private bool _hiddenNewest; // the hidden cursor was opened after the mouse
-    private bool _cursorHidden = true; // no prompt shows the cursor
-    private ScrollRegion? _region;
+    private ScrollRegion? _region; // the reading console's (opened after the application's scopes, closed before them)
 
     // E's editor, and x's consoles.
     private PaneSession? _editing;
@@ -117,8 +108,6 @@ public sealed class SessionMode : IDisposable
     private string? _previewWanted; // the file under the cursor
     private DateTime _previewSince; // since when
     private string? _previewChecked; // the file whose viewer was looked up
-    private static readonly TimeSpan RepaintDelay = TimeSpan.FromMilliseconds(200);
-    private DateTime? _repaintAt; // a picture left the screen: everything is drawn again then (SurfaceRenderer.PictureRemoved)
 
     // F11, [ ], Alt+Left/Right: ZTW's bookmarks (spec §1.3.5), the session's
     // last 10 folders, newest first; _bookmarkAt is where [ and ] are in it.
@@ -170,8 +159,20 @@ public sealed class SessionMode : IDisposable
         }
 
         ITerminalInput input = _takeover is { } ownInput ? new StreamTerminalInput(ownInput.TerminalInput) : new ConsoleTerminalInput();
-        var (columns, rows) = _takeover?.TerminalSize ?? (Console.WindowWidth, Console.WindowHeight);
-        _term = new Terminal.Terminal(output, input, new TerminalSize(columns, rows));
+        _app = new Application(new ApplicationOptions
+        {
+            Name = "PwrZTree",
+            Output = output,
+            Input = input,
+            WindowSize = WindowSize, // when the process lives on its own consoles, the real one's size comes through the takeover
+            Mouse = MouseTracking.Drag, // the borders between windows are dragged with the mouse
+            MinimumSize = MinimumSize,
+        });
+        _term = _app.Terminal;
+        _ui = _app.Ui;
+        _screen = _app.Screen;
+        _size = _app.Size;
+        var (columns, rows) = (_size.Width, _size.Height);
         if (_takeover is { } takeover)
         {
             // From now on the process (and whatever it starts) is on a console
@@ -194,8 +195,6 @@ public sealed class SessionMode : IDisposable
         _tags = TagSet.Install(session, out var tagWarning);
         _tags.Changed += (s, e) => _ui.Post(() => { });
         _status = tagWarning ?? "";
-        _size = _term.Size;
-        _screen = new Screen(_size.Height, _size.Width, _ui);
         _source = new ProviderTreeSource(session, _space);
         _sections = new InfoSections(session)
         {
@@ -256,25 +255,27 @@ public sealed class SessionMode : IDisposable
 
         _screen.Navigate += OnNavigate;
         BindCommands();
-        _surface = new Surface(_size.Height, _size.Width);
-        _renderer = new SurfaceRenderer(_term);
         LoadTheme();
         _threadJobs = new ThreadJobs(_space);
         _indicator = new OperationIndicator(_term);
 
-        // One write to the real console per frame (user, 2026-10-25): every
-        // part that draws (the UI, panes, the indicator, the scroll region)
-        // records into the terminal, and DrawFrame sends it all at the end.
-        // Each batch of UI work ends with Idle, so with a frame.
-        _frames = _term.HoldFrames();
-        _alternate = _term.UseAlternateScreen();
-        _hidden = _term.HideCursor();
-        // Drag reporting: the borders between windows are dragged with the
-        // mouse. After the first prompt the hidden cursor is opened after the
-        // mouse, never the other way round: turning mouse reporting off and on
-        // while a button is held (the press that interrupted a prompt,
-        // starting a border drag) makes the terminal forget the drag.
-        _mouse = _term.EnableMouse(MouseTracking.Drag);
+        // Each batch of UI work ends with a frame (Application): the windows
+        // take what the models say, the layout follows, and a prompt that is
+        // reading keeps its cursor.
+        _app.InputHandler = HandleInputAsync;
+        _app.Rendering += (s, e) => ComposeFrame();
+        _app.Arranged += (s, e) => FollowArranged();
+        _app.Rendered += (s, e) => FollowRendered();
+        _app.PresentScope = PromptFrame;
+        _app.Resized += OnResized;
+        _app.Repainting += (s, e) => InterruptPromptForRepaint();
+        _app.Repainted += (s, e) => RelayoutPanes();
+    }
+
+    private TerminalSize WindowSize()
+    {
+        var (columns, rows) = _takeover?.TerminalSize ?? (Console.WindowWidth, Console.WindowHeight);
+        return new TerminalSize(columns, rows);
     }
 
     /// <summary>Whether the UI is running (the hotkey then leaves it).</summary>
@@ -351,30 +352,13 @@ public sealed class SessionMode : IDisposable
             drive.Live.Dispose();
         }
 
-        // Session scopes close in the order they were last opened, newest first.
+        // Session scopes close in the order they were last opened, newest
+        // first: the console's region, then the application's.
         _region?.Dispose();
-        if (!_cursorHidden)
-        {
-            _mouse.Dispose(); // the hidden cursor was given back to a prompt
-        }
-        else if (_hiddenNewest)
-        {
-            _hidden.Dispose();
-            _mouse.Dispose();
-        }
-        else
-        {
-            _mouse.Dispose();
-            _hidden.Dispose();
-        }
-
-        _alternate?.Dispose();
-        _alternate = null;
-        _frames.Dispose(); // the closing frames, in one write
         _stop.Cancel();
         _itemList.Dispose();
         _space.Dispose();
-        _term.Dispose();
+        _app.Dispose(); // the screen given back, the closing frames in one write
         _takeover?.Dispose(); // after the terminal's last frame: back on the real console
         _stop.Dispose();
         _readCancel?.Dispose();
@@ -388,58 +372,41 @@ public sealed class SessionMode : IDisposable
 
     private void Loop()
     {
-        // Synchronized output, so a frame (and a decoration's overflow and
-        // its repair) shows only when complete.
-        try
-        {
-            var caps = _term.DetectCapabilitiesAsync(TimeSpan.FromMilliseconds(500)).GetAwaiter().GetResult();
-            if (!caps.SynchronizedOutput)
-            {
-                Say("this terminal has no synchronized output: frames may tear");
-            }
-
-            _preview.Sixel = caps.Sixel; // else pictures are half blocks
-            _preview.CellPixels = caps.CellPixelSize ?? _preview.CellPixels;
-        }
-        catch (Exception ex) when (ex is TimeoutException or InvalidOperationException)
-        {
-            Say("terminal did not answer its capability queries");
-        }
-
         // The drive of $PWD, its root logged and the way down to $PWD.
         var location = _session.Path.CurrentLocation;
         var drive = location.Drive ?? throw new InvalidOperationException($"PwrZTree starts on a drive; '{location.Path}' has none.");
         var started = Log(drive, DriveRoot(drive), follow: false);
         _ui.Post(() => Guarded("Start", () => StartAsync(started, location.Path)));
 
-        _ui.Idle += (s, e) => DrawFrame();
-        using var spinner = new Timer(_ => _ui.Post(() =>
-        {
-            FollowWindowSize(); // rule 3: the size is polled (SSH forwards resizes; there is no portable event)
-        }), null, 120, 120); // the rings turn by their own timers (BusyRing)
         using var clock = new Timer(_ => _ui.Post(() => { }), null, 1000, 1000); // the clock in the taskbar
-        var reader = Task.Run(ReadInputAsync);
-        _ui.Post(() => { });
         try
         {
-            _ui.Run();
+            _app.Run(); // the size is polled there (rule 3), the rings turn by their own timers (BusyRing)
         }
         finally
         {
             _stop.Cancel();
-            try
-            {
-                reader.Wait(1000);
-            }
-            catch (AggregateException)
-            {
-                // The reader ends with the cancellation.
-            }
         }
     }
 
     private async Task StartAsync(LoggedDrive drive, string path)
     {
+        // What the terminal answered it can do (the application asked before
+        // anything ran): synchronized output, so a frame shows only when
+        // complete; Sixel, else pictures are half blocks.
+        var caps = _app.Capabilities;
+        if (!caps.Answered)
+        {
+            Say("terminal did not answer its capability queries");
+        }
+        else if (!caps.SynchronizedOutput)
+        {
+            Say("this terminal has no synchronized output: frames may tear");
+        }
+
+        _preview.Sixel = caps.Sixel;
+        _preview.CellPixels = caps.CellPixelSize ?? _preview.CellPixels;
+
         var model = drive.Model;
         if (_options.LogBranch)
         {
@@ -533,38 +500,9 @@ public sealed class SessionMode : IDisposable
     // The drive whose name is its root: "/" on Unix.
     private static bool IsRootNamed(PSDriveInfo drive) => drive.Name == drive.Root;
 
-    private async Task ReadInputAsync()
-    {
-        while (!_stop.IsCancellationRequested)
-        {
-            bool more;
-            try
-            {
-                more = await _term.WaitForInputAsync(_stop.Token);
-            }
-            catch (OperationCanceledException)
-            {
-                return;
-            }
-
-            if (!more)
-            {
-                // The terminal is gone (its window was closed): PwrZTree ends
-                // too, closing its consoles and their programs, instead of
-                // running on unseen.
-                _ui.Post(_ui.Exit);
-                return;
-            }
-
-            while (_term.TryReadInput(out var input))
-            {
-                await HandleInputAsync(input);
-            }
-        }
-    }
-
-    // Where each input goes, typed or played (PlayAsync): off the UI thread,
-    // since feeding a prompt and stopping a command cannot wait for it.
+    // Where each input goes, typed (the application's input thread) or played
+    // (PlayAsync): off the UI thread, since feeding a prompt and stopping a
+    // command cannot wait for it.
     private async Task HandleInputAsync(InputEvent input)
     {
         if (Environment.GetEnvironmentVariable("PWRZTREE_INPUT_LOG") is { } inputLog)
@@ -598,7 +536,7 @@ public sealed class SessionMode : IDisposable
             return;
         }
 
-        _ui.Post(() => _screen.Dispatch(input));
+        _app.Dispatch(input);
     }
 
     /// <summary>Why the last session's played keys stopped (<see cref="PlayScript"/>'s <c>expect</c>), or null.</summary>
@@ -794,7 +732,7 @@ public sealed class SessionMode : IDisposable
     // Whether the text is on screen: on a row of the last frame, or in what a
     // console's program drew lately (its pane is the program's, not the frame's).
     private bool ScreenShows(string text) =>
-        Enumerable.Range(0, _surface.Height).Any(row => _surface.RowText(row).Contains(text, StringComparison.Ordinal))
+        Enumerable.Range(0, _app.Frame.Height).Any(row => _app.Frame.RowText(row).Contains(text, StringComparison.Ordinal))
         || ConsolePanes().Any(pane => pane.RecentText().Contains(text, StringComparison.Ordinal));
 
     private IEnumerable<PaneSession> ConsolePanes() =>
@@ -2280,7 +2218,7 @@ public sealed class SessionMode : IDisposable
     {
         _screen.Theme = theme;
         _sections.Colors = TreeViewColors.From(theme);
-        _renderer.Invalidate(); // every cell's colour changes
+        _app.Invalidate(); // every cell's colour changes
     }
 
     // Alt+F6 (ZTW's colour toggle): the themes, each shown as the cursor
@@ -3710,7 +3648,7 @@ public sealed class SessionMode : IDisposable
             window.Parent?.Remove(window);
             _editWindow = null;
             _screen.Focus.Focus(_expanded ? _itemView : View);
-            _renderer.Invalidate();
+            _app.Invalidate();
             if (_itemList.Container is { } container)
             {
                 _ = _itemList.LoadAsync(container); // the file may have changed
@@ -3863,7 +3801,7 @@ public sealed class SessionMode : IDisposable
                 LeavePrompt();
             }
 
-            _renderer.Invalidate();
+            _app.Invalidate();
             if (dc.Exited)
             {
                 CloseConsole(dc);
@@ -4186,22 +4124,7 @@ public sealed class SessionMode : IDisposable
         _current = dc;
         _region?.Dispose(); // opened after the hidden cursor (a frame while a command ran): closed first
         _region = null;
-        if (_cursorHidden)
-        {
-            if (_hiddenNewest)
-            {
-                _hidden.Dispose(); // the mouse stays as it is
-            }
-            else
-            {
-                _mouse.Dispose();
-                _hidden.Dispose();
-                _mouse = _term.EnableMouse(MouseTracking.Drag);
-            }
-
-            _cursorHidden = false;
-        }
-
+        _app.CursorVisible = true; // the mouse stays on (Application keeps the scopes' order)
         _consoleHasScreen = true; // the command menu steps aside (DrawFrame)
         DrawFrame();
         Region();
@@ -4213,12 +4136,7 @@ public sealed class SessionMode : IDisposable
         _region?.Dispose();
         _region = null;
         _consoleHasScreen = false;
-        if (!_cursorHidden)
-        {
-            _hidden = _term.HideCursor(); // the mouse is not touched: a drag may have just begun
-            _hiddenNewest = true;
-            _cursorHidden = true;
-        }
+        _app.CursorVisible = false; // the mouse is not touched: a drag may have just begun
 
         // The keyboard goes back to the Directory window; the click that
         // interrupted the prompt (dispatched next) focuses what it hits.
@@ -4260,48 +4178,20 @@ public sealed class SessionMode : IDisposable
     }
 #pragma warning restore CA1031
 
-    // The console's window changed size: the terminal's model, the screen,
-    // the desktop and the surface take the new size, and the next frame is
-    // drawn whole (the terminal may have reflowed or cleared what was there).
-    // Panes follow their windows after that frame (FollowBounds), and the
-    // console's scroll region with them.
-    private void FollowWindowSize()
+    // The console's window changed size (the application polls it, rule 3):
+    // the desktop takes it too, and the whole screen is drawn again
+    // (Repainted: the panes follow their windows, and the console's scroll
+    // region with them).
+    private void OnResized(object? sender, TerminalSize now)
     {
-        // Session mode always runs in a console; when the process lives on its
-        // own, the real one's size comes through the takeover.
-        var (columns, rows) = _takeover?.TerminalSize ?? (Console.WindowWidth, Console.WindowHeight);
-        var now = new TerminalSize(columns, rows);
-        if (now == _size || now.Width <= 0 || now.Height <= 0)
-        {
-            // A resize comes in steps, and the terminal may still rearrange
-            // its screen after a frame: once the size has held for a few
-            // ticks, the whole screen is drawn once more.
-            if (_settleTicks > 0 && --_settleTicks == 0)
-            {
-                Repaint();
-            }
-
-            return;
-        }
-
-        _settleTicks = 3;
-
         _size = now;
-        _region?.Dispose(); // set again for the new size below, if a prompt is open
+        _region?.Dispose(); // set again for the new size once repainted, if a prompt is open
         _region = null;
-        _term.Resize(now);
-        _screen.Bounds = new Rect(0, 0, now.Height, now.Width);
         _desktop.Bounds = new Rect(0, 0, now.Height, now.Width);
-        _surface = new Surface(now.Height, now.Width);
-        Repaint();
-        Region();
     }
 
-    // The whole screen again: erased (the terminal reflowed the old one, and
-    // what the new frame leaves blank must not keep it), then every cell
-    // drawn, and every pane shown redrawn (their programs draw them, not the
-    // renderer: the transcript is replayed and a running program nudged).
-    private void Repaint()
+    // Before the whole screen is drawn again.
+    private void InterruptPromptForRepaint()
     {
         if (_reading && _current is { } reading && _promptInput is { } input && _readCancel is { IsCancellationRequested: false } cancel)
         {
@@ -4313,14 +4203,13 @@ public sealed class SessionMode : IDisposable
             cancel.Cancel();
             input.ReleaseInterruptedRead();
         }
+    }
 
-        using (var tx = _term.BeginWrite())
-        {
-            tx.EraseScreen();
-        }
-
-        _renderer.Invalidate();
-        DrawFrame();
+    // After the whole screen was drawn again: every pane shown is redrawn
+    // (their programs draw them, not the renderer: the transcript is
+    // replayed and a running program nudged), and the console's region set.
+    private void RelayoutPanes()
+    {
         foreach (var pane in AllConsoles().Select(c => c.Pane).Append(_editing))
         {
             if (pane is { Pane.IsEffectivelyVisible: true })
@@ -4436,36 +4325,14 @@ public sealed class SessionMode : IDisposable
         _ => _screen.Theme.Done,
     }, _screen.Theme.Frame);
 
-    private void DrawFrame()
-    {
-        try
-        {
-            ComposeFrame();
-        }
-        finally
-        {
-            _term.Flush(); // the frame, and whatever was drawn since the last one, in one write
-        }
-    }
+    // A frame now, rather than when the current work ends.
+    private void DrawFrame() => _app.DrawFrame();
 
+    // Before each frame's layout (Application.Rendering): the windows take
+    // what the models say now. Too small a window never gets here: the
+    // application says how big it must be.
     private void ComposeFrame()
     {
-        if (_repaintAt is { } due && DateTime.UtcNow >= due)
-        {
-            _repaintAt = null;
-            _renderer.Invalidate();
-        }
-
-        if (_size.Width < MinimumWidth || _size.Height < MinimumHeight)
-        {
-            // Too small to lay the windows out: say so, until it grows.
-            _surface.Clear();
-            var canvas = _surface.Canvas;
-            canvas.Write(0, 0, TextCells.Truncate($"PwrZTree needs {MinimumWidth}x{MinimumHeight} (now {_size.Width}x{_size.Height})", _size.Width), _screen.Theme.Value);
-            _renderer.Render(_surface);
-            return;
-        }
-
         var active = _active!;
         var current = _expanded ? _itemView.Current : null;
         var treeView = View;
@@ -4546,42 +4413,50 @@ public sealed class SessionMode : IDisposable
         // whose window moved or resized follows it there, its program resized
         // and redrawn: PaneSession on LayoutUpdated), and only then drawn.
         ArrangeTiles();
-        _screen.UpdateLayout();
-        _previewFeed.Follow(); // the pictures at the size the views now have
+    }
+
+    // After the layout (Application.Arranged): the pictures at the size the views now have.
+    private void FollowArranged()
+    {
+        _previewFeed.Follow();
         _viewFeed?.Follow();
-        _surface.Clear();
-        _screen.Render(_surface);
-        if (_reading && _promptInput is { } input)
+    }
+
+    // Around sending a frame (Application.PresentScope): while PSReadLine is
+    // reading on a console's thread it owns the cursor, so the frame waits for
+    // whatever it is drawing, then gives the cursor back where it left it.
+    private PromptCursorKept? PromptFrame() =>
+        _reading && _promptInput is { } input ? new PromptCursorKept(input.OutputLock, _term) : null;
+
+    private sealed class PromptCursorKept : IDisposable
+    {
+        private readonly object _lock;
+        private readonly Terminal.Terminal _term;
+        private readonly int _row;
+        private readonly int _column;
+
+        public PromptCursorKept(object outputLock, Terminal.Terminal term)
         {
-            // PSReadLine is reading on the console's thread and owns the
-            // cursor: the frame waits for whatever it is drawing, then gives
-            // the cursor back where it left it.
-            lock (input.OutputLock)
+            (_lock, _term) = (outputLock, term);
+            Monitor.Enter(_lock);
+            (_row, _column) = (Console.CursorTop - Console.WindowTop, Console.CursorLeft); // before the frame moves it
+        }
+
+        public void Dispose()
+        {
+            using (var tx = _term.BeginWrite())
             {
-                var (row, column) = (Console.CursorTop - Console.WindowTop, Console.CursorLeft);
-                _renderer.Render(_surface);
-                using (var tx = _term.BeginWrite())
-                {
-                    tx.MoveTo(row, column);
-                }
-
-                _term.Flush(); // while PSReadLine waits for the lock, not after it may draw again
+                tx.MoveTo(_row, _column);
             }
-        }
-        else
-        {
-            _renderer.Render(_surface);
-        }
 
-        // A picture left the screen: Windows Terminal was seen to show that
-        // frame only once more output came (the hex view after the picture
-        // stayed hidden until a key scrolled it), so everything is drawn
-        // again a moment later.
-        if (_renderer.PictureRemoved)
-        {
-            _repaintAt = DateTime.UtcNow + RepaintDelay;
+            _term.Flush(); // while PSReadLine waits for the lock, not after it may draw again
+            Monitor.Exit(_lock);
         }
+    }
 
+    // After a frame is sent (Application.Rendered).
+    private void FollowRendered()
+    {
         // A pane moved in the layout: the older prompt's scroll region follows it.
         if (_paneMoved)
         {

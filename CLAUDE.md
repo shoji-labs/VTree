@@ -1391,6 +1391,50 @@ drawing into a `Canvas`. Widgets never writes to the terminal: no
 loop, on `UiThread.Idle`). The dependency goes one way only, Widgets →
 Terminal, and tests enforce both directions.
 
+## The Application: a reusable host (built 2026-10-28)
+
+User: a console task manager is to come, "its own little C# app", so the
+console UI framework must stand apart from PwrZTree; "we need to setup a
+re-usable Application class". **`PwrZTree.Hosting`** (net8.0 + net10.0,
+Terminal + Widgets, no PowerShell) holds it, since Widgets never writes
+to the terminal.
+- **`Application`** owns the `Terminal`, the `UiThread` (the thread that
+  makes it and calls `Run`), the `Screen`, the surface and the renderer.
+  `Run` takes the screen (frames held, the alternate screen, the cursor
+  hidden, the mouse reported), asks the terminal what it can do
+  (`Capabilities`, before the input thread reads), starts the input thread,
+  polls the window's size (rule 3), and runs the UI until `Exit` or until the
+  terminal goes away. `Dispose` gives the screen back.
+- **A frame on idle:** `Rendering` (the elements take the models' state),
+  layout, `Arranged`, the screen drawn and only changed cells sent (around
+  `PresentScope`, for a lock shared with another writer), `Rendered`; then one
+  write. Too small a window (`MinimumSize`) says how big it must be. The
+  picture-removed repaint is the host's.
+- **Input:** `InputHandler` sees each event on the input thread (feeding a
+  prompt, stopping a command); otherwise, and for what it leaves,
+  `Dispatch` posts it to the screen.
+- **Resize:** `Resized` (the terminal, screen and surface have the new size),
+  then `Repaint` (`Repainting`, the screen erased and drawn whole,
+  `Repainted`), and once more when the size has held.
+- **`CursorVisible`** shows the cursor for a prompt without turning the mouse
+  off and on (the terminal forgets a held drag), keeping the session scopes
+  in order.
+- **No real console, no start** (user: "Application does not even start if it
+  does not have a real console"): with the process's console as its
+  terminal, a redirected output or input fails the constructor with the
+  reason (`MissingConsole`). Given streams (the takeover, tests) need none.
+- `ApplicationOptions.Name` defaults to the program's own (its entry
+  assembly, else its process), not a placeholder (user).
+- **`SessionMode` runs on it**: its own parts are the takeover's streams and
+  size, `HandleInputAsync`, `ComposeFrame` (Rendering), the pictures'
+  feeds (Arranged), a reading prompt's lock and cursor (`PromptFrame`), the
+  console's scroll region and panes (Resized, Repainted).
+- Tests: `tests/PwrZTree.Hosting.Tests` (a recorded output, typed input,
+  a settable window size).
+- Still in Widgets and to be split out before it is a framework of its own:
+  PwrZTree's own widgets (`PSItemListView`, `InfoPanel`, `CommandMenu`,
+  `PromptBar`, the viewer...), and the `PwrZTree.*` names.
+
 ## Text width: cells, not characters (2026-10-16)
 
 - **`TextCells.Width` / `Truncate`** (Terminal) measure and cut **plain
@@ -3982,6 +4026,8 @@ so `Set-Location .\app.db\Customers` works and `$PWD` follows the UI there.
 | `tests/PwrZTree.Terminal.Tests/` | xUnit tests: one per design rule, plus the architecture check (no escape sequences outside `Vt.cs`). |
 | `src/PwrZTree.Widgets/` | The UI component (net8.0 + net10.0): element tree, input dispatch, `LogicalFocus`, `UiThread`, views. No PowerShell, never writes to the terminal. |
 | `tests/PwrZTree.Widgets.Tests/` | xUnit tests for the element tree, routing, focus and the UI thread, plus the layering check. |
+| `src/PwrZTree.Hosting/` | The `Application` host (net8.0 + net10.0): terminal, UI thread, input thread, frames, resize. No PowerShell; PwrZTree's session mode and future console apps run on it. |
+| `tests/PwrZTree.Hosting.Tests/` | The host on a recorded output and typed input. |
 | `src/PwrZTree/` | The PowerShell module (net10.0, pwsh 7.6+): `PwrZTree.psd1`, provider-backed models (`ProviderTreeSource`), `$PWD` sync (`LocationSync`), later the session mode and cmdlet-running controllers. |
 | `tests/PwrZTree.Tests/` | Module tests against a real engine (`Microsoft.PowerShell.SDK`): FileSystem, PSDrives, Env:, Registry, `$PWD` and `LocationChangedAction`, thread-job operations and the live tree. |
 | `docs/spec/` | The functional spec, in our words. Source of truth for behaviour. |

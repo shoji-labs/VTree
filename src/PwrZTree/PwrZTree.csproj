@@ -39,6 +39,7 @@
   </ItemGroup>
 
   <ItemGroup>
+    <ProjectReference Include="..\PwrZTree.Hosting\PwrZTree.Hosting.csproj" />
     <ProjectReference Include="..\PwrZTree.Widgets\PwrZTree.Widgets.csproj" />
     <ProjectReference Include="..\PwrZTree.Terminal\PwrZTree.Terminal.csproj" />
     <ProjectReference Include="..\PwrZTree.Pty\PwrZTree.Pty.csproj" />
