@@ -20,6 +20,9 @@ public interface IGridSource
     /// <summary>Every row has been read (or reading stopped with an error).</summary>
     bool IsComplete { get; }
 
+    /// <summary>The reading of the rows: completes at their end, faults if it stopped on an error.</summary>
+    Task Reading { get; }
+
     /// <summary>What the source says of itself (rows read, a parse error), or null.</summary>
     string? Status { get; }
 
@@ -102,6 +105,11 @@ public sealed class GridView : Element
 
     /// <summary>The rows drawn.</summary>
     public IGridSource Source { get; }
+
+    /// <summary>The ring before "Reading…" while the columns are not known (it follows <see cref="IGridSource.Reading"/>).</summary>
+    public BusyRing Ring => _ring ??= new BusyRing(this);
+
+    private BusyRing? _ring;
 
     /// <summary>The line between columns.</summary>
     public string Separator { get; set; } = "│";
@@ -216,7 +224,15 @@ public sealed class GridView : Element
         Source.Demand(TopRow + pageRows + ReadAhead);
         if (columns.Count == 0)
         {
-            canvas.Write(0, 0, Source.IsComplete ? "(no columns)" : "Reading…", LineColors.Status);
+            if (Source.IsComplete)
+            {
+                canvas.Write(0, 0, "(no columns)", LineColors.Status);
+            }
+            else
+            {
+                Ring.Style = LineColors.Status;
+                Ring.DrawAt(canvas, 0, 0, Source.Reading, "Reading…");
+            }
         }
         else
         {

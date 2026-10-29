@@ -114,6 +114,13 @@ public sealed class TreeNode
 
     internal Task? LoadTask { get; set; }
 
+    /// <summary>
+    /// The source's read of this node's children while it is logged (it
+    /// faults when the read fails; the node then has its <see cref="Error"/>),
+    /// or null: what a view's <see cref="BusyRing"/> follows.
+    /// </summary>
+    public Task? Reading { get; internal set; }
+
     internal Task? PendingRefresh { get; set; }
 
     /// <summary>Whether this node is inside <paramref name="ancestor"/>'s subtree.</summary>
@@ -290,6 +297,7 @@ public sealed class TreeModel
         node.State = NodeState.Unlogged;
         node.IsCollapsed = false;
         node.Error = null;
+        node.Reading = null;
         Invalidate();
         Raise(node, TreeChange.Released);
     }
@@ -360,7 +368,9 @@ public sealed class TreeModel
         try
         {
             // No ConfigureAwait(false): the rest runs on the caller's (UI) context.
-            items = await _source.GetChildrenAsync(node.Item, cancellation.Token);
+            var reading = _source.GetChildrenAsync(node.Item, cancellation.Token);
+            node.Reading = reading;
+            items = await reading;
         }
         catch (OperationCanceledException) when (cancellation.IsCancellationRequested)
         {

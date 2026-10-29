@@ -32,6 +32,7 @@ public sealed class ImageFrames : IDisposable
     private volatile bool _stopped;
     private DateTime _shown = DateTime.MinValue;
     private int _closing;
+    private readonly TaskCompletionSource _first = new(TaskCreationOptions.RunContinuationsAsynchronously);
     private PictureFrame? _kept; // the last frame decoded: a still's, to make moved views from
     private PictureWindow? _pending; // the latest window asked for while a view is being made
     private bool _moving;
@@ -64,6 +65,13 @@ public sealed class ImageFrames : IDisposable
 
     /// <summary>The viewer wrote everything, or failed (<see cref="Error"/>); on the pipeline's thread.</summary>
     public event EventHandler? Completed;
+
+    /// <summary>
+    /// Reading up to the first picture: completes when it is made (or the
+    /// viewer ended without one), faults when the viewer failed first, is
+    /// cancelled when stopped first. What a <see cref="Widgets.BusyRing"/> follows.
+    /// </summary>
+    public Task FirstPicture => _first.Task;
 
     /// <summary>Why there are no more pictures, or null.</summary>
     public string? Error { get; private set; }
@@ -168,6 +176,8 @@ public sealed class ImageFrames : IDisposable
             LetKeptGo();
         }
 
+        _first.TrySetCanceled();
+
         if (HasEnded())
         {
             Close();
@@ -205,6 +215,7 @@ public sealed class ImageFrames : IDisposable
                 Count++;
                 _shown = DateTime.UtcNow;
                 Frame?.Invoke(this, picture);
+                _first.TrySetResult();
             }
         }
     }
@@ -285,6 +296,15 @@ public sealed class ImageFrames : IDisposable
         catch (Exception ex)
         {
             Error ??= ex is RuntimeException runtime ? runtime.ErrorRecord.Exception.Message : ex.Message;
+        }
+
+        if (Error is { } error && Count == 0)
+        {
+            _first.TrySetException(new InvalidOperationException(error));
+        }
+        else
+        {
+            _first.TrySetResult();
         }
 
         if (_stopped)

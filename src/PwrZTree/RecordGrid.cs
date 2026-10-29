@@ -35,6 +35,9 @@ public sealed class RecordGrid(RecordReader records) : IGridSource, IDisposable
     public bool IsComplete => Records.IsComplete;
 
     /// <inheritdoc/>
+    public Task Reading => Records.Reading;
+
+    /// <inheritdoc/>
     public string? Status => Records.Status;
 
     /// <inheritdoc/>

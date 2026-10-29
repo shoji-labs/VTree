@@ -122,7 +122,7 @@ public sealed record TreeGlyphs
 /// at the right edge: every line segment on the path from the root to a
 /// marked node is heavy (<c>┃ ┣ ┗ ━</c>), in the colour of the most severe
 /// mark beyond it; the node's own badge says what it is. A node being read
-/// has a dashed run (<c>├┄┄</c>).
+/// has a dashed run (<c>├┄┄</c>) and a turning <see cref="BusyRing"/> as its badge.
 /// </para>
 /// </remarks>
 public sealed class TreeView : Element
@@ -150,6 +150,11 @@ public sealed class TreeView : Element
 
     /// <summary>Stops following the model (a view that goes away while its model stays: the browse window's).</summary>
     public void Detach() => Model.Changed -= OnModelChanged;
+
+    /// <summary>The ring a node being read shows as its badge (it follows the node's <see cref="TreeNode.Reading"/>).</summary>
+    public BusyRing Ring => _ring ??= new BusyRing(this);
+
+    private BusyRing? _ring;
 
     /// <summary>The highlighted node (always a visible row).</summary>
     public TreeNode Cursor { get; private set; }
@@ -383,6 +388,13 @@ public sealed class TreeView : Element
         if (mark.Attention != Attention.None && canvas.Width > nameColumn)
         {
             canvas.Write(row, canvas.Width - 1, Badge(mark), Colors.For(mark.Attention));
+        }
+        else if (canvas.Width > nameColumn)
+        {
+            // Still being read (a big folder takes a while): a turning ring, with the dashed run.
+            Ring.Frames = Glyphs.Spinner;
+            Ring.Style = Colors.For(Attention.Busy);
+            Ring.DrawAt(canvas, row, canvas.Width - 1, node.Reading);
         }
     }
 

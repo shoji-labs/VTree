@@ -238,23 +238,15 @@ public sealed class FileListModel : IDisposable
         State = FileListState.Loading;
         Reading = (0, containers.Count);
         Error = null;
+        var read = ReadAllAsync(containers, load.Token);
+        Read = read;
         Changed?.Invoke(this, EventArgs.Empty);
         try
         {
-            var all = new List<FileEntry>();
-            foreach (var container in containers)
+            var all = await read;
+            if (load.IsCancellationRequested)
             {
-                all.AddRange(await _source.GetFilesAsync(container, load.Token));
-                if (load.IsCancellationRequested)
-                {
-                    return;
-                }
-
-                Reading = (Reading.Done + 1, containers.Count);
-                if (containers.Count > 1)
-                {
-                    Changed?.Invoke(this, EventArgs.Empty); // "Reading 3 of 40 folders"
-                }
+                return;
             }
 
             _unsorted = all;
@@ -273,6 +265,32 @@ public sealed class FileListModel : IDisposable
             Entries = [];
             Changed?.Invoke(this, EventArgs.Empty);
         }
+    }
+
+    /// <summary>
+    /// The read of what is listed while it is read (it faults when the read
+    /// fails, as <see cref="FileListState.Failed"/>), or null: what a view's
+    /// <see cref="BusyRing"/> follows.
+    /// </summary>
+    public Task? Read { get; private set; }
+
+    // Every container's items, one container after the other, counted in Reading.
+    private async Task<List<FileEntry>> ReadAllAsync(IReadOnlyList<string> containers, CancellationToken cancellationToken)
+    {
+        var all = new List<FileEntry>();
+        foreach (var container in containers)
+        {
+            // No ConfigureAwait(false): the count is the model's, changed on the caller's (UI) context.
+            all.AddRange(await _source.GetFilesAsync(container, cancellationToken));
+            cancellationToken.ThrowIfCancellationRequested();
+            Reading = (Reading.Done + 1, containers.Count);
+            if (containers.Count > 1)
+            {
+                Changed?.Invoke(this, EventArgs.Empty); // "Reading 3 of 40 folders"
+            }
+        }
+
+        return all;
     }
 
     /// <summary>Lists nothing.</summary>

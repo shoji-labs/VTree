@@ -774,6 +774,42 @@ Mockup (real oh-my-posh output per folder, tree and marks mocked):
 Open: whether "changed since you looked" clears when the cursor visits
 the node or after a time; how many columns the right-edge badge may grow
 to when two states matter (e.g. git `M` plus a running job).
+### BusyRing: work going on, tied to its action (built 2026-10-28)
+
+User: a big folder being read showed an indication "that is not
+animated, please animate the work with dots moving or a ring moving",
+"a re-usable control" the viewer may use too; "tied to an async action
+and only be active when that action is not completed"; "a timer control
+that dispatches in the ui thread"; "no external use of a clock"; and
+"visible when task is active and become invisible when task is completed
+or faulted".
+
+- **`BusyRing`** (Widgets) follows a `Task`: visible and turning only
+  while it runs, hidden once it completes, faults or is cancelled. A fault
+  is kept (`Error`) and raised (`Failed`, on the UI thread) for whoever
+  shows errors there; the ring itself only ever means "working". Braille
+  frames (`BusyRing.Ring`), `AsciiRing` for fonts without them.
+- **It turns by its own `UiTimer`** (Widgets: `Tick` posted through
+  `UiThread.Post`, so a frame is drawn after each), every 100 ms, and only
+  while an action it follows runs; the end of the action is posted too,
+  so the frame after it no longer shows the ring. No clock is passed in.
+- **Two uses:** an element (`Work`, `Text`; its screen's UI thread), or
+  drawn inline by a view that keeps one ring with itself as the owner
+  (`new BusyRing(view)`, `DrawAt(canvas, row, column, work, text)`); the
+  ring follows every action it is asked to draw.
+- **Where:** a tree node being read (`TreeNode.Reading`, the source's read;
+  the badge cell, with the dashed run); the file list's "Reading…"
+  (`FileListModel.Read`); the viewer's "Reading…", line count and long
+  scans (`ViewerModel.Reading`, `Counting`, `Work`); the grid's
+  "Reading…" (`IGridSource.Reading`, `RecordReader.Reading`); a picture's
+  "reading…" (`ImageFrames.FirstPicture`). Failures stay where they were
+  shown: the node's red name, the list's error line, the status lines.
+- Verified in Windows Terminal (output log): a folder of 30,001 folders,
+  the badge `⠋ ⠙ ⠹ ⠸` 100 ms apart, gone when the 30,018 rows came.
+- Not yet: the job spinner on the tree's busy marks still turns by the
+  session's `TreeView.Frame`; status-line messages ("reading N folders of
+  … to tag") have no ring.
+
 ## The information panel and ZTW's screen (built 2026-10-16)
 
 User: the panel was "all wrong"; match ZTreeWin's, use PowerShell's own

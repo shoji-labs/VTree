@@ -157,6 +157,8 @@ public class GridViewTests
 
         public bool IsComplete => true;
 
+        public Task Reading => Task.CompletedTask;
+
         public string? Status => null;
 
         public int Demanded { get; private set; }

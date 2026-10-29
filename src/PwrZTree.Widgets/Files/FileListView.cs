@@ -93,6 +93,11 @@ public sealed class FileListView : Element
     /// <summary>The display format.</summary>
     public FileListFormat Format { get; set; }
 
+    /// <summary>The ring before "Reading…" (it follows the model's <see cref="FileListModel.Read"/>).</summary>
+    public BusyRing Ring => _ring ??= new BusyRing(this);
+
+    private BusyRing? _ring;
+
     /// <summary>The highlighted item's index.</summary>
     public int Cursor { get; private set; }
 
@@ -233,7 +238,16 @@ public sealed class FileListView : Element
                 FileListState.None => ("Not logged", Colors.Message),
                 _ => ("No files", Colors.Message),
             };
-            canvas.Write(0, 1, TextCells.Truncate(text.ReplaceLineEndings(" "), canvas.Width - 1), style);
+            if (BusyRing.IsRunning(Model.Read))
+            {
+                Ring.Style = style;
+                Ring.DrawAt(canvas, 0, 1, Model.Read, text); // a big folder takes a while: the ring turns meanwhile
+            }
+            else
+            {
+                canvas.Write(0, 1, TextCells.Truncate(text.ReplaceLineEndings(" "), canvas.Width - 1), style);
+            }
+
             return;
         }
 

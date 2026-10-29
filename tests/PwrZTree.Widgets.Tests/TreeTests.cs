@@ -371,21 +371,26 @@ public class TreeViewTests
     }
 
     [Fact]
-    public async Task A_node_being_read_has_a_dashed_run()
+    public async Task A_node_being_read_has_a_dashed_run_and_a_turning_ring()
     {
         var source = new FakeTreeSource().Dir("Z:", "big", "small");
         var model = new TreeModel(source, FakeTreeSource.Item("Z:"));
         await model.LogAsync(model.Root);
         var gate = source.Gates["Z:/big"] = new TaskCompletionSource<bool>();
         var load = model.LogAsync(model.Root.Children[0]);
-        var view = new TreeView(model) { Bounds = new Rect(0, 0, 3, 20) };
+        var width = 20;
+        var view = new TreeView(model) { Bounds = new Rect(0, 0, 3, width) };
 
         var s = Draw(view);
         gate.SetResult(true);
         await load;
+        var read = Draw(view);
 
-        Assert.Equal("+├┄┄big", s.RowText(1).TrimEnd());   // still unlogged: ZTW's + marker, and dashes while reading
+        var badge = width - 1;
+        Assert.StartsWith("+├┄┄big ", s.RowText(1), StringComparison.Ordinal); // still unlogged: ZTW's + marker, and dashes while reading
+        Assert.Equal(TreeGlyphs.Default.Spinner[view.Ring.Frame], s.RowText(1)[badge..]); // the ring in the badge cell, following the read
         Assert.Equal("+└──small", s.RowText(2).TrimEnd());
+        Assert.Equal("├──big", read.RowText(1).Trim()); // read: no ring, no dashes
     }
 
     [Fact]

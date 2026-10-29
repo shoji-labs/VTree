@@ -41,6 +41,7 @@ public sealed class ImageFeed : IDisposable
         _file = viewer is not null && path is not null ? (viewer, path) : null;
         _view.Image = null;
         _view.Message = _file is null ? null : "reading…";
+        _view.Reading = null;
     }
 
     /// <summary>After layout: starts the pictures at the view's size, or again when it changed.</summary>
@@ -79,6 +80,7 @@ public sealed class ImageFeed : IDisposable
         _frames = frames;
         frames.Frame += (s, picture) => _ui.Post(() => Showed(frames, picture));
         frames.Completed += (s, e) => _ui.Post(() => Ended(frames));
+        _view.Reading = frames.FirstPicture; // the ring turns until the first picture comes
     }
 
     /// <summary>Stops the pictures.</summary>

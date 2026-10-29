@@ -26,6 +26,9 @@ public interface IGrowingByteSource : IByteSource
     /// <summary>Nothing more will come.</summary>
     bool IsComplete { get; }
 
+    /// <summary>The production: completes when nothing more will come, faults if it stopped on an error.</summary>
+    Task Reading { get; }
+
     /// <summary>What the producer is doing, or why it stopped, for the status line.</summary>
     string? Status { get; }
 }

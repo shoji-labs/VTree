@@ -27,6 +27,7 @@ public sealed class RecordReader : IDisposable
     private readonly Runspace _runspace;
     private readonly PSPowerShell _pipeline;
     private readonly TaskCompletionSource _closed = new(TaskCreationOptions.RunContinuationsAsynchronously);
+    private readonly TaskCompletionSource _reading = new(TaskCreationOptions.RunContinuationsAsynchronously);
     private TaskCompletionSource _grew = new(TaskCreationOptions.RunContinuationsAsynchronously);
     private int _demand = FirstDemand;
     private volatile bool _complete;
@@ -150,6 +151,9 @@ public sealed class RecordReader : IDisposable
     /// <summary>Completes when the pipeline has ended and the runspace is closed (after <see cref="Dispose"/>, or at the end).</summary>
     public Task Closed => _closed.Task;
 
+    /// <summary>The reading: completes when every record has been read (or reading was stopped), faults when it stopped on an error (<see cref="Error"/>).</summary>
+    public Task Reading => _reading.Task;
+
     /// <summary>Stops the pipeline and lets the runspace go.</summary>
     public void Dispose()
     {
@@ -231,6 +235,15 @@ public sealed class RecordReader : IDisposable
         finally
         {
             _complete = true;
+            if (_error is { } error)
+            {
+                _reading.TrySetException(new InvalidOperationException(error));
+            }
+            else
+            {
+                _reading.TrySetResult();
+            }
+
             bool disposed;
             lock (_gate)
             {

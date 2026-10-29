@@ -25,6 +25,14 @@ public sealed class ImageView : Element
     /// <summary>A line of text instead of a picture (still reading, or why there is none), or null.</summary>
     public string? Message { get; set; }
 
+    /// <summary>The reading of the picture, or null: while it runs, a <see cref="BusyRing"/> turns before the <see cref="Message"/>.</summary>
+    public Task? Reading { get; set; }
+
+    /// <summary>The ring before the message while the picture is read (it follows <see cref="Reading"/>).</summary>
+    public BusyRing Ring => _ring ??= new BusyRing(this);
+
+    private BusyRing? _ring;
+
     /// <summary>
     /// The full-screen viewer's: the file named on a status line, and the
     /// viewer's command line under it (Alpha, Dump, Hex, Wrap, the zoom, Quit),
@@ -194,8 +202,19 @@ public sealed class ImageView : Element
         {
             if (Message is { Length: > 0 } message)
             {
-                var text = TextCells.Truncate(message, canvas.Width);
-                canvas.Write(canvas.Height / 2, Math.Max(0, (canvas.Width - TextCells.Width(text)) / 2), text, Theme.Frame);
+                var reading = BusyRing.IsRunning(Reading);
+                var ring = reading ? 2 : 0; // the ring and a space before the text
+                var text = TextCells.Truncate(message, Math.Max(0, canvas.Width - ring));
+                var at = Math.Max(0, (canvas.Width - TextCells.Width(text) - ring) / 2);
+                if (reading)
+                {
+                    Ring.Style = Theme.Frame;
+                    Ring.DrawAt(canvas, canvas.Height / 2, at, Reading, text);
+                }
+                else
+                {
+                    canvas.Write(canvas.Height / 2, at, text, Theme.Frame);
+                }
             }
 
             return;

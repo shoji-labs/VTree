@@ -84,6 +84,11 @@ public sealed class ViewerView : Element
     /// <summary>The model drawn.</summary>
     public ViewerModel Model { get; }
 
+    /// <summary>The ring of what is still going on: reading, counting lines, a long scan.</summary>
+    public BusyRing Ring => _ring ??= new BusyRing(this);
+
+    private BusyRing? _ring;
+
     /// <summary>The prompt open on the status line, or null.</summary>
     public LineEditor? Editor { get; set; }
 
@@ -116,7 +121,15 @@ public sealed class ViewerView : Element
 
         if (page.Count == 0 && Model.Length == 0 && !Model.IsBusy)
         {
-            canvas.Write(0, 0, Model.IsGrowing ? "Reading…" : "(empty)", Colors.Status);
+            if (BusyRing.IsRunning(Model.Reading))
+            {
+                Ring.Style = Colors.Status;
+                Ring.DrawAt(canvas, 0, 0, Model.Reading, "Reading…");
+            }
+            else
+            {
+                canvas.Write(0, 0, "(empty)", Colors.Status);
+            }
         }
 
         if (canvas.Height < 2)
@@ -234,6 +247,12 @@ public sealed class ViewerView : Element
             _ => "UTF-8",
         };
         var column = canvas.Write(row, 0, place, Colors.Value);
+        if (BusyRing.IsRunning(m.Counting) && m.TopLine is null && m.Mode is not (ViewMode.Hex or ViewMode.Dump))
+        {
+            Ring.Style = Colors.Value;
+            column = Ring.DrawAt(canvas, row, column + 1, m.Counting); // still counting the lines
+        }
+
         column = canvas.Write(row, column, $"  {percent}%  of {m.Length:N0} bytes  ", Colors.Status);
         column = canvas.Write(row, column, encoding, Colors.Value);
         column = canvas.Write(row, column, "  ", Colors.Status);
@@ -263,9 +282,16 @@ public sealed class ViewerView : Element
             : (null, Colors.Status);
         if (said is not null)
         {
-            var room = canvas.Width - column - 2;
+            var ring = m.Activity is not null && BusyRing.IsRunning(m.Work) ? 2 : 0; // a scan turns a ring before what it says
+            var room = canvas.Width - column - 2 - ring;
             var shown = TextCells.Truncate(said, Math.Max(0, room));
-            canvas.Write(row, canvas.Width - TextCells.Width(shown), shown, style);
+            var at = canvas.Width - TextCells.Width(shown);
+            canvas.Write(row, at, shown, style);
+            if (ring > 0 && at - ring >= column)
+            {
+                Ring.Style = style;
+                Ring.DrawAt(canvas, row, at - ring, m.Work);
+            }
         }
     }
 

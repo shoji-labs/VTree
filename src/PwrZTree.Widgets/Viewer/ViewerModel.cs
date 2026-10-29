@@ -171,6 +171,15 @@ public sealed class ViewerModel : IDisposable
     /// <summary>An operation is running or waiting (Esc stops it rather than leaving).</summary>
     public bool IsBusy => !_last.IsCompleted;
 
+    /// <summary>The operation running or last run (a long scan says what it does in <see cref="Activity"/>): what a <see cref="BusyRing"/> follows.</summary>
+    public Task Work => _last;
+
+    /// <summary>The count of the top row's line number from the start, while it runs, or the last one.</summary>
+    public Task? Counting { get; private set; }
+
+    /// <summary>The growing source's production (<see cref="IGrowingByteSource.Reading"/>), or null for a source that does not grow.</summary>
+    public Task? Reading => (Source as IGrowingByteSource)?.Reading;
+
     /// <summary>The outcome of the last command, if it has something to say ("not found").</summary>
     public string? Message { get; private set; }
 
@@ -998,7 +1007,7 @@ public sealed class ViewerModel : IDisposable
         TopLine = null;
         var counting = _count = new CancellationTokenSource();
         _countPermille = 0;
-        _ = CountFromStartAsync(after, counting);
+        Counting = CountFromStartAsync(after, counting);
     }
 
     private async Task CountFromStartAsync(long target, CancellationTokenSource counting)
