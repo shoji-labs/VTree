@@ -3969,7 +3969,12 @@ Markdown and Mermaid come later).
   (`.csproj`, `.props`, `.targets`, `.slnx`... on the XML grammar), Gradle
   (`.gradle`, `Jenkinsfile`, on Groovy), PowerShell XML, and **C++** (user,
   2026-10-29: "I need C++"; the bundled `cpp` grammar for sources, headers
-  including `.h`, `.inl`/`.ipp`/`.tpp`, and modules `.ixx`/`.cppm`).
+  including `.h`, `.inl`/`.ipp`/`.tpp`, and modules `.ixx`/`.cppm`), and
+  **MIDL** (user, same day: "Microsoft idl files"; `.idl`, `.odl`, `.acf`).
+  No grammar ships for MIDL, so the module has its own,
+  `Configuration/midl.tmLanguage.json`: MIDL's keywords, declared type
+  names, COM/WinRT types and `[attributes]` (names, GUIDs, strings), and
+  inside braces the same again, over the bundled C++ grammar.
   Read again each time a file is viewed.
 - **A grammar is warmed up when read** (`SyntaxCatalog`, a line through
   it with no time limit): cold, C++'s first line ran past the 50 ms limit

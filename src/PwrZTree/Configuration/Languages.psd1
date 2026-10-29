@@ -37,6 +37,14 @@
             Extensions = '.cpp', '.cc', '.cxx', '.c++', '.cp', '.h', '.hpp', '.hh', '.hxx', '.h++', '.inl', '.ipp', '.tpp', '.tcc', '.ixx', '.cppm', '.ino'
         }
         @{
+            # Microsoft's interface definitions (MIDL 2.0 and 3.0, ODL, ACF):
+            # PwrZTree's own grammar next to this file, C++'s under MIDL's
+            # keywords and [attributes].
+            Name       = 'MIDL'
+            Grammar    = 'midl.tmLanguage.json'
+            Extensions = '.idl', '.odl', '.acf'
+        }
+        @{
             # PowerShell's format and type files are XML.
             Name       = 'PowerShell XML'
             Grammar    = 'xml'
