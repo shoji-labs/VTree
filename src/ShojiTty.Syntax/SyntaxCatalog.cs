@@ -30,6 +30,11 @@ public sealed class SyntaxCatalog
     private readonly Dictionary<string, IGrammar?> _grammars = new(StringComparer.OrdinalIgnoreCase);
     private readonly object _gate = new(); // net8.0 has no Lock
 
+    // A line that enters the rules most languages share (names, strings,
+    // numbers, comments, tags), so their expressions are compiled and
+    // the native library is loaded when the grammar is read, off the UI thread.
+    private const string WarmUp = "class Name { x = \"text\" + 'c' * 42; } // comment # comment <tag name=\"value\">";
+
     /// <summary>The bundled grammars, and <paramref name="associations"/> before them.</summary>
     public SyntaxCatalog(IEnumerable<SyntaxAssociation>? associations = null)
     {
@@ -89,6 +94,7 @@ public sealed class SyntaxCatalog
                 loaded = File.Exists(grammar)
                     ? _registry.LoadGrammarFromPathSync(grammar, 0, null)
                     : _options.GetScopeByLanguageId(grammar) is { Length: > 0 } scope ? _registry.LoadGrammar(scope) : null;
+                loaded?.TokenizeLine(WarmUp); // with no time limit: a cold grammar's first line ran past the colorizer's, and came back plain
                 _grammars[grammar] = loaded;
             }
 

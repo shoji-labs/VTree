@@ -30,6 +30,13 @@
             FileNames  = 'Jenkinsfile'
         }
         @{
+            # C++: sources, headers (a .h is taken as C++, which colours C too),
+            # modules (.ixx, .cppm) and the inline and template files headers include.
+            Name       = 'C++'
+            Grammar    = 'cpp'
+            Extensions = '.cpp', '.cc', '.cxx', '.c++', '.cp', '.h', '.hpp', '.hh', '.hxx', '.h++', '.inl', '.ipp', '.tpp', '.tcc', '.ixx', '.cppm', '.ino'
+        }
+        @{
             # PowerShell's format and type files are XML.
             Name       = 'PowerShell XML'
             Grammar    = 'xml'

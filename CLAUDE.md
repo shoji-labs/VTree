@@ -3967,8 +3967,13 @@ Markdown and Mermaid come later).
   `Grammar` (a bundled language id or a `.tmLanguage.json` next to the
   file), `Extensions`, `FileNames`. The module's level adds MSBuild
   (`.csproj`, `.props`, `.targets`, `.slnx`... on the XML grammar), Gradle
-  (`.gradle`, `Jenkinsfile`, on Groovy) and PowerShell XML. Read again each
-  time a file is viewed.
+  (`.gradle`, `Jenkinsfile`, on Groovy), PowerShell XML, and **C++** (user,
+  2026-10-29: "I need C++"; the bundled `cpp` grammar for sources, headers
+  including `.h`, `.inl`/`.ipp`/`.tpp`, and modules `.ixx`/`.cppm`).
+  Read again each time a file is viewed.
+- **A grammar is warmed up when read** (`SyntaxCatalog`, a line through
+  it with no time limit): cold, C++'s first line ran past the 50 ms limit
+  and came back half coloured. Found by `LanguageConfigurationTests`.
 - Verified in Windows Terminal: people.json in Text, keys, strings and
   numbers coloured, `JSON` on the status line. Not yet run on Linux or
   macOS (the native library). Not built: the background pass that

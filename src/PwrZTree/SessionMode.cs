@@ -2023,12 +2023,7 @@ public sealed class SessionMode : IDisposable
         try
         {
             NativeLibraries.Register(); // the grammars' regular expressions are Oniguruma's
-            return await Task.Run(() =>
-            {
-                var colorizer = syntax.Catalog.ForFile(name);
-                colorizer?.Colorize(name, null); // loads the native library here, where a failure is said, not in a frame
-                return colorizer;
-            });
+            return await Task.Run(() => syntax.Catalog.ForFile(name)); // reading a grammar loads the native library: a failure is said here, not in a frame
         }
         catch (Exception ex) when (ex is IOException or InvalidOperationException or DllNotFoundException or ArgumentException)
         {
