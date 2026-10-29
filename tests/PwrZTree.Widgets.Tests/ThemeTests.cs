@@ -15,20 +15,6 @@ public class ThemeTests
     private static Theme Blue => Theme.Ansi with { Name = "Blue", Container = Container, Bar = Bar, Background = Background };
 
     [Fact]
-    public void A_tree_takes_its_screens_theme_and_explicit_colours_still_win()
-    {
-        var screen = new Screen(Height, Width, new UiThread()) { Theme = Blue };
-        var tree = screen.Add(new TreeView(new TreeModel(new FakeTreeSource(), FakeTreeSource.Item("Z:"))) { Bounds = new Rect(0, 0, Height, Width) });
-
-        Assert.Equal(Container, tree.Colors.Normal);
-        Assert.Equal(Bar, tree.Colors.Highlight);
-        Assert.Equal(Theme.On(Theme.Ansi.Error, Container), tree.Colors.Error); // a mark on the folders' background
-
-        tree.Colors = TreeViewColors.Default;
-        Assert.Equal(TreeViewColors.Default, tree.Colors);
-    }
-
-    [Fact]
     public void Without_a_theme_elements_keep_the_built_in_colours_and_the_screen_is_not_cleared()
     {
         var screen = new Screen(Height, Width, new UiThread());

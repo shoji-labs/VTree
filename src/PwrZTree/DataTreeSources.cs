@@ -4,6 +4,7 @@ using System.Management.Automation;
 using System.Numerics;
 using System.Text;
 using System.Xml;
+using PwrZTree.Controls;
 using PwrZTree.Widgets;
 
 namespace PwrZTree;

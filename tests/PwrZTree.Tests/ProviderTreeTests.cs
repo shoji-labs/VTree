@@ -1,6 +1,7 @@
 using System.Management.Automation;
 using System.Management.Automation.Runspaces;
 using PwrZTree.Terminal;
+using PwrZTree.Controls;
 using PwrZTree.Widgets;
 
 namespace PwrZTree.Tests;

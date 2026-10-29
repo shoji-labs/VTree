@@ -97,26 +97,6 @@ public sealed class BusyRingTests
         Assert.True(ring.IsTurning); // following the running one
     }
 
-    [Fact]
-    public void A_status_line_turns_a_ring_before_its_message_only_while_its_read_runs()
-    {
-        var text = "reading 40 folders of Demo: to tag…";
-        var reading = new TaskCompletionSource();
-        var menu = new CommandMenu { Bounds = new Rect(0, 0, Rows, Columns * 3) };
-        var (screen, _) = OnScreen(menu);
-        var surface = new Surface(Rows, Columns * 3);
-
-        menu.Lines = [CommandLine.Message(text) with { Work = reading.Task }];
-        screen.Render(surface);
-        var running = surface.RowText(0);
-        reading.SetResult();
-        screen.Render(surface);
-        var done = surface.RowText(0);
-
-        Assert.StartsWith($"{BusyRing.Ring[menu.Ring.Frame % BusyRing.Ring.Count]} {text}", running, StringComparison.Ordinal);
-        Assert.StartsWith(text, done, StringComparison.Ordinal); // ended: the message alone
-    }
-
     private sealed class Blank : Element
     {
         public override void Render(Canvas canvas)

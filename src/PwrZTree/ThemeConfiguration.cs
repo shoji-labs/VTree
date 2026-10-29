@@ -2,6 +2,7 @@ using System.Collections;
 using System.Globalization;
 using System.Management.Automation;
 using PwrZTree.Terminal;
+using PwrZTree.Controls;
 using PwrZTree.Widgets;
 using static PwrZTree.ConfigurationFiles;
 

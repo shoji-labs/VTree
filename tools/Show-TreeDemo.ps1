@@ -1,6 +1,6 @@
 <#
 .SYNOPSIS
-    Interactive demo of the Widgets TreeView in the real terminal.
+    Interactive demo of the TreeView (PwrZTree.Controls) in the real terminal.
 
 .DESCRIPTION
     Hosts a Screen with a framed TreeView over a directory, the way the
@@ -16,17 +16,18 @@
 [CmdletBinding()]
 param(
     [string]$Path = (Get-Location).ProviderPath,
-    [string]$Bin = (Join-Path $PSScriptRoot '..\src\PwrZTree.Widgets\bin\Debug\net10.0')
+    [string]$Bin = (Join-Path $PSScriptRoot '..\src\PwrZTree.Controls\bin\Debug\net10.0')
 )
 
 $shadowDir = Join-Path ([IO.Path]::GetTempPath()) ("PwrZTree.Demo-" + [guid]::NewGuid().ToString('N'))
 New-Item -ItemType Directory $shadowDir | Out-Null
-Copy-Item (Join-Path $Bin 'PwrZTree.Terminal.dll'), (Join-Path $Bin 'PwrZTree.Widgets.dll') $shadowDir
+Copy-Item (Join-Path $Bin 'PwrZTree.Terminal.dll'), (Join-Path $Bin 'PwrZTree.Widgets.dll'), (Join-Path $Bin 'PwrZTree.Controls.dll') $shadowDir
 $terminalDll = Join-Path $shadowDir 'PwrZTree.Terminal.dll'
 $widgetsDll = Join-Path $shadowDir 'PwrZTree.Widgets.dll'
-Add-Type -Path $terminalDll, $widgetsDll
+$controlsDll = Join-Path $shadowDir 'PwrZTree.Controls.dll'
+Add-Type -Path $terminalDll, $widgetsDll, $controlsDll
 
-$references = $terminalDll, $widgetsDll, 'System.Runtime', 'System.Linq', 'System.Collections', 'System.Threading', 'System.Console'
+$references = $terminalDll, $widgetsDll, $controlsDll, 'System.Runtime', 'System.Linq', 'System.Collections', 'System.Threading', 'System.Console'
 Add-Type -ReferencedAssemblies $references -TypeDefinition @'
 using System;
 using System.Collections.Generic;
@@ -35,6 +36,7 @@ using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
 using PwrZTree.Terminal;
+using PwrZTree.Controls;
 using PwrZTree.Widgets;
 
 public sealed class DemoDirectorySource : ITreeSource

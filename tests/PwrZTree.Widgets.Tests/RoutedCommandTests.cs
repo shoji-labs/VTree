@@ -2,17 +2,13 @@ using PwrZTree.Terminal;
 
 namespace PwrZTree.Widgets.Tests;
 
-/// <summary>Commands: keys from the label's access key, routing to the nearest binding, the menu made from them.</summary>
+/// <summary>Commands: keys from the label's access key, routing to the nearest binding.</summary>
 public class RoutedCommandTests
 {
     private const string RenameLabel = "&Rename";
     private const string HelpLabel = "{F1} Help";
     private const string QuitLabel = "&Quit";
     private const string CopyLabel = "&Copy";
-    private const string TreeTitle = "TREE";
-    private const string CommandsTitle = "COMMANDS";
-    private const string BranchLabel = "&Branch";
-    private const string HelpOnlyLabel = "Hidden";
     private const char RenameLower = 'r';
     private const char RenameUpper = 'R';
 
@@ -114,41 +110,12 @@ public class RoutedCommandTests
     }
 
     [Fact]
-    public void The_menu_has_the_letters_by_key_over_two_lines_quit_last_and_the_keys_in_order()
+    public void A_label_is_split_into_its_keys_and_words()
     {
-        var quit = new RoutedCommand(QuitLabel) { Last = true };
-        var commands = new[]
-        {
-            new RoutedCommand(RenameLabel), quit, new RoutedCommand(CopyLabel), new RoutedCommand(BranchLabel),
-            new RoutedCommand(HelpLabel, null, new KeyInput(KeyCode.F1)), new RoutedCommand(HelpOnlyLabel, null, new KeyInput(KeyCode.F2)),
-        };
+        const string label = "cli&Pboard {F1} Help";
+        (string, bool)[] runs = [("cli", false), ("P", true), ("board ", false), ("F1", true), (" Help", false)];
 
-        var (letters, more, keys) = CommandLine.MenuOf(TreeTitle, commands);
-
-        Assert.Equal(TreeTitle, letters.Title);
-        Assert.Equal([BranchLabel, CopyLabel], letters.Commands);
-        Assert.Equal(CommandsTitle, more.Title);
-        Assert.Equal([RenameLabel, QuitLabel], more.Commands);
-        Assert.Equal([HelpLabel], keys.Commands);
-    }
-
-    [Fact]
-    public void The_key_line_has_enter_first_then_the_function_keys_in_order_then_the_rest()
-    {
-        const string sortLabel = "{Alt+S} Sort";
-        const string refreshLabel = "{F3} Refresh";
-        const string enterLabel = "{◄─┘} Items";
-        var commands = new[]
-        {
-            new RoutedCommand(sortLabel, null, new KeyInput(KeyCode.Character, 's', KeyModifiers.Alt)),
-            new RoutedCommand(refreshLabel, null, new KeyInput(KeyCode.F3)),
-            new RoutedCommand(HelpLabel, null, new KeyInput(KeyCode.F1)),
-            new RoutedCommand(enterLabel),
-        };
-
-        var (_, _, keys) = CommandLine.MenuOf(TreeTitle, commands);
-
-        Assert.Equal([enterLabel, HelpLabel, refreshLabel, sortLabel], keys.Commands);
+        Assert.Equal(runs, RoutedCommand.LabelRuns(label));
     }
 
     [Fact]

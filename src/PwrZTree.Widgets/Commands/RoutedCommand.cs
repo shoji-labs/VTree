@@ -1,3 +1,4 @@
+using System.Text;
 using PwrZTree.Terminal;
 
 namespace PwrZTree.Widgets;
@@ -48,7 +49,7 @@ public sealed class RoutedCommand
         _more = keys ?? [];
         var mark = label.IndexOf('&', StringComparison.Ordinal);
         AccessKey = mark >= 0 && mark + 1 < label.Length ? label[mark + 1] : null;
-        Text = string.Concat(CommandMenu.Parse(label).Select(run => run.Text)).Trim();
+        Text = string.Concat(LabelRuns(label).Select(run => run.Text)).Trim();
         Description = description ?? Text;
         Placement = AccessKey is not null ? CommandPlacement.Letters
             : label.StartsWith('{') ? CommandPlacement.Keys
@@ -125,6 +126,49 @@ public sealed class RoutedCommand
             + (key.Modifiers.HasFlag(KeyModifiers.Alt) ? "Alt+" : string.Empty)
             + (key.Modifiers.HasFlag(KeyModifiers.Shift) ? "Shift+" : string.Empty);
         return modifiers + name;
+    }
+
+    /// <summary>
+    /// A label split into runs, each marked key or not: <c>&amp;</c> marks the
+    /// next character (<c>&amp;Copy</c>), braces a longer key (<c>{F1} Help</c>).
+    /// </summary>
+    public static IReadOnlyList<(string Text, bool IsKey)> LabelRuns(string label)
+    {
+        ArgumentNullException.ThrowIfNull(label);
+        var runs = new List<(string, bool)>();
+        var plain = new StringBuilder();
+        void Flush()
+        {
+            if (plain.Length > 0)
+            {
+                runs.Add((plain.ToString(), false));
+                plain.Clear();
+            }
+        }
+
+        for (var i = 0; i < label.Length; i++)
+        {
+            var c = label[i];
+            if (c == '&' && i + 1 < label.Length)
+            {
+                Flush();
+                runs.Add((label[i + 1].ToString(), true));
+                i++;
+            }
+            else if (c == '{' && label.IndexOf('}', i + 1) is var close and > 0)
+            {
+                Flush();
+                runs.Add((label[(i + 1)..close], true));
+                i = close;
+            }
+            else
+            {
+                plain.Append(c);
+            }
+        }
+
+        Flush();
+        return runs;
     }
 
     /// <inheritdoc/>

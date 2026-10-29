@@ -45,7 +45,7 @@ public class WindowTests
         var directory = new SplitContainer(SplitOrientation.Rows);
         directory.Add(new Element(), fillRest);
         directory.Add(new Element(), fileRows);
-        var panel = new InfoPanel { Framed = false, Lines = [InfoLine.Text("FILE *"), InfoLine.Separator] };
+        var panel = new RuledPanel("FILE *");
         var upper = new SplitContainer(SplitOrientation.Columns);
         upper.Add(new Window(directory, "Directory"), fillRest);
         upper.Add(new Window(panel, "Info"), infoColumns);
@@ -371,7 +371,7 @@ public class WindowTests
         var screen = NewScreen(height, width);
         var root = new SplitContainer(SplitOrientation.Rows);
         root.Add(new Window(new Element { IsFocusable = true }, "Tree"), 0);
-        var footer = new CommandMenu { Lines = [CommandLine.Message("one"), CommandLine.Message("two")] };
+        var footer = new Element(); // takes the footer's rows
         var desktop = screen.Add(new Desktop(root) { Bounds = new Rect(0, 0, height, width), Footer = footer, FooterRows = footerRows, RightBorder = true });
         var surface = new Surface(height, width);
 
@@ -454,5 +454,16 @@ public class WindowTests
 
         Assert.Same(tree, closing);
         Assert.True(tree.IsVisible);
+    }
+
+    // A panel with a heading, then a rule across it (as a statistics panel has).
+    private sealed class RuledPanel(string heading) : Element
+    {
+        public override void Render(Canvas canvas)
+        {
+            const int headingRow = 0, ruleRow = 1, left = 0;
+            canvas.Write(headingRow, left, heading, default);
+            canvas.HorizontalRule(ruleRow, left, canvas.Width);
+        }
     }
 }

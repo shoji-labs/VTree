@@ -1,6 +1,7 @@
 using System.Management.Automation;
 using System.Text;
 using Microsoft.Win32.SafeHandles;
+using PwrZTree.Controls;
 using PwrZTree.Widgets;
 
 namespace PwrZTree;

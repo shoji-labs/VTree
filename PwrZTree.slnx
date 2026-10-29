@@ -1,5 +1,6 @@
 <Solution>
   <Folder Name="/src/">
+    <Project Path="src/PwrZTree.Controls/PwrZTree.Controls.csproj" />
     <Project Path="src/PwrZTree.Hosting/PwrZTree.Hosting.csproj" />
     <Project Path="src/PwrZTree.Pty/PwrZTree.Pty.csproj" />
     <Project Path="src/PwrZTree.Terminal/PwrZTree.Terminal.csproj" />
@@ -8,6 +9,7 @@
   </Folder>
   <Folder Name="/tests/">
     <Project Path="tests/PwrZTree.Tests/PwrZTree.Tests.csproj" />
+    <Project Path="tests/PwrZTree.Controls.Tests/PwrZTree.Controls.Tests.csproj" />
     <Project Path="tests/PwrZTree.Hosting.Tests/PwrZTree.Hosting.Tests.csproj" />
     <Project Path="tests/PwrZTree.Pty.Tests/PwrZTree.Pty.Tests.csproj" />
     <Project Path="tests/PwrZTree.Terminal.Tests/PwrZTree.Terminal.Tests.csproj" />

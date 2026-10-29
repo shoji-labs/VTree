@@ -24,9 +24,24 @@ public class LayeringTests
     }
 
     [Fact]
-    public void Widgets_never_writes_to_the_terminal()
+    public void Widgets_does_not_depend_on_pwrztrees_own_controls()
     {
+        const string controls = "PwrZTree.Controls";
+        var widgets = typeof(Screen).Assembly;
+        Assert.DoesNotContain(widgets.GetReferencedAssemblies(), a => a.Name == controls);
+
         var offenders = SourceLines("PwrZTree.Widgets")
+            .Where(l => l.Text.Contains(controls, StringComparison.Ordinal))
+            .ToList();
+        Assert.True(offenders.Count == 0, "Widgets is the framework; PwrZTree's controls build on it, never the other way:" + Environment.NewLine + string.Join(Environment.NewLine, offenders));
+    }
+
+    [Theory]
+    [InlineData("PwrZTree.Widgets")]
+    [InlineData("PwrZTree.Controls")]
+    public void Controls_never_write_to_the_terminal(string project)
+    {
+        var offenders = SourceLines(project)
             .Where(l => !l.Text.TrimStart().StartsWith("///", StringComparison.Ordinal))
             .Where(l => TerminalWriteApis.Any(api => l.Text.Contains(api, StringComparison.Ordinal)))
             .ToList();

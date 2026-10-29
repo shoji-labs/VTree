@@ -1431,9 +1431,27 @@ to the terminal.
   console's scroll region and panes (Resized, Repainted).
 - Tests: `tests/PwrZTree.Hosting.Tests` (a recorded output, typed input,
   a settable window size).
-- Still in Widgets and to be split out before it is a framework of its own:
-  PwrZTree's own widgets (`PSItemListView`, `InfoPanel`, `CommandMenu`,
-  `PromptBar`, the viewer...), and the `PwrZTree.*` names.
+- Still to do before it is a framework of its own: the `PwrZTree.*` names.
+
+## PwrZTree's controls: their own assembly (2026-10-28)
+
+User: "move PwrZTree's own widgets out of Widgets into another PwrZTree
+specific assembly". **`PwrZTree.Controls`** (net8.0 + net10.0, namespace
+`PwrZTree.Controls`, on Widgets and Terminal, no PowerShell) holds what is
+ZTreeWin's: the tree (`Tree/`: `TreeModel`, `TreeView`, `TreeController`,
+`TreeMarks`), the item list (`PSItems/`), `InfoPanel`, `CommandMenu`
+(`CommandLine`, `HeaderLine`), `PromptBar`, `ConfirmBar`, `HistoryWindow`,
+`BrowseWindow`, `MenuTreeWindow`, `WindowFrame`, `PathText`, the viewer
+(`Viewer/`) and `ImageView`. Where this file says one of these is "in
+Widgets", it is in Controls now.
+- **Widgets is the framework**: elements, the screen, input dispatch,
+  focus, navigation, `UiThread`, `UiTimer`, `RoutedCommand` (its label
+  parsing is `RoutedCommand.LabelRuns`), themes, windows, the taskbar,
+  `SplitContainer`, `ContextMenu`, `LineEditor`, `TerminalPane`,
+  `BusyRing`, `ProgressBar`.
+- `LayeringTests`: Widgets never depends on Controls; neither writes to
+  the terminal.
+- Tests: `tests/PwrZTree.Controls.Tests`.
 
 ## Text width: cells, not characters (2026-10-16)
 
@@ -4024,7 +4042,9 @@ so `Set-Location .\app.db\Customers` works and `$PWD` follows the UI there.
 | `src/PwrZTree.Pty/` | Portable pseudo console library (net8.0 + net10.0): ConPTY on Windows, `posix_openpt` + `posix_spawn` on Unix, no native binaries. Independent of PwrZTree and PowerShell. |
 | `tests/PwrZTree.Pty.Tests/` | Real programs on real pseudo consoles, on every CI platform. |
 | `tests/PwrZTree.Terminal.Tests/` | xUnit tests: one per design rule, plus the architecture check (no escape sequences outside `Vt.cs`). |
-| `src/PwrZTree.Widgets/` | The UI component (net8.0 + net10.0): element tree, input dispatch, `LogicalFocus`, `UiThread`, views. No PowerShell, never writes to the terminal. |
+| `src/PwrZTree.Widgets/` | The UI framework (net8.0 + net10.0): element tree, input dispatch, `LogicalFocus`, `UiThread`, commands, themes, windows, generic controls. No PowerShell, never writes to the terminal. |
+| `src/PwrZTree.Controls/` | PwrZTree's own controls on it (net8.0 + net10.0): ZTW's tree, item list, panel, menu, prompts, viewer. |
+| `tests/PwrZTree.Controls.Tests/` | Tests of those controls, drawn into a `Surface`. |
 | `tests/PwrZTree.Widgets.Tests/` | xUnit tests for the element tree, routing, focus and the UI thread, plus the layering check. |
 | `src/PwrZTree.Hosting/` | The `Application` host (net8.0 + net10.0): terminal, UI thread, input thread, frames, resize. No PowerShell; PwrZTree's session mode and future console apps run on it. |
 | `tests/PwrZTree.Hosting.Tests/` | The host on a recorded output and typed input. |
