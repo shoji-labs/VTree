@@ -103,8 +103,9 @@ terminal's indicator.
 
 ## After 1.0
 
-- [ ] Linux and macOS tested, also over SSH (in progress: entering at `/`,
-      the editor and building on import already work on Linux).
+- [x] Linux and macOS: verified by the user on both (2026-10-28). Over SSH,
+      and the automated tests on CI (not run since 2026-10-27: Actions
+      billing), still to confirm.
 - [ ] PowerShell Gallery publishing, and tagging 1.0.
 - [ ] Split screen (F8), compare, macros, mirror and graft.
 - [ ] Delete on other providers (registry, Env:), the Recycle Bin.

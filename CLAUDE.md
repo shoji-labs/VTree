@@ -4025,6 +4025,7 @@ reader:
 | Archives | **Moved to 1.1** (user, 2026-10-24: "move archives to 1.1"): the provider module below ships after 1.0. | 2026-10-24 |
 | Path to 1.0 | 1. session mode in the module (hotkey); 2. hide what does not work; 3. real copy/move/delete/rename/make dir with ZTW's prompts; 4. the viewer; 5. Linux over SSH and macOS; 6. Gallery publishing, tag 1.0. | 2026-10-24 |
 | Priorities for 1.0 (user, 2026-10-24) | **The viewer first** ("this is important, do it"). File operations with ZTW's prompts are **low priority** ("low-priority in context"). **1.0 is tested on Windows only**: Linux and macOS (step 5) come after it. **Gallery publishing is delayed.** | 2026-10-24 |
+| Platforms verified | **The user verified PwrZTree on macOS and Linux** (2026-10-28: "I have verified in Mac and Linux"), beyond the Windows of 1.0's plan. CI's runs on those platforms have not run since 2026-10-27 (Actions billing), so they are verified by hand, not by the suite. | 2026-10-28 |
 
 ### Archives (1.1)
 
