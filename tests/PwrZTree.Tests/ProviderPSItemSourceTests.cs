@@ -3,14 +3,14 @@ using PwrZTree.Widgets;
 
 namespace PwrZTree.Tests;
 
-/// <summary>The file window over PowerShell providers: leaf items, or a registry key's values.</summary>
-public sealed class ProviderFileSourceTests : IDisposable
+/// <summary>The item list over PowerShell providers: leaf items, or a registry key's values, a viewport at a time.</summary>
+public sealed class ProviderPSItemSourceTests : IDisposable
 {
     private readonly Engine _engine = new();
     private readonly ProviderSpace _space = new();
     private readonly string _dir = Directory.CreateTempSubdirectory("pwrztree-").FullName;
 
-    public ProviderFileSourceTests()
+    public ProviderPSItemSourceTests()
     {
         Directory.CreateDirectory(Path.Combine(_dir, "folder"));
         File.WriteAllText(Path.Combine(_dir, "b.log"), "12345");
@@ -25,14 +25,14 @@ public sealed class ProviderFileSourceTests : IDisposable
     }
 
     [Fact]
-    public Task Files_only_with_size_date_mode_and_drive_paths() => _engine.OnUiThreadAsync(async () =>
+    public Task Leaf_items_only_with_size_date_mode_and_drive_paths() => _engine.OnUiThreadAsync(async () =>
     {
-        var model = new FileListModel(new ProviderFileSource(_engine.Session, _space));
+        var model = new PSItemListModel(new ProviderPSItemSource(_engine.Session, _space));
 
         await model.LoadAsync(_dir);
 
-        Assert.Equal(FileListState.Loaded, model.State);
-        Assert.Equal(["a.txt", "b.log"], model.Entries.Select(e => e.Name));   // no folder
+        Assert.Equal(PSItemListState.Loaded, model.State);
+        Assert.Equal(["a.txt", "b.log"], model.Entries.Select(e => e.Name));   // no container
         var b = model.Entries[1];
         Assert.Equal(Path.Combine(_dir, "b.log"), b.Path);
         Assert.Equal(5, b.Length);
@@ -47,12 +47,33 @@ public sealed class ProviderFileSourceTests : IDisposable
     });
 
     [Fact]
+    public Task A_viewport_is_the_items_after_IndexStart_up_to_Size_on_any_provider() => _engine.OnUiThreadAsync(async () =>
+    {
+        var (count, indexStart, size) = (12, 4, 3);
+        var many = Directory.CreateDirectory(Path.Combine(_dir, "many")).FullName;
+        foreach (var i in Enumerable.Range(0, count))
+        {
+            File.WriteAllText(Path.Combine(many, $"item{i:d2}.txt"), string.Empty);
+        }
+
+        IPSItemSource source = new ProviderPSItemSource(_engine.Session, _space);
+        var all = await source.GetPSItemsAsync(many, CancellationToken.None);
+        var viewport = await source.GetPSItemsAsync(many, indexStart, size, CancellationToken.None);
+        var last = await source.GetPSItemsAsync(many, count - 1, size, CancellationToken.None);
+        var environment = await source.GetPSItemsAsync(@"Env:\", 0, size, CancellationToken.None);
+
+        Assert.Equal(all.Skip(indexStart).Take(size).Select(e => e.Name), viewport.Select(e => e.Name));
+        Assert.Single(last); // fewer than asked: the end
+        Assert.Equal(size, environment.Count); // the same query on another provider
+    });
+
+    [Fact]
     public Task Env_lists_its_variables_with_values() => _engine.OnUiThreadAsync(async () =>
     {
         Environment.SetEnvironmentVariable("PWRZTREE_TEST", "hello");
         try
         {
-            var model = new FileListModel(new ProviderFileSource(_engine.Session, _space));
+            var model = new PSItemListModel(new ProviderPSItemSource(_engine.Session, _space));
 
             await model.LoadAsync(@"Env:\");
 
@@ -81,7 +102,7 @@ public sealed class ProviderFileSourceTests : IDisposable
             @"Set-Item -Path HKCU:\Software\PwrZTreeTest -Value 'default'");
         try
         {
-            var model = new FileListModel(new ProviderFileSource(_engine.Session, _space));
+            var model = new PSItemListModel(new ProviderPSItemSource(_engine.Session, _space));
 
             await model.LoadAsync(@"HKCU:\Software\PwrZTreeTest");
 
@@ -99,11 +120,11 @@ public sealed class ProviderFileSourceTests : IDisposable
     [Fact]
     public Task A_missing_folder_fails_visibly() => _engine.OnUiThreadAsync(async () =>
     {
-        var model = new FileListModel(new ProviderFileSource(_engine.Session, _space));
+        var model = new PSItemListModel(new ProviderPSItemSource(_engine.Session, _space));
 
         await model.LoadAsync(Path.Combine(_dir, "gone"));
 
-        Assert.Equal(FileListState.Failed, model.State);
+        Assert.Equal(PSItemListState.Failed, model.State);
         Assert.NotNull(model.Error);
     });
 }

@@ -54,8 +54,8 @@ public sealed class SessionMode : IDisposable
     private readonly InfoSections _sections;
     private readonly ThemeConfiguration _themeConfiguration;
     private IReadOnlyList<Theme> _themes = [];
-    private readonly FileListModel _files;
-    private readonly FileListView _fileView;
+    private readonly PSItemListModel _itemList;
+    private readonly PSItemListView _itemView;
     // A click on Info activates it (focus scopes, as in WinUI). No frame of
     // its own: the window's title bar and the border beside it are its edges.
     private readonly InfoPanel _panel = new() { IsFocusable = true, Framed = false };
@@ -143,8 +143,8 @@ public sealed class SessionMode : IDisposable
     private readonly HostedConsole? _backstage;
 
     // F, Alt-S, B / S / G: what the file window lists.
-    private readonly ProviderFileSource _fileSource;
-    private FileSpec? _lastSpec; // Ctrl-F switches between it and everything
+    private readonly ProviderPSItemSource _itemSource;
+    private PSItemSpec? _lastSpec; // Ctrl-F switches between it and everything
 
     // The Jobs entry on the taskbar: the user's Get-Job, read once a second.
     private readonly HashSet<Guid> _acknowledged = [];
@@ -200,13 +200,13 @@ public sealed class SessionMode : IDisposable
         _themeConfiguration = new ThemeConfiguration(session);
 
         // The file window: the cursor folder's items, read through the provider.
-        _fileSource = new ProviderFileSource(session, _space);
-        _files = new FileListModel(_fileSource) { Tags = _tags };
-        _fileView = new FileListView(_files) { ShowCursor = false, Links = entry => ItemInfo.LinkFor(entry.Data) };
-        var fileController = new FileListController(_fileView);
-        _files.Changed += (s, e) =>
+        _itemSource = new ProviderPSItemSource(session, _space);
+        _itemList = new PSItemListModel(_itemSource) { Tags = _tags };
+        _itemView = new PSItemListView(_itemList) { ShowCursor = false, Links = entry => ItemInfo.LinkFor(entry.Data) };
+        var fileController = new PSItemListController(_itemView);
+        _itemList.Changed += (s, e) =>
         {
-            foreach (var entry in _files.Entries)
+            foreach (var entry in _itemList.Entries)
             {
                 _sections.Invalidate(entry.Path);
             }
@@ -219,7 +219,7 @@ public sealed class SessionMode : IDisposable
         // is a control inside the Directory window, as in ZTW.
         var directory = new SplitContainer(SplitOrientation.Rows);
         directory.Add(_treeSlot, 0);
-        directory.Add(_fileView, Math.Max(4, (_size.Height - 6) * 2 / 5));
+        directory.Add(_itemView, Math.Max(4, (_size.Height - 6) * 2 / 5));
         _treeWindow = new Window(directory, "Directory") { TaskTitle = "Directory" };
         var infoWindow = new Window(_panel, "Info") { TaskTitle = "Info" };
         _panel.Preview = _preview;
@@ -356,7 +356,7 @@ public sealed class SessionMode : IDisposable
         _alternate = null;
         _frames.Dispose(); // the closing frames, in one write
         _stop.Cancel();
-        _files.Dispose();
+        _itemList.Dispose();
         _space.Dispose();
         _term.Dispose();
         _takeover?.Dispose(); // after the terminal's last frame: back on the real console
@@ -434,11 +434,11 @@ public sealed class SessionMode : IDisposable
         await model.LogAsync(start); // the folder PwrZTree starts in is logged, as ZTW logs its own
         drive.View.MoveTo(start);
         Follow(drive); // $PWD follows the cursor from here on, not before (it would have gone to the root)
-        await _files.LoadAsync(start.Item.Path);
+        await _itemList.LoadAsync(start.Item.Path);
         var patterns = _options.Tag.Select(t => new WildcardPattern(t, WildcardOptions.IgnoreCase)).ToList();
         if (patterns.Count > 0)
         {
-            _files.SetTagged(_files.Entries.Where(f => patterns.Any(p => p.IsMatch(f.Name))), true);
+            _itemList.SetTagged(_itemList.Entries.Where(f => patterns.Any(p => p.IsMatch(f.Name))), true);
         }
 
         if (_options.CopyTaggedTo is { Length: > 0 } copyTo && _tags.Count > 0)
@@ -454,7 +454,7 @@ public sealed class SessionMode : IDisposable
 
         if (_options.View is { Length: > 0 } viewed)
         {
-            if (_files.Entries.FirstOrDefault(f => f.Name.Equals(viewed, PathComparison)) is { } entry)
+            if (_itemList.Entries.FirstOrDefault(f => f.Name.Equals(viewed, PathComparison)) is { } entry)
             {
                 await ViewAsync(entry);
                 if (_options.Search is { Length: > 0 } search && _viewer is ViewerView text)
@@ -661,7 +661,7 @@ public sealed class SessionMode : IDisposable
         {
             "footer" => _desktop.Footer is { IsVisible: true } footer ? footer.ScreenBounds : (Rect?)null,
             "taskbar" => _desktop.TaskBar.ScreenBounds,
-            "files" => _fileView.IsVisible ? _fileView.ScreenBounds : null,
+            "files" => _itemView.IsVisible ? _itemView.ScreenBounds : null,
             "tree" => View.IsVisible ? View.ScreenBounds : null,
             _ => DragTarget(name) is Window window ? window.ScreenBounds : null,
         };
@@ -700,10 +700,10 @@ public sealed class SessionMode : IDisposable
     // PlayScript's select: the file window's cursor to the item of that name.
     private bool SelectItem(string name)
     {
-        var index = _files.Entries.ToList().FindIndex(e => e.Name.Equals(name, PathComparison));
+        var index = _itemList.Entries.ToList().FindIndex(e => e.Name.Equals(name, PathComparison));
         if (index >= 0)
         {
-            _fileView.MoveTo(index);
+            _itemView.MoveTo(index);
         }
 
         return index >= 0;
@@ -753,7 +753,7 @@ public sealed class SessionMode : IDisposable
     {
         if (target.Equals("Files", StringComparison.OrdinalIgnoreCase))
         {
-            return _fileView;
+            return _itemView;
         }
 
         return _desktop.Windows.FirstOrDefault(w => w.IsVisible && (w.TaskTitle ?? w.Title).StartsWith(target, StringComparison.OrdinalIgnoreCase));
@@ -862,14 +862,14 @@ public sealed class SessionMode : IDisposable
         controller.Activated += (s, e) => Expand(true);
         treeView.CursorMoved += (s, e) =>
         {
-            FollowFiles(logged);
+            FollowItems(logged);
             logged.Live.Seen(treeView.Cursor);
         };
         model.Changed += (s, e) =>
         {
             if (e.Node == treeView.Cursor)
             {
-                FollowFiles(logged); // the cursor's folder was logged (Enter, +) or released (-)
+                FollowItems(logged); // the cursor's folder was logged (Enter, +) or released (-)
             }
         };
         logged.Live.Refreshed += (s, e) =>
@@ -880,7 +880,7 @@ public sealed class SessionMode : IDisposable
                 _sections.Invalidate(node);
                 if (node == treeView.Cursor)
                 {
-                    FollowFiles(logged, reread: true); // a job changed the folder shown
+                    FollowItems(logged, reread: true); // a job changed the folder shown
                 }
             }
         };
@@ -937,7 +937,7 @@ public sealed class SessionMode : IDisposable
         }
 
         _treeSlot.Add(drive.View, 0);
-        FollowFiles(drive);
+        FollowItems(drive);
         if (IsList(drive))
         {
             Expand(true); // its items, full height; no tree
@@ -965,19 +965,19 @@ public sealed class SessionMode : IDisposable
         }
 
         // ZTW's bookmarks: a folder is remembered on entering or leaving its Normal or Branch file window.
-        if (_active is not null && _files.Scope is FileScope.Folder or FileScope.Branch)
+        if (_active is not null && _itemList.Scope is PSItemScope.Container or PSItemScope.Branch)
         {
             Bookmark(View.Cursor.Item.Path);
         }
 
         _expanded = on;
         _treeSlot.IsVisible = !on; // the files take the whole Directory window
-        _fileView.ShowCursor = on;
-        _screen.Focus.Focus(on ? _fileView : View);
-        if (!on && _files.Scope != FileScope.Folder)
+        _itemView.ShowCursor = on;
+        _screen.Focus.Focus(on ? _itemView : View);
+        if (!on && _itemList.Scope != PSItemScope.Container)
         {
-            _files.Clear(); // back from Branch, Showall or Global: the folder again
-            FollowFiles(_active!);
+            _itemList.Clear(); // back from Branch, Showall or Global: the folder again
+            FollowItems(_active!);
         }
     }
 
@@ -987,9 +987,9 @@ public sealed class SessionMode : IDisposable
     // the active drive's cursor counts: another drive's cursor moving (a cd
     // in its console) or its live tree refreshing never takes the one list
     // (both did, and the list lost its folder). `reread`: the folder changed.
-    private void FollowFiles(LoggedDrive drive, bool reread = false)
+    private void FollowItems(LoggedDrive drive, bool reread = false)
     {
-        if (drive != _active || _files.Scope != FileScope.Folder)
+        if (drive != _active || _itemList.Scope != PSItemScope.Container)
         {
             return;
         }
@@ -997,17 +997,17 @@ public sealed class SessionMode : IDisposable
         var node = drive.View.Cursor;
         if (node.State == NodeState.Unlogged)
         {
-            if (_files.State != FileListState.None || _files.Container is not null)
+            if (_itemList.State != PSItemListState.None || _itemList.Container is not null)
             {
-                _files.Clear();
+                _itemList.Clear();
             }
 
             return;
         }
 
-        if (reread || _files.Container != node.Item.Path || _files.State == FileListState.None)
+        if (reread || _itemList.Container != node.Item.Path || _itemList.State == PSItemListState.None)
         {
-            _ = _files.LoadAsync(node.Item.Path);
+            _ = _itemList.LoadAsync(node.Item.Path);
         }
     }
 
@@ -1224,7 +1224,8 @@ public sealed class SessionMode : IDisposable
                 ChooseDrive();
                 break;
             case 't' or 'u' or 'T' or 'U' or ' ':
-                TagFolder(e.Key.Character);
+                var key = e.Key.Character;
+                Guarded("Tag", () => TagContainerAsync(key));
                 break;
             default:
                 return;
@@ -1236,25 +1237,41 @@ public sealed class SessionMode : IDisposable
     // In the tree, T / U / Space act on the folder's files, then move to the
     // next folder, so the key can be held down the tree (ZTW). Space flips:
     // tags them unless all are tagged already.
-    private void TagFolder(char key)
+    // The container's items are listed a window at a time: the rest are read
+    // first, then tagged, and only then does the cursor move on (moving
+    // lists the next container).
+    private async Task TagContainerAsync(char key)
     {
         var path = View.Cursor.Item.Path;
-        if (_files.State != FileListState.Loaded || _files.Container != path)
+        if (_itemList.State != PSItemListState.Loaded || _itemList.Container != path)
         {
-            if (_files.Read is { } read)
+            if (_itemList.Read is { } read)
             {
-                Reading("the folder's files are still being read", read);
+                _ = Reading("the container's items are still being read", read); // said, with its ring; nothing waits for it
             }
             else
             {
-                _status = "the folder's files are still being read";
+                _status = View.Cursor.State == NodeState.Unlogged
+                    ? "not logged: + or Enter logs it, then its items can be tagged"
+                    : "the container's items are still being read";
             }
 
             return;
         }
 
-        var tagIt = key == ' ' ? _files.TaggedCount < _files.Entries.Count : char.ToLowerInvariant(key) == 't';
-        _files.SetTagged(_files.Entries, tagIt);
+        if (!_itemList.IsComplete)
+        {
+            await Reading($"reading the rest of {View.Cursor.Item.Name} to tag…", _itemList.CompleteAsync());
+            if (_itemList.Container != path || View.Cursor.Item.Path != path)
+            {
+                return; // the cursor moved on meanwhile
+            }
+
+            _status = string.Empty;
+        }
+
+        var tagIt = key == ' ' ? _itemList.TaggedCount < _itemList.Entries.Count : char.ToLowerInvariant(key) == 't';
+        _itemList.SetTagged(_itemList.Entries, tagIt);
         View.MoveBy(1);
     }
 
@@ -1277,7 +1294,7 @@ public sealed class SessionMode : IDisposable
         }
         else if (e.Key == new KeyInput(KeyCode.Character, 'v') || e.Key == new KeyInput(KeyCode.Character, 'V'))
         {
-            if (_expanded && _fileView.Current is { } entry)
+            if (_expanded && _itemView.Current is { } entry)
             {
                 Guarded("View", () => ViewAsync(entry));
             }
@@ -1290,7 +1307,7 @@ public sealed class SessionMode : IDisposable
         }
         else if (e.Key == new KeyInput(KeyCode.Character, 'e') || e.Key == new KeyInput(KeyCode.Character, 'E'))
         {
-            if (_expanded && _fileView.Current is { } entry)
+            if (_expanded && _itemView.Current is { } entry)
             {
                 Guarded("Edit", () => EditAsync(entry));
             }
@@ -1304,7 +1321,7 @@ public sealed class SessionMode : IDisposable
         else if (e.Key == new KeyInput(KeyCode.Character, 'o') || e.Key == new KeyInput(KeyCode.Character, 'O'))
         {
             // The file under the cursor in the file window, else the tree's folder.
-            var (name, data) = _expanded && _fileView.Current is { } entry
+            var (name, data) = _expanded && _itemView.Current is { } entry
                 ? (entry.Name, entry.Data)
                 : (View.Cursor.Item.Name, View.Cursor.Item.Data);
             Guarded("Open", () => OpenAsync(name, data));
@@ -1345,7 +1362,7 @@ public sealed class SessionMode : IDisposable
         switch (command)
         {
             case Widgets.PaneCommand.Leave:
-                _screen.Focus.Focus(_expanded ? _fileView : View);
+                _screen.Focus.Focus(_expanded ? _itemView : View);
                 break;
             case Widgets.PaneCommand.Minimise:
                 _desktop.Minimise(window);
@@ -1590,7 +1607,7 @@ public sealed class SessionMode : IDisposable
     // table is a grid ("like Excel", the column names fixed in the top row).
     // The raw view (text, Hex, Dump) is always there: shown, or one key away
     // ("dont loose the other binary viewers"): R, or A W H D.
-    private async Task ViewAsync(FileEntry entry)
+    private async Task ViewAsync(PSItemEntry entry)
     {
         CloseViewer();
         var file = (entry.Data as PSObject)?.BaseObject as FileInfo;
@@ -1642,7 +1659,7 @@ public sealed class SessionMode : IDisposable
     }
 
     // The viewer's window, full screen, with the view shown and the other view of the item (for R).
-    private void ShowViewer(Element shown, FileEntry entry, ViewerView? other)
+    private void ShowViewer(Element shown, PSItemEntry entry, ViewerView? other)
     {
         var window = new Window(shown, entry.Path) { TaskTitle = "View " + entry.Name };
         _viewer = shown;
@@ -1662,7 +1679,7 @@ public sealed class SessionMode : IDisposable
     // 2026-10-27: "don't create a new option, just add the image as default
     // when viewing a file if a plug in exist"): the viewer's mode letters
     // (A W H D) show the file in that mode, as for any file.
-    private void ShowPictures(ViewerView raw, FileEntry entry, ViewerEntry viewer, FileInfo file)
+    private void ShowPictures(ViewerView raw, PSItemEntry entry, ViewerEntry viewer, FileInfo file)
     {
         var view = new ImageView { IsFocusable = true, Sixel = _preview.Sixel, CellPixels = _preview.CellPixels, Caption = file.Name };
         var controller = new ImageController(view);
@@ -1723,7 +1740,7 @@ public sealed class SessionMode : IDisposable
 
     // The file the file window's cursor is on, while it has the keyboard.
     private FileInfo? PreviewFile() =>
-        _fileView.IsFocusWithin && _fileView.Current is { Data: PSObject { BaseObject: FileInfo file } } ? file : null;
+        _itemView.IsFocusWithin && _itemView.Current is { Data: PSObject { BaseObject: FileInfo file } } ? file : null;
 
     private DataTreeView NewDataTree(IPagedTreeSource source, TreeItem root, Func<string?>? status)
     {
@@ -1902,7 +1919,7 @@ public sealed class SessionMode : IDisposable
         _viewWindow = null;
         _desktop.Forget(window);
         window.Parent?.Remove(window);
-        _screen.Focus.Focus(_expanded ? _fileView : View);
+        _screen.Focus.Focus(_expanded ? _itemView : View);
     }
 
     // E: edit with `ef`, in a console of the drive, as typed at its prompt.
@@ -1928,7 +1945,7 @@ public sealed class SessionMode : IDisposable
             }
             else if (_expanded)
             {
-                if (_fileView.Current is { } entry)
+                if (_itemView.Current is { } entry)
                 {
                     Guarded("Delete", () => DeleteItemAsync(entry.Path, entry.Name, entry.Data));
                 }
@@ -2046,7 +2063,7 @@ public sealed class SessionMode : IDisposable
             return true;
         }
 
-        var item = _expanded ? _fileView.Current : null;
+        var item = _expanded ? _itemView.Current : null;
         switch (letter)
         {
             case 'c' when item is not null:
@@ -2130,7 +2147,7 @@ public sealed class SessionMode : IDisposable
         if (key.Key == KeyCode.F3 && !control)
         {
             var oneLevel = (key.Modifiers & KeyModifiers.Shift) != 0;
-            Guarded("Refresh", () => RefreshAsync(inFiles: _screen.Focus.Focused == _fileView, oneLevel, relog: alt));
+            Guarded("Refresh", () => RefreshAsync(inFiles: _screen.Focus.Focused == _itemView, oneLevel, relog: alt));
             return true;
         }
 
@@ -2143,7 +2160,7 @@ public sealed class SessionMode : IDisposable
         switch (letter)
         {
             case 'f' when control:
-                var spec = _files.Spec.IsAll ? _lastSpec : FileSpec.All;
+                var spec = _itemList.Spec.IsAll ? _lastSpec : PSItemSpec.All;
                 if (spec is null)
                 {
                     _status = "Ctrl+F switches to the last filespec: there is none yet (F sets one)";
@@ -2153,29 +2170,29 @@ public sealed class SessionMode : IDisposable
                 SetSpec(spec);
                 return true;
             case 'f' when !alt:
-                Ask(new ItemPrompt("FILESPEC", _files.Spec.IsAll ? "everything" : _files.Spec.Text, "list:", line =>
+                Ask(new ItemPrompt("FILESPEC", _itemList.Spec.IsAll ? "everything" : _itemList.Spec.Text, "list:", line =>
                 {
-                    SetSpec(line.Length == 0 ? FileSpec.All : FileSpec.Parse(line)); // empty: everything again (ZTW)
+                    SetSpec(line.Length == 0 ? PSItemSpec.All : PSItemSpec.Parse(line)); // empty: everything again (ZTW)
                     return Task.CompletedTask;
                 })
                 {
-                    Initial = _files.Spec.IsAll ? string.Empty : _files.Spec.Text,
+                    Initial = _itemList.Spec.IsAll ? string.Empty : _itemList.Spec.Text,
                     AcceptEmpty = true,
-                    List = ZtwHistory.FileSpec,
+                    List = ZtwHistory.PSItemSpec,
                 });
                 return true;
             case 's' when alt:
                 ShowSortMenu();
                 return true;
             case 'b' or 's' or 'g' when !alt:
-                var scope = letter == 'b' ? FileScope.Branch : letter == 's' ? FileScope.Showall : FileScope.Global;
+                var scope = letter == 'b' ? PSItemScope.Branch : letter == 's' ? PSItemScope.Showall : PSItemScope.Global;
                 Guarded(scope.ToString(), () => ListScopeAsync(scope, tagsOnly: control));
                 return true;
             case 't' or 'u' when control && !_expanded:
                 Guarded("Tag", () => TagContainersAsync(LoggedBelow(_active!.Model.Root), letter == 't' ? TagAction.Tag : TagAction.Untag, "the drive"));
                 return true;
             case 'i' when !control && !_expanded:
-                _files.InvertTags(_files.Entries); // the folder's listed items, then the next folder (as T and U)
+                _itemList.InvertTags(_itemList.Entries); // the folder's listed items, then the next folder (as T and U)
                 View.MoveBy(1);
                 return true;
             default:
@@ -2184,37 +2201,37 @@ public sealed class SessionMode : IDisposable
     }
 
     // F: the items that pass `spec` are listed; Total, Matching and Tagged in the panel.
-    private void SetSpec(FileSpec spec)
+    private void SetSpec(PSItemSpec spec)
     {
         if (!spec.IsAll)
         {
             _lastSpec = spec;
         }
 
-        _files.SetSpec(spec);
-        _sections.FileSpec = spec.IsAll ? "*" : spec.Text;
-        _status = spec.IsAll ? "listing every item" : $"listing {_files.Entries.Count:N0} of {_files.TotalCount:N0} items: {spec.Text}";
+        _itemList.SetSpec(spec);
+        _sections.PSItemSpec = spec.IsAll ? "*" : spec.Text;
+        _status = spec.IsAll ? "listing every item" : $"listing {_itemList.Entries.Count:N0} of {_itemList.TotalCount:N0} items: {spec.Text}";
     }
 
     // Alt-S: ZTW's sort letters, then the direction.
     private void ShowSortMenu()
     {
-        (char Key, FileSort Sort, string Label)[] sorts =
+        (char Key, PSItemSort Sort, string Label)[] sorts =
         [
-            ('n', FileSort.Name, "Name, then extension"), ('e', FileSort.Extension, "Extension, then name"),
-            ('d', FileSort.Date, "Date and time"), ('t', FileSort.Time, "Time of day"),
-            ('s', FileSort.Size, "Size"), ('l', FileSort.Length, "Length of the name"),
-            ('a', FileSort.Alpha, "Alpha: leading digits and punctuation skipped"), ('m', FileSort.Number, "nuMber: digits as numbers"),
-            ('v', FileSort.Value, "Value: the number in the name"), ('u', FileSort.Unsorted, "Unsorted: the provider's order"),
+            ('n', PSItemSort.Name, "Name, then extension"), ('e', PSItemSort.Extension, "Extension, then name"),
+            ('d', PSItemSort.Date, "Date and time"), ('t', PSItemSort.Time, "Time of day"),
+            ('s', PSItemSort.Size, "Size"), ('l', PSItemSort.Length, "Length of the name"),
+            ('a', PSItemSort.Alpha, "Alpha: leading digits and punctuation skipped"), ('m', PSItemSort.Number, "nuMber: digits as numbers"),
+            ('v', PSItemSort.Value, "Value: the number in the name"), ('u', PSItemSort.Unsorted, "Unsorted: the provider's order"),
         ];
-        var items = sorts.Select(s => new MenuItem(s.Label, () => _files.SetSort(s.Sort, _files.Descending))
+        var items = sorts.Select(s => new MenuItem(s.Label, () => _itemList.SetSort(s.Sort, _itemList.Descending))
         {
             Key = s.Key,
-            Detail = s.Sort == _files.Sort ? "current" : null, // the menu shows each item's key itself
+            Detail = s.Sort == _itemList.Sort ? "current" : null, // the menu shows each item's key itself
         }).ToList();
         items.Add(MenuItem.Separator);
-        items.Add(new MenuItem(_files.Descending ? "Ascending order" : "Descending order", () => _files.SetSort(_files.Sort, !_files.Descending)) { Key = 'o' });
-        var at = _fileView.ScreenBounds;
+        items.Add(new MenuItem(_itemList.Descending ? "Ascending order" : "Descending order", () => _itemList.SetSort(_itemList.Sort, !_itemList.Descending)) { Key = 'o' });
+        var at = _itemView.ScreenBounds;
         new ContextMenu(items).Show(_screen, Math.Max(0, at.Row), at.Column + 2);
     }
 
@@ -2231,19 +2248,19 @@ public sealed class SessionMode : IDisposable
     // B, S, G: the items of every logged container of the branch, the drive,
     // or every logged drive, in the expanded file window; Esc goes back to
     // the folder. Ctrl-: only the tagged ones (ZTW's Tags-Only).
-    private async Task ListScopeAsync(FileScope scope, bool tagsOnly)
+    private async Task ListScopeAsync(PSItemScope scope, bool tagsOnly)
     {
         var containers = scope switch
         {
-            FileScope.Branch => LoggedBelow(View.Cursor),
-            FileScope.Showall => LoggedBelow(_active!.Model.Root),
+            PSItemScope.Branch => LoggedBelow(View.Cursor),
+            PSItemScope.Showall => LoggedBelow(_active!.Model.Root),
             _ => _drives.SelectMany(d => LoggedBelow(d.Model.Root)).ToList(),
         };
         Expand(true);
         var label = scope.ToString().ToUpperInvariant();
-        await Reading($"{label}: reading {containers.Count:N0} logged folder{(containers.Count == 1 ? "" : "s")}…", _files.LoadAsync(containers, scope, tagsOnly));
-        _status = tagsOnly && _files.Entries.Count == 0 ? $"{label}: no tagged items match {_files.Spec.Text}"
-            : $"{label}: {_files.Entries.Count:N0} items in {containers.Count:N0} folders{(tagsOnly ? ", tagged only" : "")}";
+        await Reading($"{label}: reading {containers.Count:N0} logged folder{(containers.Count == 1 ? "" : "s")}…", _itemList.LoadAsync(containers, scope, tagsOnly));
+        _status = tagsOnly && _itemList.Entries.Count == 0 ? $"{label}: no tagged items match {_itemList.Spec.Text}"
+            : $"{label}: {_itemList.Entries.Count:N0} items in {containers.Count:N0} folders{(tagsOnly ? ", tagged only" : "")}";
     }
 
     // F3 (spec LOG-05): read again what is shown, without waiting for the
@@ -2253,15 +2270,15 @@ public sealed class SessionMode : IDisposable
     // listed. Alt-F3 is ZTW's re-log: the current folder's tags go too.
     private async Task RefreshAsync(bool inFiles, bool oneLevel, bool relog)
     {
-        if (relog && _files.State == FileListState.Loaded)
+        if (relog && _itemList.State == PSItemListState.Loaded)
         {
-            _files.SetTagged(_files.Entries, false); // ZTW: a re-logged folder's tags are lost
+            _itemList.SetTagged(_itemList.Entries, false); // ZTW: a re-logged folder's tags are lost
         }
 
         if (inFiles)
         {
-            await _files.ReloadAsync();
-            _status = $"{(relog ? "re-logged" : "refreshed")}: {_files.Entries.Count:N0} items";
+            await _itemList.ReloadAsync();
+            _status = $"{(relog ? "re-logged" : "refreshed")}: {_itemList.Entries.Count:N0} items";
             return;
         }
 
@@ -2286,9 +2303,9 @@ public sealed class SessionMode : IDisposable
         Collect(node);
         async Task ReadAgainAsync()
         {
-            var files = _files.Scope != FileScope.Folder ? _files.ReloadAsync()
+            var files = _itemList.Scope != PSItemScope.Container ? _itemList.ReloadAsync()
                 : node.State == NodeState.Unlogged ? Task.CompletedTask // not logged: no items listed (ZTW)
-                : _files.LoadAsync(node.Item.Path);
+                : _itemList.LoadAsync(node.Item.Path);
             foreach (var each in nodes)
             {
                 await model.RefreshAsync(each); // one after the other: the global space reads one at a time anyway
@@ -2333,12 +2350,12 @@ public sealed class SessionMode : IDisposable
     // thread, tagged in $Tagged.
     private async Task TagContainersAsync(List<string> containers, TagAction action, string where)
     {
-        async Task<List<FileEntry>> ReadAsync()
+        async Task<List<PSItemEntry>> ReadAsync()
         {
-            var found = new List<FileEntry>();
+            var found = new List<PSItemEntry>();
             foreach (var container in containers)
             {
-                found.AddRange((await _fileSource.GetFilesAsync(container, _stop.Token)).Where(_files.Spec.IsMatch));
+                found.AddRange((await _itemSource.GetPSItemsAsync(container, _stop.Token)).Where(_itemList.Spec.IsMatch));
             }
 
             return found;
@@ -2346,10 +2363,10 @@ public sealed class SessionMode : IDisposable
 
         var items = await Reading($"reading {containers.Count:N0} folders of {where} to tag…", ReadAsync());
 
-        var tags = _files.Tags!;
+        var tags = _itemList.Tags!;
         if (action == TagAction.Invert)
         {
-            _files.InvertTags(items);
+            _itemList.InvertTags(items);
         }
         else
         {
@@ -2467,7 +2484,7 @@ public sealed class SessionMode : IDisposable
 
         if (_expanded && !alt)
         {
-            return _fileView.Current is { Data: PSObject entry } current ? [(current.Path, entry)] : [];
+            return _itemView.Current is { Data: PSObject entry } current ? [(current.Path, entry)] : [];
         }
 
         var folder = View.Cursor;
@@ -2499,7 +2516,7 @@ public sealed class SessionMode : IDisposable
 
         if (_expanded)
         {
-            return _fileView.Current is { Data: PSObject entry } ? [entry] : [];
+            return _itemView.Current is { Data: PSObject entry } ? [entry] : [];
         }
 
         return View.Cursor.Item.Data is PSObject folder ? [folder] : [];
@@ -2882,7 +2899,7 @@ public sealed class SessionMode : IDisposable
     private void RunMenuItem(string name, string script)
     {
         // The item under the cursor: the file window's, else the tree's folder.
-        var (data, path, directory) = _expanded && _fileView.Current is { } entry
+        var (data, path, directory) = _expanded && _itemView.Current is { } entry
             ? (entry.Data, entry.Path, _session.Path.ParseParent(entry.Path, string.Empty))
             : (View.Cursor.Item.Data, View.Cursor.Item.Path, View.Cursor.Item.Path);
         var console = IdleConsoleFor(_active!);
@@ -3138,9 +3155,9 @@ public sealed class SessionMode : IDisposable
             return;
         }
 
-        if (_files.Scope == FileScope.Folder && _files.Container == node.Item.Path && _files.TotalCount > 0)
+        if (_itemList.Scope == PSItemScope.Container && _itemList.Container == node.Item.Path && _itemList.TotalCount > 0)
         {
-            _status = $"{name} holds {_files.TotalCount:N0} items: not deleted (Alt+P prunes it)";
+            _status = $"{name} holds {_itemList.TotalCount:N0} items: not deleted (Alt+P prunes it)";
             return;
         }
 
@@ -3755,7 +3772,7 @@ public sealed class SessionMode : IDisposable
 
     // O in the image viewer: as in the file window, and what it did said on
     // the viewer's own status line, which covers the session's (red if it failed).
-    private async Task OpenFromViewerAsync(ImageView view, FileEntry entry)
+    private async Task OpenFromViewerAsync(ImageView view, PSItemEntry entry)
     {
         (view.Notice, view.NoticeFailed) = ($"opening {entry.Name}", false);
         try
@@ -3770,7 +3787,7 @@ public sealed class SessionMode : IDisposable
         }
     }
 
-    private async Task EditAsync(FileEntry entry)
+    private async Task EditAsync(PSItemEntry entry)
     {
         if (_takeover is not null)
         {
@@ -3831,11 +3848,11 @@ public sealed class SessionMode : IDisposable
             _desktop.Forget(window);
             window.Parent?.Remove(window);
             _editWindow = null;
-            _screen.Focus.Focus(_expanded ? _fileView : View);
+            _screen.Focus.Focus(_expanded ? _itemView : View);
             _renderer.Invalidate();
-            if (_files.Container is { } container)
+            if (_itemList.Container is { } container)
             {
-                _ = _files.LoadAsync(container); // the file may have changed
+                _ = _itemList.LoadAsync(container); // the file may have changed
             }
         }
     }
@@ -3843,7 +3860,7 @@ public sealed class SessionMode : IDisposable
     // E when the process has consoles of its own: `ef` runs in an idle console
     // of the drive, as if typed at its prompt, with the process on that
     // console, so the editor it starts (however) is in the console's pane.
-    private async Task EditHostedAsync(FileEntry entry)
+    private async Task EditHostedAsync(PSItemEntry entry)
     {
         var dc = IdleConsoleFor(_active!);
         ShowConsole(dc);
@@ -3875,10 +3892,10 @@ public sealed class SessionMode : IDisposable
         {
             dc.Prompting = false;
             _desktop.Minimise(dc.Window!); // the console steps aside, keeping what the edit printed
-            _screen.Focus.Focus(_expanded ? _fileView : View);
-            if (_files.Container is { } container)
+            _screen.Focus.Focus(_expanded ? _itemView : View);
+            if (_itemList.Container is { } container)
             {
-                _ = _files.LoadAsync(container); // the file may have changed
+                _ = _itemList.LoadAsync(container); // the file may have changed
             }
         }
     }
@@ -4116,7 +4133,7 @@ public sealed class SessionMode : IDisposable
             dc.Prompting = false;
             if (_screen.Focus.Focused == dc.Pane?.Pane)
             {
-                _screen.Focus.Focus(_expanded ? _fileView : View);
+                _screen.Focus.Focus(_expanded ? _itemView : View);
             }
 
             if (exited)
@@ -4268,7 +4285,7 @@ public sealed class SessionMode : IDisposable
         // While it runs, the keyboard browses (x on another drive opens that
         // drive's console); Ctrl-C still stops it, and a program it starts
         // takes the keyboard.
-        _screen.Focus.Focus(_expanded ? _fileView : View);
+        _screen.Focus.Focus(_expanded ? _itemView : View);
         var columns = paneSession.Columns;
         var (ok, pwd) = await dc.Space.InvokeAsync(s => (prompt.Run(line, paneSession.Write, columns), s.Path.CurrentLocation.Path));
         prompt.CopyLastHistoryTo(_session); // the user's Get-History has it too (rule 5), whichever console ran it
@@ -4589,20 +4606,20 @@ public sealed class SessionMode : IDisposable
         }
 
         var active = _active!;
-        var current = _expanded ? _fileView.Current : null;
+        var current = _expanded ? _itemView.Current : null;
         var treeView = View;
-        _panel.Lines = _sections.For(treeView.Cursor, active.Model, _files, current);
+        _panel.Lines = _sections.For(treeView.Cursor, active.Model, _itemList, current);
         FollowPreview();
         _treeWindow.Title = current?.Path ?? treeView.Cursor.Item.Path;
         // The tree's ordinal, then the files': ZTW's "2 34/91", the tagged
         // count first when there is one, after the sort (n: by name, ascending).
-        var taggedHere = _files.TaggedCount;
-        var sort = _files.Descending ? _files.Sort.ToString()[..1] : _files.Sort.ToString()[..1].ToLowerInvariant();
+        var taggedHere = _itemList.TaggedCount;
+        var sort = _itemList.Descending ? _itemList.Sort.ToString()[..1] : _itemList.Sort.ToString()[..1].ToLowerInvariant();
         // Then what is listed: the scope (BRANCH, SHOWALL, GLOBAL), a filter (- as ZTW's indicator, ♦ tagged only).
-        var scope = _files.Scope == FileScope.Folder ? "" : _files.Scope.ToString().ToUpperInvariant() + " ";
-        var filter = (_files.TagsOnly ? "♦" : "") + (_files.Spec.IsAll ? "" : "-");
+        var scope = _itemList.Scope == PSItemScope.Container ? "" : _itemList.Scope.ToString().ToUpperInvariant() + " ";
+        var filter = (_itemList.TagsOnly ? "♦" : "") + (_itemList.Spec.IsAll ? "" : "-");
         var filesStatus = (filter.Length > 0 ? filter + " " : "") + scope
-            + (_files.Entries.Count > 0 ? $"{sort} {(taggedHere > 0 ? taggedHere + " " : "")}{_fileView.Cursor + 1}/{_files.Entries.Count}" : sort);
+            + (_itemList.Entries.Count > 0 ? $"{sort} {(taggedHere > 0 ? taggedHere + " " : "")}{_itemView.Cursor + 1}/{_itemList.Entries.Count}{(_itemList.IsComplete ? "" : "+")}" : sort);
         _treeWindow.Status = _expanded ? filesStatus : $"{treeView.CursorIndex + 1}/{active.Model.Rows.Count} · {filesStatus}";
         _desktop.TaskBar.Right = DateTime.Now.ToString("ddd h:mm tt", CultureInfo.InvariantCulture);
         foreach (var console in AllConsoles())

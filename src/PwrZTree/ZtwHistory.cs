@@ -58,7 +58,7 @@ public static class ZtwHistory
     public const string Destination = "dp";
 
     /// <summary>File specifications (F).</summary>
-    public const string FileSpec = "fs";
+    public const string PSItemSpec = "fs";
 
     /// <summary>eXecute's commands.</summary>
     public const string Execute = "xq";

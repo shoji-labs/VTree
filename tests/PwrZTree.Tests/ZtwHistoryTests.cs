@@ -113,7 +113,7 @@ public sealed class ZtwHistoryTests : IDisposable
         var path = File(ZtreeWins);
         var spec = "*.md";
 
-        ZtwHistory.Add(path, ZtwHistory.FileSpec, spec);
+        ZtwHistory.Add(path, ZtwHistory.PSItemSpec, spec);
 
         var lines = Text(path).Split(CrLf);
         Assert.Equal("fs=" + spec, lines[1]); // after dn, before ws

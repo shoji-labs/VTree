@@ -176,13 +176,13 @@ public sealed class ItemInfoTests : IDisposable
 
         var lines = sections.For(model.Root, model);
 
-        Assert.Equal("FILE *", lines[0].Label);
+        Assert.Equal("ITEMS *", lines[0].Label);
         Assert.Equal(InfoLineKind.Separator, lines[1].Kind);
         Assert.StartsWith("DISK ", lines[2].Label, StringComparison.Ordinal);
         var path = lines.Single(l => l.Kind == InfoLineKind.Text && l.IsPath);
         Assert.Equal(_dir, path.Label);
         Assert.StartsWith("file://", path.Link?.Uri, StringComparison.Ordinal);
-        Assert.Contains(lines, l => l.Label == "Folders" && l.Value == "1");   // the root; sub is not logged yet
+        Assert.Contains(lines, l => l.Label == "Containers" && l.Value == "1");   // the root; sub is not logged yet
         Assert.DoesNotContain(lines, l => l.Kind == InfoLineKind.Heading && l.Label.Contains("Info", StringComparison.Ordinal)); // no type names
         Assert.Contains(lines, l => l.Label == "CreationTime");
     });

@@ -316,8 +316,8 @@ turns any assignment into the set's contents: `$Tagged = Get-ChildItem
 *.log`, `$Tagged += Get-Item x`, `$Tagged = $null`, strings as `Get-Item`
 paths (wildcards); an item without a `PSPath` (`$Tagged = 42`) or a missing
 path fails the assignment and changes nothing. A user's own `$Tagged` is left
-alone, with the warning. Widgets sees tags through `IFileTags`
-(`FileListModel.Tags`; `FileTags` is a plain one for tests). A registry
+alone, with the warning. Widgets sees tags through `IPSItemTags`
+(`PSItemListModel.Tags`; `PSItemTags` is a plain one for tests). A registry
 value's `PSPath` is its key's plus `\name`.
 - Gotcha: `$Tagged` alone in a pipeline enumerates; tests read the object
   with `,$Tagged`.
@@ -560,7 +560,7 @@ Right, Next, Previous, Accept, **Back**), routed as `Navigate`:
     new folders appear unlogged; subtrees and tags stay. Shift-F3 reads
     one level only.
   - **In the file window,** what is listed is read again
-    (`FileListModel.ReloadAsync`: the same folder or scope).
+    (`PSItemListModel.ReloadAsync`: the same folder or scope).
   - **Alt-F3** re-logs: the listed items' tags go first.
   - Ctrl-F3 (continuous refresh) is not built: the live tree covers
     PwrZTree's own jobs, and changes from outside wait for F3.
@@ -801,7 +801,7 @@ or faulted".
   just before its name, in the last cell of the dashed run, `├┄⠋name`, the
   marker column for the root; user: "it should show just before name of
   the item that is getting logged", not in the badge column); the file list's "Reading…"
-  (`FileListModel.Read`); the viewer's "Reading…", line count and long
+  (`PSItemListModel.Read`); the viewer's "Reading…", line count and long
   scans (`ViewerModel.Reading`, `Counting`, `Work`); the grid's
   "Reading…" (`IGridSource.Reading`, `RecordReader.Reading`); a picture's
   "reading…" (`ImageFrames.FirstPicture`). Failures stay where they were
@@ -1942,7 +1942,7 @@ theme for the Window style MacOs/WindowsOs".
   `Windows`: the title on the left, `─ □ ×` on the right).
 - **Every element has a `Theme`**, its own or its parent's (`Screen.Theme`
   for the session). Each widget's colours come from it unless set
-  explicitly (`TreeView.Colors`, `FileListView.Colors`... fall back to
+  explicitly (`TreeView.Colors`, `PSItemListView.Colors`... fall back to
   `XColors.From(Theme)`; a tree in a popup uses `TreeView.ThemeColors =
   TreeViewColors.Popup`). Without a theme, the built-in `Theme.Ansi` is
   today's 16-colour scheme, so every widget test draws as before. A screen
@@ -2249,7 +2249,7 @@ should be a fancy get-help page, same for other cmdlets".
   (`Enter-ZTree`, `Convert-FromJson`, `Convert-FromXml`, `New-ItemName`,
   `Get-ZTreeConfiguration`...) has full help, and each window and prompt
   has an `about_PwrZTree_*` topic (`DirectoryWindow`, `FileWindow`,
-  `Viewer`, `Rename`, `FileSpec`, `Configuration`, `Keys`). Written in
+  `Viewer`, `Rename`, `PSItemSpec`, `Configuration`, `Keys`). Written in
   Markdown under `docs/help/`, built to MAML and `about_*.help.txt`
   (Microsoft.PowerShell.PlatyPS) into the module, so `Get-Help Enter-ZTree
   -Full` and `Get-Help about_PwrZTree_Rename` work at a plain prompt too.
@@ -2278,7 +2278,7 @@ should be a fancy get-help page, same for other cmdlets".
 ## What the file window lists: filespec, sort, scopes (built 2026-10-25)
 
 User: "implement the must have" (docs/roadmap-1.0.md).
-- **`FileSpec`** (Widgets) is spec §1.4 in full: names by name part and
+- **`PSItemSpec`** (Widgets) is spec §1.4 in full: names by name part and
   extension (wildcards never cross the dot; trailing `?` is one or none;
   `[a-j]`, `◄a-j►`, `[!…]`; `*?` rejected), dates (M-D-Y, `yyyy-mm-dd`,
   `TODAY-n`) and sizes (`s` bytes, K/M/G), negatives, the range rule,
@@ -2294,7 +2294,7 @@ User: "implement the must have" (docs/roadmap-1.0.md).
   O reverses; the path breaks ties, so one name in several folders keeps
   an order.
 - **B / S / G** list every *logged* container of the branch, the drive,
-  every logged drive (`FileListModel.LoadAsync(containers, scope)`, read
+  every logged drive (`PSItemListModel.LoadAsync(containers, scope)`, read
   one after the other, "Reading 3 of 40 folders…"), in the expanded file
   window; Esc brings the folder back. Ctrl- lists only tagged items. The
   live tree reloads a folder list only, never a scope.
@@ -3462,21 +3462,21 @@ Autoview (list narrows, the file's contents beside it: where thumbnails
 will go) and Ctrl-F7 Megaview (one summary line per file), not built yet.
 
 MVC, like the tree:
-- **Model** (`FileListModel`, Widgets): a container's `FileEntry`s from an
-  `IFileSource`, sorted (`FileSort`: name, extension, date, size,
+- **Model** (`PSItemListModel`, Widgets): a container's `PSItemEntry`s from an
+  `IPSItemSource`, sorted (`PSItemSort`: name, extension, date, size,
   unsorted; descending). A new `LoadAsync` cancels the read in progress, so
   a list that arrives late for a folder already left is dropped. States
   None / Loading / Loaded / Failed, shown as "Not logged", "Reading…",
   "No files", the error in red.
-- **View** (`FileListView`): the four formats; column 0 the gutter (tag marks), names from column 1; the cursor bar; names are
+- **View** (`PSItemListView`): the four formats; column 0 the gutter (tag marks), names from column 1; the cursor bar; names are
   hyperlinks (`Links`). A provider with values and no sizes (Env:,
   registry values) shows the value instead of size and attributes, in one
   column.
-- **Controller** (`FileListController`): Navigate Up/Down by item,
+- **Controller** (`PSItemListController`): Navigate Up/Down by item,
   Left/Right by column; Home/End/PgUp/PgDn (ZTW: first to the screen's
   edge); Alt+F format; wheel scrolls (by columns when multi-column); click
   selects; Enter or double-click raises `Activated`.
-- **Source** (`ProviderFileSource`, module): `Get-ChildItem` leaf items in
+- **Source** (`ProviderPSItemSource`, module): `Get-ChildItem` leaf items in
   the `ProviderSpace` (off the UI thread), with PowerShell's `Mode` read
   there (an ETS member); for a **registry key, its values** (spec §5.1),
   `(default)` included, with their kind as attributes.
@@ -3491,7 +3491,7 @@ MVC, like the tree:
   colours, not tags); the cursor bar covers the gutter, the diamond taking
   the bar's colours; the ordinal reads `┤2 34/91├` (tagged count, a space,
   the ordinal) once anything in the list is tagged; the panel adds
-  `Tagged` Files/Bytes. Keys (`FileListController`): `T`/`U` tag/untag
+  `Tagged` Files/Bytes. Keys (`PSItemListController`): `T`/`U` tag/untag
   and move down, `I` flips the current tag and moves down (ZTW first asks
   tags or filespec; no filespec yet), **Space flips the current tag and
   moves down** (user, 2026-10-16: a departure from ZTW, where Space only
@@ -3510,6 +3510,31 @@ MVC, like the tree:
   (Enter, `+`) lists its items (the model's `Changed` for the cursor's
   node); releasing it (`-`) clears the list. The folder PwrZTree starts in
   is logged at start, as ZTW's is.
+- **A container is read a viewport at a time** (user, 2026-10-28: "a ship
+  blocker for v1.0"; "it must be general: `Get-ChildItem | Select-Object
+  -Skip $IndexStart -First $Size`"). `PSItemListModel` keeps `IndexStart`
+  and `Size` (the view's viewport, `SetViewport` as it draws); the first
+  viewport is read at once (`FirstViewport`, 200), and the next one when the
+  viewport nears the end of what is read, one viewport ahead.
+  `ProviderPSItemSource` runs that one query on every provider, in the
+  global space; `-First` stops `Get-ChildItem` once it has the viewport. The
+  script writes the items only; their paths, names and Mode text are worked
+  out in C# (it wrote three objects an item before, and returned nothing
+  until the whole container was read). What needs every item reads the
+  rest first (`CompleteAsync`): End (the cursor follows the end as items
+  come), a sort by anything but the name, Ctrl-T/U, Alt-I, the tree's
+  T/U/Space; counts read so far carry a `+` (the Info panel, `200+` on the
+  window's ordinal). Measured in Windows Terminal on 30,000 items: the first
+  200 shown 250 ms after `+`, End at once, all of them 1.3 s later.
+- **The list's names are PowerShell's** (user: "DO NOT USE
+  File/Directory/Folder, instead use the proper PowerShell abstractions";
+  "Window is a confusing term, ViewPort is a better name"): the folder
+  `Widgets/PSItems`, `PSItemListModel`, `PSItemEntry`, `IPSItemSource`
+  (`GetPSItemsAsync`), `PSItemListView`, `PSItemScope.Container`... and on
+  screen "Items", "Containers", "No items". `FileInfo`, `DirectoryInfo` and
+  `FileSystemInfo` stay where the code handles the FileSystem provider
+  itself (its size, date and Mode). Not renamed yet: the theme roles
+  `Folder` and `File` (data in `Theme.psd1` at every level).
 - **Fixed with it: the list lost its folder.** Every logged drive's
   `CursorMoved` and live-tree `Refreshed` loaded *its* cursor's folder into
   the one shared list, so another drive's cursor moving (a `cd` in its

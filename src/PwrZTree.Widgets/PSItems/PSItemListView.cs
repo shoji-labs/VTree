@@ -3,8 +3,8 @@ using PwrZTree.Terminal;
 
 namespace PwrZTree.Widgets;
 
-/// <summary>ZTW's file display formats (Alt-F cycles them), in its order.</summary>
-public enum FileListFormat
+/// <summary>ZTW's display formats of its list (Alt-F cycles them), in its order.</summary>
+public enum PSItemListFormat
 {
     /// <summary>Multi-column: name and extension.</summary>
     Name,
@@ -19,8 +19,8 @@ public enum FileListFormat
     LongName,
 }
 
-/// <summary>The file window's colours, by role (ZTW's normal file window in the dark scheme).</summary>
-public sealed record FileListColors
+/// <summary>The item list's colours, by role (ZTW's normal item list in the dark scheme).</summary>
+public sealed record PSItemListColors
 {
     /// <summary>Names and fields.</summary>
     public Style Normal { get; init; } = Style.Colors(Color.BrightYellow, Color.Black);
@@ -28,7 +28,7 @@ public sealed record FileListColors
     /// <summary>The highlight bar.</summary>
     public Style Highlight { get; init; } = Style.Colors(Color.Black, Color.BrightCyan);
 
-    /// <summary>"No files", "Reading…".</summary>
+    /// <summary>"No items", "Reading…".</summary>
     public Style Message { get; init; } = Style.Colors(Color.BrightBlue, Color.Black);
 
     /// <summary>A failed read.</summary>
@@ -38,10 +38,10 @@ public sealed record FileListColors
     public Style Tag { get; init; } = Style.Colors(Color.BrightMagenta, Color.Black);
 
     /// <summary>The dark scheme.</summary>
-    public static FileListColors Default { get; } = new();
+    public static PSItemListColors Default { get; } = new();
 
-    /// <summary>A theme's file window.</summary>
-    public static FileListColors From(Theme theme)
+    /// <summary>A theme's item list.</summary>
+    public static PSItemListColors From(Theme theme)
     {
         ArgumentNullException.ThrowIfNull(theme);
         return new()
@@ -56,7 +56,7 @@ public sealed record FileListColors
 }
 
 /// <summary>
-/// The file window's View (MVC): draws a <see cref="FileListModel"/> in one of
+/// The item list's View (MVC): draws a <see cref="PSItemListModel"/> in one of
 /// ZTW's formats, and owns the cursor and scroll position. Multi-column
 /// formats fill column by column (ZTW): the first column holds the first
 /// rows of items, the next one the following rows. Only what is on screen is
@@ -64,11 +64,11 @@ public sealed record FileListColors
 /// </summary>
 /// <remarks>
 /// Column 0 is the gutter, where a tagged item has its <see cref="TagMark"/>
-/// (tags are the model's <see cref="FileListModel.Tags"/>); names start at
+/// (tags are the model's <see cref="PSItemListModel.Tags"/>); names start at
 /// column 1. The cursor bar covers the gutter too (ZTW). Every name is a
 /// terminal hyperlink when <see cref="Links"/> gives one.
 /// </remarks>
-public sealed class FileListView : Element
+public sealed class PSItemListView : Element
 {
     /// <summary>Spaces between columns (ZTW: 3).</summary>
     public const int ColumnGap = 3;
@@ -80,20 +80,52 @@ public sealed class FileListView : Element
     public const char TagMark = '♦';
 
     /// <summary>A view of <paramref name="model"/>.</summary>
-    public FileListView(FileListModel model)
+    public PSItemListView(PSItemListModel model)
     {
         Model = model ?? throw new ArgumentNullException(nameof(model));
         IsFocusable = true;
-        model.Changed += (_, _) => Clamp();
+        model.Changed += (_, _) =>
+        {
+            Clamp();
+            if (_toEnd)
+            {
+                ToLast(); // End while the rest was read: the cursor stays on the last item
+                _toEnd = !Model.IsComplete;
+            }
+        };
+    }
+
+    private bool _toEnd; // End was pressed before every item was read
+
+    /// <summary>The last item (End): every item is read first, the cursor following the end as they come.</summary>
+    public void ToEnd()
+    {
+        MoveTo(int.MaxValue);
+        if (!Model.IsComplete)
+        {
+            _toEnd = true;
+            _ = Model.CompleteAsync();
+        }
+    }
+
+    private void ToLast()
+    {
+        var before = Cursor;
+        Cursor = Math.Max(0, Model.Entries.Count - 1);
+        EnsureVisible();
+        if (Cursor != before)
+        {
+            CursorMoved?.Invoke(this, EventArgs.Empty);
+        }
     }
 
     /// <summary>The model drawn.</summary>
-    public FileListModel Model { get; }
+    public PSItemListModel Model { get; }
 
     /// <summary>The display format.</summary>
-    public FileListFormat Format { get; set; }
+    public PSItemListFormat Format { get; set; }
 
-    /// <summary>The ring before "Reading…" (it follows the model's <see cref="FileListModel.Read"/>).</summary>
+    /// <summary>The ring before "Reading…" (it follows the model's <see cref="PSItemListModel.Read"/>).</summary>
     public BusyRing Ring => _ring ??= new BusyRing(this);
 
     private BusyRing? _ring;
@@ -104,19 +136,19 @@ public sealed class FileListView : Element
     /// <summary>The first item on screen.</summary>
     public int Top { get; private set; }
 
-    /// <summary>Whether the cursor bar is drawn (the window has the focus, or shows the current file).</summary>
+    /// <summary>Whether the cursor bar is drawn (the window has the focus, or shows the current item).</summary>
     public bool ShowCursor { get; set; } = true;
 
     /// <summary>Colours by role.</summary>
-    public FileListColors Colors { get => _colors ?? FileListColors.From(Theme); set => _colors = value; }
+    public PSItemListColors Colors { get => _colors ?? PSItemListColors.From(Theme); set => _colors = value; }
 
-    private FileListColors? _colors;
+    private PSItemListColors? _colors;
 
-    /// <summary>Where an item's name leads (a file's <c>file://</c> link), or null.</summary>
-    public Func<FileEntry, Hyperlink?>? Links { get; set; }
+    /// <summary>Where an item's name leads (a FileSystem item's <c>file://</c> link), or null.</summary>
+    public Func<PSItemEntry, Hyperlink?>? Links { get; set; }
 
     /// <summary>The highlighted item, or null when there is none.</summary>
-    public FileEntry? Current => Cursor < Model.Entries.Count ? Model.Entries[Cursor] : null;
+    public PSItemEntry? Current => Cursor < Model.Entries.Count ? Model.Entries[Cursor] : null;
 
     /// <summary>Rows of items on screen.</summary>
     public int Rows => Math.Max(1, Bounds.Height);
@@ -131,7 +163,7 @@ public sealed class FileListView : Element
     public event EventHandler? CursorMoved;
 
     // Values (Env:, registry values) are long: their size format is one column.
-    private bool IsMultiColumn => Format == FileListFormat.Name || (Format == FileListFormat.NameSize && !ValuesOnly);
+    private bool IsMultiColumn => Format == PSItemListFormat.Name || (Format == PSItemListFormat.NameSize && !ValuesOnly);
 
     private bool ValuesOnly => Model.Entries.Count > 0 && Model.Entries.All(e => e.Length is null && e.Value is not null);
 
@@ -142,15 +174,15 @@ public sealed class FileListView : Element
     // The gutter, then the fields of the format.
     private int EntryWidth => Format switch
     {
-        FileListFormat.Name => 1 + 18 + ExtensionWidth,
-        FileListFormat.NameSize when !ValuesOnly => 1 + 23 + ExtensionWidth + 1 + SizeWidth + 1 + AttributesWidth,
+        PSItemListFormat.Name => 1 + 18 + ExtensionWidth,
+        PSItemListFormat.NameSize when !ValuesOnly => 1 + 23 + ExtensionWidth + 1 + SizeWidth + 1 + AttributesWidth,
         _ => Bounds.Width,
     };
 
     /// <summary>The next format (Alt-F).</summary>
     public void CycleFormat()
     {
-        Format = (FileListFormat)(((int)Format + 1) % 4);
+        Format = (PSItemListFormat)(((int)Format + 1) % 4);
         Top = 0;
         EnsureVisible();
     }
@@ -171,6 +203,7 @@ public sealed class FileListView : Element
     /// <summary>Moves the cursor to an item (clamped) and scrolls it into view.</summary>
     public void MoveTo(int index)
     {
+        _toEnd = false;
         var before = Cursor;
         Cursor = Math.Clamp(index, 0, Math.Max(0, Model.Entries.Count - 1));
         EnsureVisible();
@@ -226,22 +259,23 @@ public sealed class FileListView : Element
     /// <inheritdoc/>
     public override void Render(Canvas canvas)
     {
+        Model.SetViewport(Top, PageSize); // the next viewport is read as this one nears the end of what is read
         canvas.Clear(Colors.Normal);
         if (Model.Entries.Count == 0)
         {
             var (text, style) = Model.State switch
             {
-                FileListState.Loading when Model.Reading.Of > 1 => ($"Reading {Model.Reading.Done:N0} of {Model.Reading.Of:N0} folders…", Colors.Message),
-                FileListState.Loading => ("Reading…", Colors.Message),
-                FileListState.Loaded when Model.TotalCount > 0 => ($"No items match {Model.Spec.Text}{(Model.TagsOnly ? " and are tagged" : "")}", Colors.Message),
-                FileListState.Failed => (Model.Error?.Message ?? "Failed", Colors.Error),
-                FileListState.None => ("Not logged", Colors.Message),
-                _ => ("No files", Colors.Message),
+                PSItemListState.Loading when Model.Reading.Of > 1 => ($"Reading {Model.Reading.Done:N0} of {Model.Reading.Of:N0} containers…", Colors.Message),
+                PSItemListState.Loading => ("Reading…", Colors.Message),
+                PSItemListState.Loaded when Model.TotalCount > 0 => ($"No items match {Model.Spec.Text}{(Model.TagsOnly ? " and are tagged" : "")}", Colors.Message),
+                PSItemListState.Failed => (Model.Error?.Message ?? "Failed", Colors.Error),
+                PSItemListState.None => ("Not logged", Colors.Message),
+                _ => ("No items", Colors.Message),
             };
             if (BusyRing.IsRunning(Model.Read))
             {
                 Ring.Style = style;
-                Ring.DrawAt(canvas, 0, 1, Model.Read, text); // a big folder takes a while: the ring turns meanwhile
+                Ring.DrawAt(canvas, 0, 1, Model.Read, text); // a big container takes a while: the ring turns meanwhile
             }
             else
             {
@@ -269,7 +303,7 @@ public sealed class FileListView : Element
         }
     }
 
-    private void DrawEntry(Canvas canvas, int row, int left, int width, FileEntry entry, bool isCursor)
+    private void DrawEntry(Canvas canvas, int row, int left, int width, PSItemEntry entry, bool isCursor)
     {
         var style = isCursor ? Colors.Highlight : Colors.Normal;
         var link = Links?.Invoke(entry);
@@ -285,7 +319,7 @@ public sealed class FileListView : Element
 
         var x = left + 1;
         var room = width - 1;
-        if (Format == FileListFormat.LongName)
+        if (Format == PSItemListFormat.LongName)
         {
             canvas.Write(row, x, TextCells.Truncate(entry.Name, room), style, link);
             return;
@@ -294,14 +328,14 @@ public sealed class FileListView : Element
         var extension = ExtensionWidth;
         var tail = Format switch
         {
-            FileListFormat.Name => 0,
-            FileListFormat.NameSize => 1 + SizeWidth + 1 + AttributesWidth,
+            PSItemListFormat.Name => 0,
+            PSItemListFormat.NameSize => 1 + SizeWidth + 1 + AttributesWidth,
             _ => 1 + SizeWidth + 1 + AttributesWidth + 1 + 10 + 1 + 11,
         };
         var nameWidth = Format switch
         {
-            FileListFormat.Name => 18,
-            FileListFormat.NameSize => 23,
+            PSItemListFormat.Name => 18,
+            PSItemListFormat.NameSize => 23,
             _ => DetailsNameWidth(room - extension - tail),
         };
         canvas.Write(row, x, TextCells.Truncate(entry.Stem, Math.Min(nameWidth, room)), style, link);
@@ -329,7 +363,7 @@ public sealed class FileListView : Element
         at += 1 + SizeWidth;
         Write(canvas, row, at + 1, end, entry.Attributes ?? string.Empty, style);
         at += 1 + AttributesWidth;
-        if (Format == FileListFormat.Details && entry.Modified is { } when)
+        if (Format == PSItemListFormat.Details && entry.Modified is { } when)
         {
             Write(canvas, row, at + 1, end, when.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture), style);
             var time = when.ToString("h:mm:ss tt", CultureInfo.InvariantCulture).ToLowerInvariant();
@@ -407,7 +441,7 @@ public sealed class FileListView : Element
 }
 
 /// <summary>
-/// The file window's Controller (MVC): arrows and gamepads arrive as
+/// The item list's Controller (MVC): arrows and gamepads arrive as
 /// <c>Navigate</c> (Up/Down by item, Left/Right by column), ZTW's keys
 /// through <see cref="Keymap"/>, clicks select, a double-click or Enter
 /// raises <see cref="Activated"/>.
@@ -420,10 +454,10 @@ public sealed class FileListView : Element
 /// they encode modified keys, so Ctrl-I usually arrives as Tab: Alt+I flips
 /// them all too, everywhere.
 /// </remarks>
-public sealed class FileListController
+public sealed class PSItemListController
 {
     /// <summary>Attaches to <paramref name="view"/>'s routed events.</summary>
-    public FileListController(FileListView view)
+    public PSItemListController(PSItemListView view)
     {
         View = view ?? throw new ArgumentNullException(nameof(view));
         view.KeyPressed += OnKey;
@@ -433,13 +467,13 @@ public sealed class FileListController
     }
 
     /// <summary>The view controlled.</summary>
-    public FileListView View { get; }
+    public PSItemListView View { get; }
 
     /// <summary>Key → action; data, so any key can be rebound.</summary>
-    public Dictionary<KeyInput, Action<FileListView>> Keymap { get; } = new()
+    public Dictionary<KeyInput, Action<PSItemListView>> Keymap { get; } = new()
     {
         [new KeyInput(KeyCode.Home)] = v => v.MoveTo(0),
-        [new KeyInput(KeyCode.End)] = v => v.MoveTo(int.MaxValue),
+        [new KeyInput(KeyCode.End)] = v => v.ToEnd(),
         [new KeyInput(KeyCode.PageUp)] = v => v.PageUp(),
         [new KeyInput(KeyCode.PageDown)] = v => v.PageDown(),
         [new KeyInput(KeyCode.Character, ' ')] = InvertCurrent, // user: Space tags or untags, as in most file managers
@@ -450,14 +484,15 @@ public sealed class FileListController
         [new KeyInput(KeyCode.Character, 'U')] = v => TagCurrent(v, tagged: false),
         [new KeyInput(KeyCode.Character, 'i')] = InvertCurrent,
         [new KeyInput(KeyCode.Character, 'I')] = InvertCurrent,
-        [new KeyInput(KeyCode.Character, 't', KeyModifiers.Control)] = v => v.Model.SetTagged(v.Model.Entries, tagged: true),
-        [new KeyInput(KeyCode.Character, 'u', KeyModifiers.Control)] = v => v.Model.SetTagged(v.Model.Entries, tagged: false),
-        [new KeyInput(KeyCode.Character, 'i', KeyModifiers.Control)] = v => v.Model.InvertTags(v.Model.Entries),
-        [new KeyInput(KeyCode.Character, 'i', KeyModifiers.Alt)] = v => v.Model.InvertTags(v.Model.Entries), // Ctrl-I is Tab on the wire
+        // The whole list: every item is read first (a container is read a viewport at a time).
+        [new KeyInput(KeyCode.Character, 't', KeyModifiers.Control)] = v => _ = v.Model.SetAllTaggedAsync(tagged: true),
+        [new KeyInput(KeyCode.Character, 'u', KeyModifiers.Control)] = v => _ = v.Model.SetAllTaggedAsync(tagged: false),
+        [new KeyInput(KeyCode.Character, 'i', KeyModifiers.Control)] = v => _ = v.Model.InvertAllAsync(),
+        [new KeyInput(KeyCode.Character, 'i', KeyModifiers.Alt)] = v => _ = v.Model.InvertAllAsync(), // Ctrl-I is Tab on the wire
     };
 
     // T / U: the current item, then the next one, so the key can be held down the list.
-    private static void TagCurrent(FileListView view, bool tagged)
+    private static void TagCurrent(PSItemListView view, bool tagged)
     {
         if (view.Current is { } entry && view.Model.Tags is not null)
         {
@@ -467,7 +502,7 @@ public sealed class FileListController
     }
 
     // I and Space: flip the current item's tag, then the next one.
-    private static void InvertCurrent(FileListView view)
+    private static void InvertCurrent(PSItemListView view)
     {
         if (view.Current is { } entry && view.Model.Tags is not null)
         {

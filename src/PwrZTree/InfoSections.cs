@@ -30,70 +30,72 @@ public sealed class InfoSections
     }
 
     /// <summary>The file spec shown in the first section (no filter yet: everything).</summary>
-    public string FileSpec { get; set; } = "*";
+    public string PSItemSpec { get; set; } = "*";
 
     /// <summary>Colours for marks and errors, by attention.</summary>
     public TreeViewColors Colors { get; set; } = TreeViewColors.Default;
 
     /// <summary>
-    /// The panel's lines: for the tree's cursor, or, when the file window has
-    /// the focus, for its current <paramref name="file"/>. <paramref name="files"/>
-    /// (the cursor folder's items) adds their count and bytes.
+    /// The panel's lines: for the tree's cursor, or, when the item list has
+    /// the focus, for its current <paramref name="item"/>. <paramref name="items"/>
+    /// (the cursor container's items) adds their count and bytes; while
+    /// they are read a window at a time, the counts so far, with a <c>+</c>.
     /// </summary>
-    public IReadOnlyList<InfoLine> For(TreeNode cursor, TreeModel model, FileListModel? files = null, FileEntry? file = null)
+    public IReadOnlyList<InfoLine> For(TreeNode cursor, TreeModel model, PSItemListModel? items = null, PSItemEntry? item = null)
     {
         ArgumentNullException.ThrowIfNull(cursor);
         ArgumentNullException.ThrowIfNull(model);
-        var path = file?.Path ?? cursor.Item.Path;
+        var path = item?.Path ?? cursor.Item.Path;
         if (!_cache.TryGetValue(path, out var entry))
         {
-            entry = Describe(path, file is null ? cursor.Item.Data : file.Data);
+            entry = Describe(path, item is null ? cursor.Item.Data : item.Data);
             _cache[path] = entry;
         }
 
-        var lines = new List<InfoLine> { InfoLine.Text("FILE " + FileSpec), InfoLine.Separator };
+        var lines = new List<InfoLine> { InfoLine.Text("ITEMS " + PSItemSpec), InfoLine.Separator };
         lines.AddRange(entry.Drive);
         lines.Add(InfoLine.Separator);
         string Number(long n) => n.ToString("N0", CultureInfo.CurrentCulture);
-        if (file is null)
+        string SoFar(long n) => Number(n) + (items is { IsComplete: false } ? "+" : string.Empty); // the rest not read yet
+        if (item is null)
         {
             lines.Add(InfoLine.Text("TREE Statistics"));
             lines.Add(InfoLine.Heading("Logged"));
-            lines.Add(new InfoLine("Folders", Number(Count(model.Root, n => n.State == NodeState.Logged))));
+            lines.Add(new InfoLine("Containers", Number(Count(model.Root, n => n.State == NodeState.Logged))));
             lines.Add(new InfoLine("Shown", Number(model.Rows.Count)));
         }
 
-        if (files is { State: FileListState.Loaded })
+        if (items is { State: PSItemListState.Loaded })
         {
-            if (file is not null)
+            if (item is not null)
             {
-                lines.Add(InfoLine.Text($"{files.Scope.ToString().ToUpperInvariant()} Statistics")); // FOLDER, BRANCH, SHOWALL, GLOBAL
+                lines.Add(InfoLine.Text($"{items.Scope.ToString().ToUpperInvariant()} Statistics")); // CONTAINER, BRANCH, SHOWALL, GLOBAL
             }
 
-            if (files.Spec.IsAll && !files.TagsOnly)
+            if (items.Spec.IsAll && !items.TagsOnly)
             {
-                lines.Add(InfoLine.Heading(file is null ? "Current Folder" : "Logged"));
-                lines.Add(new InfoLine("Files", Number(files.Entries.Count)));
-                lines.Add(new InfoLine("Bytes", Number(files.Bytes)));
+                lines.Add(InfoLine.Heading(item is null ? "Current Container" : "Logged"));
+                lines.Add(new InfoLine("Items", SoFar(items.Entries.Count)));
+                lines.Add(new InfoLine("Bytes", SoFar(items.Bytes)));
             }
             else
             {
                 // A filter: ZTW's Total (everything read) and Matching (listed).
                 lines.Add(InfoLine.Heading("Total"));
-                lines.Add(new InfoLine("Files", Number(files.TotalCount)));
-                lines.Add(new InfoLine("Bytes", Number(files.TotalBytes)));
+                lines.Add(new InfoLine("Items", SoFar(items.TotalCount)));
+                lines.Add(new InfoLine("Bytes", SoFar(items.TotalBytes)));
                 lines.Add(InfoLine.Heading("Matching"));
-                lines.Add(new InfoLine("Files", Number(files.Entries.Count)));
-                lines.Add(new InfoLine("Bytes", Number(files.Bytes)));
+                lines.Add(new InfoLine("Items", SoFar(items.Entries.Count)));
+                lines.Add(new InfoLine("Bytes", SoFar(items.Bytes)));
             }
             lines.Add(InfoLine.Heading("Tagged"));
-            lines.Add(new InfoLine("Files", Number(files.TaggedCount)));
-            lines.Add(new InfoLine("Bytes", Number(files.TaggedBytes)));
+            lines.Add(new InfoLine("Items", Number(items.TaggedCount)));
+            lines.Add(new InfoLine("Bytes", Number(items.TaggedBytes)));
         }
 
         lines.Add(InfoLine.Separator);
         lines.Add(entry.Path);
-        if (file is not null)
+        if (item is not null)
         {
             lines.AddRange(entry.Info.Lines);
             return lines;

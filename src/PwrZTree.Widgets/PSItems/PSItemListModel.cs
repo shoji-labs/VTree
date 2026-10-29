@@ -1,13 +1,13 @@
 namespace PwrZTree.Widgets;
 
 /// <summary>
-/// One leaf item of a container, as the file window shows it: a file, an
-/// environment variable, a registry value... Whatever the provider has, the
-/// fields it lacks stay null and their columns stay blank.
+/// One leaf item of a container, as the item list shows it: whatever the
+/// provider lists (an environment variable, a registry value, a FileSystem
+/// item...). The fields a provider lacks stay null and their columns blank.
 /// </summary>
 /// <param name="Name">The item's name (with its extension).</param>
 /// <param name="Path">Its identity: a drive-qualified path.</param>
-public sealed record FileEntry(string Name, string Path)
+public sealed record PSItemEntry(string Name, string Path)
 {
     /// <summary>Size in bytes, where the provider has one.</summary>
     public long? Length { get; init; }
@@ -39,30 +39,39 @@ public sealed record FileEntry(string Name, string Path)
 }
 
 /// <summary>Reads a container's leaf items. Implemented over PowerShell providers by the module.</summary>
-public interface IFileSource
+public interface IPSItemSource
 {
     /// <summary>The leaf items of <paramref name="container"/>, in the provider's order.</summary>
-    Task<IReadOnlyList<FileEntry>> GetFilesAsync(string container, CancellationToken cancellationToken);
+    Task<IReadOnlyList<PSItemEntry>> GetPSItemsAsync(string container, CancellationToken cancellationToken);
+
+    /// <summary>
+    /// A viewport of them: <paramref name="take"/> items after the first
+    /// <paramref name="skip"/>, in the provider's order (the module's:
+    /// <c>Get-ChildItem | Select-Object -Skip $IndexStart -First $Size</c>,
+    /// which stops reading once it has them). Fewer than asked: the end.
+    /// </summary>
+    async Task<IReadOnlyList<PSItemEntry>> GetPSItemsAsync(string container, int skip, int take, CancellationToken cancellationToken) =>
+        [.. (await GetPSItemsAsync(container, cancellationToken).ConfigureAwait(false)).Skip(skip).Take(take)];
 }
 
-/// <summary>What a file list holds.</summary>
-public enum FileListState
+/// <summary>What an item list holds.</summary>
+public enum PSItemListState
 {
-    /// <summary>No container yet (ZTW: "Directory not logged").</summary>
+    /// <summary>No container, or one not logged (ZTW's "not logged").</summary>
     None,
 
     /// <summary>Being read.</summary>
     Loading,
 
-    /// <summary>Read; <see cref="FileListModel.Entries"/> may be empty.</summary>
+    /// <summary>Read; <see cref="PSItemListModel.Entries"/> may be empty.</summary>
     Loaded,
 
-    /// <summary>The read failed: <see cref="FileListModel.Error"/>.</summary>
+    /// <summary>The read failed: <see cref="PSItemListModel.Error"/>.</summary>
     Failed,
 }
 
 /// <summary>Sort keys (ZTW Alt-S). The tie-breakers follow the spec, §1.2.4.</summary>
-public enum FileSort
+public enum PSItemSort
 {
     /// <summary>Name, then extension.</summary>
     Name,
@@ -95,11 +104,11 @@ public enum FileSort
     Value,
 }
 
-/// <summary>What a file window lists (ZTW's file window modes).</summary>
-public enum FileScope
+/// <summary>What an item list lists (ZTW's modes of its item list).</summary>
+public enum PSItemScope
 {
     /// <summary>One container's items.</summary>
-    Folder,
+    Container,
 
     /// <summary>Branch: the container and every logged one below it.</summary>
     Branch,
@@ -112,31 +121,31 @@ public enum FileScope
 }
 
 /// <summary>
-/// The file window's Model: the leaf items of one container, read through an
-/// <see cref="IFileSource"/> and kept sorted. Loading another container
-/// cancels the read in progress, so moving through the tree never shows a
-/// list that arrived late for a folder already left.
+/// The item list's Model: the leaf items of one container, read through an
+/// <see cref="IPSItemSource"/> a viewport at a time and kept sorted. Loading
+/// another container cancels the read in progress, so moving through the
+/// tree never shows a list that arrived late for a container already left.
 /// </summary>
-public sealed class FileListModel : IDisposable
+public sealed class PSItemListModel : IDisposable
 {
-    private readonly IFileSource _source;
+    private readonly IPSItemSource _source;
     private CancellationTokenSource? _load;
-    private List<FileEntry> _unsorted = [];
+    private List<PSItemEntry> _unsorted = [];
 
     /// <summary>A model reading through <paramref name="source"/>.</summary>
-    public FileListModel(IFileSource source) => _source = source ?? throw new ArgumentNullException(nameof(source));
+    public PSItemListModel(IPSItemSource source) => _source = source ?? throw new ArgumentNullException(nameof(source));
 
     /// <summary>The container listed, or null (for several: the first, where the list was asked for).</summary>
     public string? Container { get; private set; }
 
     /// <summary>What is listed: one container, or a branch, a drive, every drive.</summary>
-    public FileScope Scope { get; private set; }
+    public PSItemScope Scope { get; private set; }
 
     /// <summary>While several containers are read: how many are done, of how many.</summary>
     public (int Done, int Of) Reading { get; private set; }
 
-    /// <summary>Which items are listed (<see cref="FileSpec.All"/>: all).</summary>
-    public FileSpec Spec { get; private set; } = FileSpec.All;
+    /// <summary>Which items are listed (<see cref="PSItemSpec.All"/>: all).</summary>
+    public PSItemSpec Spec { get; private set; } = PSItemSpec.All;
 
     /// <summary>Only the tagged items are listed (ZTW's Tags-Only mode).</summary>
     public bool TagsOnly { get; private set; }
@@ -148,16 +157,16 @@ public sealed class FileListModel : IDisposable
     public long TotalBytes => _unsorted.Sum(e => e.Length ?? 0);
 
     /// <summary>The state of <see cref="Entries"/>.</summary>
-    public FileListState State { get; private set; }
+    public PSItemListState State { get; private set; }
 
     /// <summary>Why the last read failed.</summary>
     public Exception? Error { get; private set; }
 
     /// <summary>The items that pass the filespec (and Tags-Only), sorted.</summary>
-    public IReadOnlyList<FileEntry> Entries { get; private set; } = [];
+    public IReadOnlyList<PSItemEntry> Entries { get; private set; } = [];
 
     /// <summary>The sort key.</summary>
-    public FileSort Sort { get; private set; } = FileSort.Name;
+    public PSItemSort Sort { get; private set; } = PSItemSort.Name;
 
     /// <summary>Largest first, newest first, Z to A.</summary>
     public bool Descending { get; private set; }
@@ -166,10 +175,10 @@ public sealed class FileListModel : IDisposable
     public long Bytes => Entries.Sum(e => e.Length ?? 0);
 
     /// <summary>The tag set the items are tagged in (the module's: <c>$Tagged</c>), or null: nothing can be tagged.</summary>
-    public IFileTags? Tags { get; set; }
+    public IPSItemTags? Tags { get; set; }
 
     /// <summary>The listed items that are tagged, in list order.</summary>
-    public IEnumerable<FileEntry> Tagged => Tags is { } tags ? Entries.Where(tags.IsTagged) : [];
+    public IEnumerable<PSItemEntry> Tagged => Tags is { } tags ? Entries.Where(tags.IsTagged) : [];
 
     /// <summary>How many listed items are tagged.</summary>
     public int TaggedCount => Tagged.Count();
@@ -178,13 +187,13 @@ public sealed class FileListModel : IDisposable
     public long TaggedBytes => Tagged.Sum(e => e.Length ?? 0);
 
     /// <summary>Whether <paramref name="entry"/> is tagged.</summary>
-    public bool IsTagged(FileEntry entry) => Tags?.IsTagged(entry) ?? false;
+    public bool IsTagged(PSItemEntry entry) => Tags?.IsTagged(entry) ?? false;
 
     /// <summary>Tags (ZTW <c>T</c>, Ctrl-T) or untags (<c>U</c>, Ctrl-U) <paramref name="entries"/>.</summary>
-    public void SetTagged(IEnumerable<FileEntry> entries, bool tagged) => Tags?.SetTagged(entries, tagged);
+    public void SetTagged(IEnumerable<PSItemEntry> entries, bool tagged) => Tags?.SetTagged(entries, tagged);
 
     /// <summary>Flips the tags of <paramref name="entries"/> (ZTW <c>I</c>, Ctrl-I).</summary>
-    public void InvertTags(IEnumerable<FileEntry> entries)
+    public void InvertTags(IEnumerable<PSItemEntry> entries)
     {
         ArgumentNullException.ThrowIfNull(entries);
         if (Tags is not { } tags)
@@ -202,7 +211,7 @@ public sealed class FileListModel : IDisposable
     public event EventHandler? Changed;
 
     /// <summary>
-    /// Reads again what is listed (ZTW's F3 in the file window): the same
+    /// Reads again what is listed (ZTW's F3 in the item list): the same
     /// containers, scope and Tags-Only; tags are kept (they are the tag set's).
     /// </summary>
     public Task ReloadAsync() => _containers is { } containers ? LoadAsync(containers, Scope, TagsOnly) : Task.CompletedTask;
@@ -217,7 +226,7 @@ public sealed class FileListModel : IDisposable
     public Task LoadAsync(string container)
     {
         ArgumentNullException.ThrowIfNull(container);
-        return LoadAsync([container], FileScope.Folder);
+        return LoadAsync([container], PSItemScope.Container);
     }
 
     /// <summary>
@@ -226,7 +235,7 @@ public sealed class FileListModel : IDisposable
     /// first one is where the list was asked for. Tags-Only ends with a new
     /// list unless <paramref name="tagsOnly"/>.
     /// </summary>
-    public async Task LoadAsync(IReadOnlyList<string> containers, FileScope scope, bool tagsOnly = false)
+    public async Task LoadAsync(IReadOnlyList<string> containers, PSItemScope scope, bool tagsOnly = false)
     {
         ArgumentNullException.ThrowIfNull(containers);
         _load?.Cancel();
@@ -235,10 +244,19 @@ public sealed class FileListModel : IDisposable
         Container = containers.Count > 0 ? containers[0] : null;
         Scope = scope;
         TagsOnly = tagsOnly;
-        State = FileListState.Loading;
+        State = PSItemListState.Loading;
         Reading = (0, containers.Count);
         Error = null;
-        var read = ReadAllAsync(containers, load.Token);
+        IndexStart = 0;
+        _wantAll = false;
+
+        // One container is read a viewport at a time; a scope's containers are read whole.
+        _byViewport = scope == PSItemScope.Container && containers.Count == 1 ? containers[0] : null;
+        IsComplete = _byViewport is null;
+        var take = ViewportTake();
+        Task<List<PSItemEntry>> read = _byViewport is { } container
+            ? FirstViewportAsync(container, take, load.Token)
+            : ReadContainersAsync(containers, load.Token);
         Read = read;
         Changed?.Invoke(this, EventArgs.Empty);
         try
@@ -250,8 +268,10 @@ public sealed class FileListModel : IDisposable
             }
 
             _unsorted = all;
-            State = FileListState.Loaded;
+            IsComplete = _byViewport is null || all.Count < take;
+            State = PSItemListState.Loaded;
             Arrange();
+            ReadAhead();
         }
         catch (OperationCanceledException) when (load.IsCancellationRequested)
         {
@@ -259,7 +279,7 @@ public sealed class FileListModel : IDisposable
         }
         catch (Exception ex) when (!load.IsCancellationRequested)
         {
-            State = FileListState.Failed;
+            State = PSItemListState.Failed;
             Error = ex;
             _unsorted = [];
             Entries = [];
@@ -269,39 +289,164 @@ public sealed class FileListModel : IDisposable
 
     /// <summary>
     /// The read of what is listed while it is read (it faults when the read
-    /// fails, as <see cref="FileListState.Failed"/>), or null: what a view's
+    /// fails, as <see cref="PSItemListState.Failed"/>), or null: what a view's
     /// <see cref="BusyRing"/> follows.
     /// </summary>
     public Task? Read { get; private set; }
 
-    // Every container's items, one container after the other, counted in Reading.
-    private async Task<List<FileEntry>> ReadAllAsync(IReadOnlyList<string> containers, CancellationToken cancellationToken)
+    /// <summary>The items read before the view says its viewport (and the least a viewport reads).</summary>
+    public const int FirstViewport = 200;
+
+    /// <summary>The viewport the view shows: the index of its first item in <see cref="Entries"/>.</summary>
+    public int IndexStart { get; private set; }
+
+    /// <summary>The viewport the view shows: how many items it holds (until the view says: half the first viewport, so a load reads that viewport alone).</summary>
+    public int Size { get; private set; } = FirstViewport / 2;
+
+    /// <summary>
+    /// Every item of the container has been read. A container is read a viewport at
+    /// a time (<see cref="SetViewport"/>): until then, counts and totals are
+    /// those read so far.
+    /// </summary>
+    public bool IsComplete { get; private set; } = true;
+
+    private string? _byViewport; // the container read a viewport at a time, or null (a scope, read whole)
+    private Task? _more;       // the next viewport being read
+    private bool _wantAll;     // something needs every item: read the rest
+
+    /// <summary>
+    /// The view's viewport (<paramref name="indexStart"/>, <paramref name="size"/>
+    /// items), set as it draws: when it comes near the end of what has been
+    /// read, the next viewport is read, one more viewport ahead.
+    /// </summary>
+    public void SetViewport(int indexStart, int size)
     {
-        var all = new List<FileEntry>();
+        IndexStart = Math.Max(0, indexStart);
+        Size = Math.Max(1, size);
+        ReadAhead();
+    }
+
+    /// <summary>Reads every item of the container that is not read yet (End, a sort by date, tagging the whole list); returns when they are.</summary>
+    public async Task CompleteAsync()
+    {
+        _wantAll = true;
+        while (!IsComplete && State == PSItemListState.Loaded && _load is { IsCancellationRequested: false })
+        {
+            if (_more is not { IsCompleted: false })
+            {
+                ReadAhead();
+            }
+
+            if (_more is { } more)
+            {
+                await more;
+            }
+        }
+    }
+
+    /// <summary>Tags or untags every listed item, once all of them have been read (Ctrl-T, Ctrl-U).</summary>
+    public async Task SetAllTaggedAsync(bool tagged)
+    {
+        await CompleteAsync();
+        SetTagged(Entries, tagged);
+    }
+
+    /// <summary>Flips every listed item's tag, once all of them have been read (Alt-I).</summary>
+    public async Task InvertAllAsync()
+    {
+        await CompleteAsync();
+        InvertTags(Entries);
+    }
+
+    // A sort by anything but the name (or the provider's order) needs every item.
+    private bool NeedsAll => _wantAll || Sort is not (PSItemSort.Name or PSItemSort.Unsorted);
+
+    // How many items the next read takes: everything, or two viewports from where the view is.
+    private int ViewportTake() => NeedsAll ? int.MaxValue : Math.Max(FirstViewport, 2 * Size);
+
+    private async Task<List<PSItemEntry>> FirstViewportAsync(string container, int take, CancellationToken cancellationToken) =>
+        [.. await _source.GetPSItemsAsync(container, 0, take, cancellationToken)];
+
+    // The next viewport, when the view's viewport reaches past what is read (or everything is wanted).
+    private void ReadAhead()
+    {
+        if (IsComplete || _byViewport is null || State != PSItemListState.Loaded || _more is { IsCompleted: false } || _load is not { } load)
+        {
+            return;
+        }
+
+        if (!NeedsAll && Entries.Count >= IndexStart + (2 * Size))
+        {
+            return;
+        }
+
+        _more = NextViewportAsync(_byViewport, ViewportTake(), load.Token);
+    }
+
+    private async Task NextViewportAsync(string container, int take, CancellationToken cancellationToken)
+    {
+        var read = _source.GetPSItemsAsync(container, _unsorted.Count, take, cancellationToken);
+        Read = read;
+        try
+        {
+            // No ConfigureAwait(false): the model is changed on the caller's (UI) context.
+            var items = await read;
+            if (cancellationToken.IsCancellationRequested)
+            {
+                return;
+            }
+
+            _unsorted.AddRange(items);
+            IsComplete = items.Count < take;
+            Arrange();
+        }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+        {
+            return; // another container took over
+        }
+        catch (Exception ex) when (!cancellationToken.IsCancellationRequested)
+        {
+            State = PSItemListState.Failed;
+            Error = ex;
+            IsComplete = true;
+            Changed?.Invoke(this, EventArgs.Empty);
+            return;
+        }
+
+        _more = null;
+        ReadAhead(); // a filespec may leave the viewport short: read on
+    }
+
+    // Every container's items, one container after the other, counted in Reading.
+    private async Task<List<PSItemEntry>> ReadContainersAsync(IReadOnlyList<string> containers, CancellationToken cancellationToken)
+    {
+        var all = new List<PSItemEntry>();
         foreach (var container in containers)
         {
             // No ConfigureAwait(false): the count is the model's, changed on the caller's (UI) context.
-            all.AddRange(await _source.GetFilesAsync(container, cancellationToken));
+            all.AddRange(await _source.GetPSItemsAsync(container, cancellationToken));
             cancellationToken.ThrowIfCancellationRequested();
             Reading = (Reading.Done + 1, containers.Count);
             if (containers.Count > 1)
             {
-                Changed?.Invoke(this, EventArgs.Empty); // "Reading 3 of 40 folders"
+                Changed?.Invoke(this, EventArgs.Empty); // "Reading 3 of 40 containers"
             }
         }
 
         return all;
     }
 
-    /// <summary>Lists nothing: no folder (a folder not logged), and the scope back to a folder.</summary>
+    /// <summary>Lists nothing: no container (a container not logged), and the scope back to a container.</summary>
     public void Clear()
     {
         _load?.Cancel();
         _containers = null;
+        _byViewport = null;
+        IsComplete = true;
         Container = null;
-        Scope = FileScope.Folder;
+        Scope = PSItemScope.Container;
         TagsOnly = false;
-        State = FileListState.None;
+        State = PSItemListState.None;
         Error = null;
         _unsorted = [];
         Entries = [];
@@ -317,18 +462,20 @@ public sealed class FileListModel : IDisposable
     }
 
     /// <summary>Sorts by <paramref name="sort"/>.</summary>
-    public void SetSort(FileSort sort, bool descending = false)
+    public void SetSort(PSItemSort sort, bool descending = false)
     {
         Sort = sort;
         Descending = descending;
         Arrange();
+        ReadAhead(); // a sort by date or size needs every item
     }
 
     /// <summary>Lists only the items that pass <paramref name="spec"/> (ZTW F).</summary>
-    public void SetSpec(FileSpec spec)
+    public void SetSpec(PSItemSpec spec)
     {
         Spec = spec ?? throw new ArgumentNullException(nameof(spec));
         Arrange();
+        ReadAhead();
     }
 
     /// <summary>Lists only the tagged items, or all again (ZTW's Tags-Only).</summary>
@@ -336,28 +483,29 @@ public sealed class FileListModel : IDisposable
     {
         TagsOnly = tagsOnly;
         Arrange();
+        ReadAhead();
     }
 
     private void Arrange()
     {
         var listed = _unsorted.Where(Spec.IsMatch).Where(e => !TagsOnly || IsTagged(e)).ToList();
-        IEnumerable<FileEntry> sorted = listed;
+        IEnumerable<PSItemEntry> sorted = listed;
         var names = StringComparer.CurrentCultureIgnoreCase;
-        if (Sort != FileSort.Unsorted)
+        if (Sort != PSItemSort.Unsorted)
         {
             var ordered = Sort switch
             {
-                FileSort.Extension => listed.OrderBy(e => e.Extension, names).ThenBy(e => e.Stem, names),
-                FileSort.Date => listed.OrderBy(e => e.Modified ?? DateTime.MinValue).ThenBy(e => e.Name, names),
-                FileSort.Time => listed.OrderBy(e => e.Modified?.TimeOfDay ?? TimeSpan.Zero).ThenBy(e => e.Modified ?? DateTime.MinValue).ThenBy(e => e.Name, names),
-                FileSort.Size => listed.OrderBy(e => e.Length ?? -1).ThenBy(e => e.Name, names),
-                FileSort.Length => listed.OrderBy(e => e.Name.Length).ThenBy(e => e.Name, names),
-                FileSort.Alpha => listed.OrderBy(e => FromFirstLetter(e.Name), names).ThenBy(e => e.Name, names),
-                FileSort.Number => listed.OrderBy(e => e.Name, NaturalOrder.Instance),
-                FileSort.Value => listed.OrderBy(e => NaturalOrder.LeadingNumber(e.Name)).ThenBy(e => e.Name, names),
+                PSItemSort.Extension => listed.OrderBy(e => e.Extension, names).ThenBy(e => e.Stem, names),
+                PSItemSort.Date => listed.OrderBy(e => e.Modified ?? DateTime.MinValue).ThenBy(e => e.Name, names),
+                PSItemSort.Time => listed.OrderBy(e => e.Modified?.TimeOfDay ?? TimeSpan.Zero).ThenBy(e => e.Modified ?? DateTime.MinValue).ThenBy(e => e.Name, names),
+                PSItemSort.Size => listed.OrderBy(e => e.Length ?? -1).ThenBy(e => e.Name, names),
+                PSItemSort.Length => listed.OrderBy(e => e.Name.Length).ThenBy(e => e.Name, names),
+                PSItemSort.Alpha => listed.OrderBy(e => FromFirstLetter(e.Name), names).ThenBy(e => e.Name, names),
+                PSItemSort.Number => listed.OrderBy(e => e.Name, NaturalOrder.Instance),
+                PSItemSort.Value => listed.OrderBy(e => NaturalOrder.LeadingNumber(e.Name)).ThenBy(e => e.Name, names),
                 _ => listed.OrderBy(e => e.Stem, names).ThenBy(e => e.Extension, names),
             };
-            sorted = ordered.ThenBy(e => e.Path, names); // the same name in several folders: by its path
+            sorted = ordered.ThenBy(e => e.Path, names); // the same name in several containers: by its path
             if (Descending)
             {
                 sorted = sorted.Reverse();

@@ -63,7 +63,7 @@ public static class ViewerSources
     /// it is shown. Call on the user's pipeline thread (drives are snapshot
     /// there); provider content is read in <paramref name="space"/>.
     /// </summary>
-    public static async Task<(IByteSource Source, string? Notice)> OpenAsync(SessionState session, ProviderSpace space, FileEntry entry, int width, CancellationToken cancellationToken = default)
+    public static async Task<(IByteSource Source, string? Notice)> OpenAsync(SessionState session, ProviderSpace space, PSItemEntry entry, int width, CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(session);
         ArgumentNullException.ThrowIfNull(space);

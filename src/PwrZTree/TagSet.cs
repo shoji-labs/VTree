@@ -27,7 +27,7 @@ namespace PwrZTree;
 /// thread that changed the set; a UI posts it to its own thread.
 /// </para>
 /// </remarks>
-public sealed class TagSet : IReadOnlyList<PSObject>, IFileTags
+public sealed class TagSet : IReadOnlyList<PSObject>, IPSItemTags
 {
     /// <summary>The variable's name: <c>$Tagged</c>.</summary>
     public const string VariableName = "Tagged";
@@ -185,13 +185,13 @@ public sealed class TagSet : IReadOnlyList<PSObject>, IFileTags
     /// <summary>"3 tagged": the set's own text, for string contexts.</summary>
     public override string ToString() => $"{Count} tagged";
 
-    bool IFileTags.IsTagged(FileEntry entry)
+    bool IPSItemTags.IsTagged(PSItemEntry entry)
     {
         ArgumentNullException.ThrowIfNull(entry);
         return Contains(entry.Data);
     }
 
-    void IFileTags.SetTagged(IEnumerable<FileEntry> entries, bool tagged)
+    void IPSItemTags.SetTagged(IEnumerable<PSItemEntry> entries, bool tagged)
     {
         ArgumentNullException.ThrowIfNull(entries);
         Change(entries.Select(e => e.Data).Where(d => KeyOf(d) is not null)!, tagged);

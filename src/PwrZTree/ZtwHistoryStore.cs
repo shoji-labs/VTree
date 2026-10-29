@@ -25,7 +25,7 @@ public sealed class ZtwHistoryStore(string path) : IHistoryStore
         var name = list switch
         {
             ZtwHistory.Destination => "Path",
-            ZtwHistory.FileSpec => "Filespec",
+            ZtwHistory.PSItemSpec => "Filespec",
             ZtwHistory.Execute => "Command",
             _ => list,
         };
@@ -36,7 +36,7 @@ public sealed class ZtwHistoryStore(string path) : IHistoryStore
     public static string? SeparatorFor(string list) => list switch
     {
         ZtwHistory.FileRename or ZtwHistory.DirectoryRename => "|",
-        ZtwHistory.FileSpec => ",",
+        ZtwHistory.PSItemSpec => ",",
         _ => null,
     };
 

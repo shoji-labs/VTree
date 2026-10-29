@@ -5,7 +5,7 @@ using System.Text.RegularExpressions;
 namespace PwrZTree.Widgets;
 
 /// <summary>
-/// ZTW's filespec (spec §1.4): which items the file window lists. Names,
+/// ZTW's filespec (spec §1.4): which items the item list lists. Names,
 /// dates and sizes, positive and negative, e.g. <c>*.log,-debug*</c>,
 /// <c>&gt;=1-1-2026,&lt;2-1-2026</c>, <c>&gt;s1048576</c>, with an optional
 /// label (<c>Big: &gt;s50000000</c>). Matching ignores case.
@@ -30,16 +30,16 @@ namespace PwrZTree.Widgets;
 /// providers' items) is not judged by that group.
 /// </para>
 /// </remarks>
-public sealed class FileSpec
+public sealed class PSItemSpec
 {
     private readonly List<NamePattern> _names = [];
     private readonly List<Bound> _dates = [];
     private readonly List<Bound> _sizes = [];
 
-    private FileSpec(string text) => Text = text;
+    private PSItemSpec(string text) => Text = text;
 
     /// <summary>Everything (<c>*</c>).</summary>
-    public static FileSpec All { get; } = Parse("*");
+    public static PSItemSpec All { get; } = Parse("*");
 
     /// <summary>The spec as typed.</summary>
     public string Text { get; }
@@ -51,10 +51,10 @@ public sealed class FileSpec
     public bool IsAll => _dates.Count == 0 && _sizes.Count == 0 && _names.All(n => !n.Negative && n.MatchesEverything);
 
     /// <summary>The spec, or why it is not one (<see cref="FormatException"/>).</summary>
-    public static FileSpec Parse(string text)
+    public static PSItemSpec Parse(string text)
     {
         ArgumentNullException.ThrowIfNull(text);
-        var spec = new FileSpec(text.Trim());
+        var spec = new PSItemSpec(text.Trim());
         var body = spec.Text;
         if (Regex.Match(body, @"^\s*([^\s"":,;<>=\-][^"":,;]*?)\s*:\s*(.*)$") is { Success: true } labelled && !IsDriveLetter(labelled.Groups[1].Value))
         {
@@ -71,7 +71,7 @@ public sealed class FileSpec
     }
 
     /// <summary>Whether <paramref name="entry"/> passes.</summary>
-    public bool IsMatch(FileEntry entry)
+    public bool IsMatch(PSItemEntry entry)
     {
         ArgumentNullException.ThrowIfNull(entry);
         return Names(entry) && Bounds(_dates, entry.Modified?.Date.Ticks) && Bounds(_sizes, entry.Length);
@@ -82,7 +82,7 @@ public sealed class FileSpec
 
     private static bool IsDriveLetter(string label) => label.Length == 1 && char.IsAsciiLetter(label[0]);
 
-    private bool Names(FileEntry entry)
+    private bool Names(PSItemEntry entry)
     {
         var (stem, extension) = (entry.Stem, entry.Extension.TrimStart('.'));
         var positives = _names.Where(n => !n.Negative).ToList();

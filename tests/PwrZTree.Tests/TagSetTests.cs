@@ -118,7 +118,7 @@ public sealed class TagSetTests : IDisposable
     [Fact]
     public Task The_file_window_tags_into_the_variable() => _engine.OnUiThreadAsync(async () =>
     {
-        var model = new FileListModel(new ProviderFileSource(_engine.Session, _space)) { Tags = _set };
+        var model = new PSItemListModel(new ProviderPSItemSource(_engine.Session, _space)) { Tags = _set };
         await model.LoadAsync(_dir);
 
         model.SetTagged(model.Entries.Where(e => e.Extension == ".log"), tagged: true);
@@ -143,7 +143,7 @@ public sealed class TagSetTests : IDisposable
             @"New-ItemProperty -Path HKCU:\Software\PwrZTreeTagTest -Name Two -Value 2 -PropertyType DWord -Force | Out-Null");
         try
         {
-            var model = new FileListModel(new ProviderFileSource(_engine.Session, _space)) { Tags = _set };
+            var model = new PSItemListModel(new ProviderPSItemSource(_engine.Session, _space)) { Tags = _set };
             await model.LoadAsync(@"HKCU:\Software\PwrZTreeTagTest");
 
             model.SetTagged([model.Entries.Single(e => e.Name == "Two")], tagged: true);

@@ -19,7 +19,7 @@ public sealed class ViewerSourcesTests : IDisposable
 
     private async Task<ViewerModel> ViewAsync(string container, string name)
     {
-        var files = new FileListModel(new ProviderFileSource(_engine.Session, _space));
+        var files = new PSItemListModel(new ProviderPSItemSource(_engine.Session, _space));
         await files.LoadAsync(container);
         var entry = files.Entries.Single(e => e.Name == name);
         var (source, notice) = await ViewerSources.OpenAsync(_engine.Session, _space, entry, 80);

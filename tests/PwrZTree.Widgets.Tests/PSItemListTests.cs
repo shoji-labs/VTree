@@ -3,14 +3,14 @@ using PwrZTree.Terminal;
 
 namespace PwrZTree.Widgets.Tests;
 
-/// <summary>The file window: ZTW's four formats, column-major columns, and loading.</summary>
-public class FileListTests
+/// <summary>The item list: ZTW's four formats, column-major columns, and reading a viewport at a time.</summary>
+public class PSItemListTests
 {
-    private sealed class Source(Func<string, IReadOnlyList<FileEntry>> files) : IFileSource
+    private sealed class Source(Func<string, IReadOnlyList<PSItemEntry>> files) : IPSItemSource
     {
         public TaskCompletionSource? Gate { get; set; }
 
-        public async Task<IReadOnlyList<FileEntry>> GetFilesAsync(string container, CancellationToken cancellationToken)
+        public async Task<IReadOnlyList<PSItemEntry>> GetPSItemsAsync(string container, CancellationToken cancellationToken)
         {
             if (Gate is { } gate)
             {
@@ -21,34 +21,106 @@ public class FileListTests
         }
     }
 
-    private static FileEntry File(string name, long length = 1234, string attributes = "-a---") =>
+    private static PSItemEntry Item(string name, long length = 1234, string attributes = "-a---") =>
         new(name, @"Z:\" + name) { Length = length, Attributes = attributes, Modified = new DateTime(2026, 9, 26, 18, 0, 0) };
 
-    private static (FileListModel Model, FileListView View, Surface Surface, Screen Screen) Make(int height, int width, params FileEntry[] entries)
+    private static (PSItemListModel Model, PSItemListView View, Surface Surface, Screen Screen) Make(int height, int width, params PSItemEntry[] entries)
     {
-        var model = new FileListModel(new Source(_ => entries));
+        var model = new PSItemListModel(new Source(_ => entries));
         model.LoadAsync("Z:\\").GetAwaiter().GetResult();
         var screen = new Screen(height, width, new UiThread());
-        var view = screen.Add(new FileListView(model) { Bounds = new Rect(0, 0, height, width) });
+        var view = screen.Add(new PSItemListView(model) { Bounds = new Rect(0, 0, height, width) });
         return (model, view, new Surface(height, width), screen);
     }
 
     private static string Row(Surface s, int row) => s.RowText(row).TrimEnd();
 
+    // A container of `count` items that records every viewport asked for (skip, take), as Select-Object -Skip -First cuts it.
+    private sealed class ViewportSource(int count) : IPSItemSource
+    {
+        public List<(int Skip, int Take)> Viewports { get; } = [];
+
+        public Task<IReadOnlyList<PSItemEntry>> GetPSItemsAsync(string container, CancellationToken cancellationToken) =>
+            GetPSItemsAsync(container, 0, int.MaxValue, cancellationToken);
+
+        public Task<IReadOnlyList<PSItemEntry>> GetPSItemsAsync(string container, int skip, int take, CancellationToken cancellationToken)
+        {
+            lock (Viewports)
+            {
+                Viewports.Add((skip, take));
+            }
+
+            var available = Math.Max(0, count - skip);
+            IReadOnlyList<PSItemEntry> viewport = [.. Enumerable.Range(skip, Math.Min(take, available)).Select(i => Item($"item{i:d6}.txt"))];
+            return Task.FromResult(viewport);
+        }
+    }
+
+    private static readonly TimeSpan Patience = TimeSpan.FromSeconds(10);
+
+    private static async Task UntilAsync(Func<bool> condition)
+    {
+        var deadline = DateTime.UtcNow + Patience;
+        while (!condition() && DateTime.UtcNow < deadline)
+        {
+            await Task.Delay(TimeSpan.FromMilliseconds(10));
+        }
+
+        Assert.True(condition(), "the list never got there");
+    }
+
+    [Fact]
+    public async Task A_container_is_read_a_window_at_a_time_from_where_the_view_is()
+    {
+        var count = 10_000;
+        var (top, size) = (150, 50);
+        var source = new ViewportSource(count);
+        var model = new PSItemListModel(source);
+
+        await model.LoadAsync(@"Z:\big");
+        var first = model.Entries.Count;
+        model.SetViewport(top, size); // the view nears the end of what is read
+        await UntilAsync(() => model.Entries.Count > first);
+
+        Assert.Equal(PSItemListModel.FirstViewport, first); // only the first viewport, not the container
+        Assert.Equal((0, PSItemListModel.FirstViewport), source.Viewports[0]);
+        Assert.Equal(first, source.Viewports[1].Skip); // the next viewport starts where the read ended
+        Assert.False(model.IsComplete);
+        Assert.True(model.Entries.Count < count);
+    }
+
+    [Fact]
+    public async Task Everything_is_read_when_the_whole_list_is_needed()
+    {
+        var count = 1_000;
+        var completed = new PSItemListModel(new ViewportSource(count));
+        var byDate = new PSItemListModel(new ViewportSource(count));
+
+        await completed.LoadAsync(@"Z:\big");
+        await completed.CompleteAsync(); // End, tagging every item
+        await byDate.LoadAsync(@"Z:\big");
+        byDate.SetSort(PSItemSort.Date); // a sort by anything but the name needs every item
+        await UntilAsync(() => byDate.IsComplete);
+
+        Assert.True(completed.IsComplete);
+        Assert.Equal(count, completed.Entries.Count);
+        Assert.Equal(count, byDate.Entries.Count);
+    }
+
     [Fact]
     public async Task Reloading_reads_the_same_containers_again()
     {
         var reads = new List<string>();
-        var listed = new List<FileEntry> { File("a.txt") };
-        var model = new FileListModel(new Source(container => { reads.Add(container); return listed.ToList(); }));
+        var listed = new List<PSItemEntry> { Item("a.txt") };
+        var model = new PSItemListModel(new Source(container => { reads.Add(container); return listed.ToList(); }));
         string[] containers = [@"Z:\one", @"Z:\two"];
-        await model.LoadAsync(containers, FileScope.Branch);
-        listed.Add(File("b.txt"));
+        await model.LoadAsync(containers, PSItemScope.Branch);
+        listed.Add(Item("b.txt"));
 
         await model.ReloadAsync();
 
         Assert.Equal([.. containers, .. containers], reads);
-        Assert.Equal(FileScope.Branch, model.Scope);
+        Assert.Equal(PSItemScope.Branch, model.Scope);
         var each = 2;
         Assert.Equal(each * containers.Length, model.Entries.Count);
     }
@@ -56,16 +128,16 @@ public class FileListTests
     [Fact]
     public void Names_split_at_the_extension_and_dotfiles_have_none()
     {
-        Assert.Equal(("notes", ".log"), (File("notes.log").Stem, File("notes.log").Extension));
-        Assert.Equal((".gitignore", ""), (File(".gitignore").Stem, File(".gitignore").Extension));
-        Assert.Equal(("LICENSE", ""), (File("LICENSE").Stem, File("LICENSE").Extension));
-        Assert.Equal(("archive.tar", ".gz"), (File("archive.tar.gz").Stem, File("archive.tar.gz").Extension));
+        Assert.Equal(("notes", ".log"), (Item("notes.log").Stem, Item("notes.log").Extension));
+        Assert.Equal((".gitignore", ""), (Item(".gitignore").Stem, Item(".gitignore").Extension));
+        Assert.Equal(("LICENSE", ""), (Item("LICENSE").Stem, Item("LICENSE").Extension));
+        Assert.Equal(("archive.tar", ".gz"), (Item("archive.tar.gz").Stem, Item("archive.tar.gz").Extension));
     }
 
     [Fact]
     public void Name_format_fills_columns_top_to_bottom()
     {
-        var entries = Enumerable.Range(1, 7).Select(i => File($"file{i}.txt")).ToArray();
+        var entries = Enumerable.Range(1, 7).Select(i => Item($"file{i}.txt")).ToArray();
         var (_, view, s, screen) = Make(3, 60, entries);
 
         screen.Render(s);
@@ -80,7 +152,7 @@ public class FileListTests
     [Fact]
     public void Right_moves_a_whole_column_and_scrolls_by_columns()
     {
-        var entries = Enumerable.Range(1, 10).Select(i => File($"f{i:D2}.txt")).ToArray();
+        var entries = Enumerable.Range(1, 10).Select(i => Item($"f{i:D2}.txt")).ToArray();
         var (_, view, _, _) = Make(3, 30, entries);   // one column of 3 fits
 
         view.MoveBy(1);
@@ -95,8 +167,8 @@ public class FileListTests
     [Fact]
     public void Name_size_shows_size_with_separators_and_attributes()
     {
-        var (_, view, s, screen) = Make(2, 60, File("deploy.ps1", 1563, ".a.."));
-        view.Format = FileListFormat.NameSize;
+        var (_, view, s, screen) = Make(2, 60, Item("deploy.ps1", 1563, ".a.."));
+        view.Format = PSItemListFormat.NameSize;
 
         screen.Render(s);
 
@@ -107,8 +179,8 @@ public class FileListTests
     [Fact]
     public void Details_is_one_column_with_date_and_time()
     {
-        var (_, view, s, screen) = Make(2, 70, File("deploy.ps1", 1563, ".a.."));
-        view.Format = FileListFormat.Details;
+        var (_, view, s, screen) = Make(2, 70, Item("deploy.ps1", 1563, ".a.."));
+        view.Format = PSItemListFormat.Details;
 
         screen.Render(s);
 
@@ -122,8 +194,8 @@ public class FileListTests
     {
         const int wide = 160;
         const string longest = "release-notes";
-        var (_, view, s, screen) = Make(3, wide, File(longest + ".md", 1563, ".a.."), File("a.txt", 7, ".a.."));
-        view.Format = FileListFormat.Details;
+        var (_, view, s, screen) = Make(3, wide, Item(longest + ".md", 1563, ".a.."), Item("a.txt", 7, ".a.."));
+        view.Format = PSItemListFormat.Details;
 
         screen.Render(s);
 
@@ -137,24 +209,24 @@ public class FileListTests
     [Fact]
     public void Long_name_keeps_the_extension_on_the_name_and_cycling_returns_to_name()
     {
-        var (_, view, s, screen) = Make(2, 40, File("deploy.ps1"));
+        var (_, view, s, screen) = Make(2, 40, Item("deploy.ps1"));
         view.CycleFormat();
         view.CycleFormat();
         view.CycleFormat();
 
         screen.Render(s);
 
-        Assert.Equal(FileListFormat.LongName, view.Format);
+        Assert.Equal(PSItemListFormat.LongName, view.Format);
         Assert.Equal(" deploy.ps1", Row(s, 0));
         view.CycleFormat();
-        Assert.Equal(FileListFormat.Name, view.Format);
+        Assert.Equal(PSItemListFormat.Name, view.Format);
     }
 
     [Fact]
     public void Values_take_the_place_of_sizes()
     {
-        var (_, view, s, screen) = Make(2, 60, new FileEntry("PATH", @"Env:\PATH") { Value = @"C:\bin;C:\tools" });
-        view.Format = FileListFormat.NameSize;
+        var (_, view, s, screen) = Make(2, 60, new PSItemEntry("PATH", @"Env:\PATH") { Value = @"C:\bin;C:\tools" });
+        view.Format = PSItemListFormat.NameSize;
 
         screen.Render(s);
 
@@ -167,7 +239,7 @@ public class FileListTests
     public void The_cursor_bar_and_links_are_drawn()
     {
         var link = new Hyperlink(new Uri("file://host/Z:/a.txt"));
-        var (_, view, s, screen) = Make(2, 30, File("a.txt"), File("b.txt"));
+        var (_, view, s, screen) = Make(2, 30, Item("a.txt"), Item("b.txt"));
         view.Links = e => e.Name == "a.txt" ? link : null;
 
         screen.Render(s);
@@ -182,23 +254,23 @@ public class FileListTests
     {
         var (model, _, s, screen) = Make(1, 30);
         screen.Render(s);
-        Assert.Equal(" No files", Row(s, 0));
+        Assert.Equal(" No items", Row(s, 0));
 
         model.Clear();
         screen.Render(s);
         Assert.Equal(" Not logged", Row(s, 0));
 
-        var failing = new FileListModel(new Source(_ => throw new UnauthorizedAccessException("Access denied!")));
+        var failing = new PSItemListModel(new Source(_ => throw new UnauthorizedAccessException("Access denied!")));
         await failing.LoadAsync("Z:\\");
-        Assert.Equal(FileListState.Failed, failing.State);
+        Assert.Equal(PSItemListState.Failed, failing.State);
         Assert.Equal("Access denied!", failing.Error?.Message);
     }
 
     [Fact]
     public async Task A_later_load_wins_over_one_still_reading()
     {
-        var source = new Source(path => [File(path.Trim('\\', ':') + ".txt")]) { Gate = new TaskCompletionSource() };
-        var model = new FileListModel(source);
+        var source = new Source(path => [Item(path.Trim('\\', ':') + ".txt")]) { Gate = new TaskCompletionSource() };
+        var model = new PSItemListModel(source);
 
         var first = model.LoadAsync("A:\\");
         source.Gate = null;
@@ -212,34 +284,34 @@ public class FileListTests
     [Fact]
     public async Task Sorting_by_extension_size_and_descending()
     {
-        var model = new FileListModel(new Source(_ => [File("b.log", 5), File("a.txt", 50), File("c.ini", 500)]));
+        var model = new PSItemListModel(new Source(_ => [Item("b.log", 5), Item("a.txt", 50), Item("c.ini", 500)]));
         await model.LoadAsync("Z:\\");
         Assert.Equal(["a.txt", "b.log", "c.ini"], model.Entries.Select(e => e.Name));
 
-        model.SetSort(FileSort.Extension);
+        model.SetSort(PSItemSort.Extension);
         Assert.Equal(["c.ini", "b.log", "a.txt"], model.Entries.Select(e => e.Name));
 
-        model.SetSort(FileSort.Size, descending: true);
+        model.SetSort(PSItemSort.Size, descending: true);
         Assert.Equal(["c.ini", "a.txt", "b.log"], model.Entries.Select(e => e.Name));
         Assert.Equal(555, model.Bytes);
     }
 
-    private static (FileListModel Model, FileListView View, FileTags Tags, Screen Screen) Tagging(params FileEntry[] entries)
+    private static (PSItemListModel Model, PSItemListView View, PSItemTags Tags, Screen Screen) Tagging(params PSItemEntry[] entries)
     {
         var (model, view, _, screen) = Make(4, 40, entries);
-        var tags = new FileTags();
+        var tags = new PSItemTags();
         model.Tags = tags;
-        _ = new FileListController(view);
+        _ = new PSItemListController(view);
         screen.Focus.Focus(view);
         return (model, view, tags, screen);
     }
 
-    private static string[] TaggedNames(FileListModel model) => [.. model.Tagged.Select(e => e.Name)];
+    private static string[] TaggedNames(PSItemListModel model) => [.. model.Tagged.Select(e => e.Name)];
 
     [Fact]
     public void T_and_U_tag_and_untag_the_current_item_and_move_down()
     {
-        var (model, view, _, screen) = Tagging(File("a.txt"), File("b.txt"), File("c.txt"));
+        var (model, view, _, screen) = Tagging(Item("a.txt"), Item("b.txt"), Item("c.txt"));
 
         screen.Dispatch(new KeyInput(KeyCode.Character, 't'));
         screen.Dispatch(new KeyInput(KeyCode.Character, 'T'));
@@ -255,7 +327,7 @@ public class FileListTests
     [Fact]
     public void Space_flips_the_current_tag_and_moves_down()
     {
-        var (model, view, _, screen) = Tagging(File("a.txt"), File("b.txt"));
+        var (model, view, _, screen) = Tagging(Item("a.txt"), Item("b.txt"));
 
         screen.Dispatch(new KeyInput(KeyCode.Character, ' '));
         Assert.Equal(["a.txt"], TaggedNames(model));
@@ -269,7 +341,7 @@ public class FileListTests
     [Fact]
     public void Ctrl_T_tags_the_whole_list_Ctrl_U_untags_it_and_Ctrl_I_inverts_it()
     {
-        var (model, _, _, screen) = Tagging(File("a.txt", 10), File("b.txt", 20), File("c.txt", 30));
+        var (model, _, _, screen) = Tagging(Item("a.txt", 10), Item("b.txt", 20), Item("c.txt", 30));
 
         screen.Dispatch(new KeyInput(KeyCode.Character, 't', KeyModifiers.Control));
         Assert.Equal(3, model.TaggedCount);
@@ -286,7 +358,7 @@ public class FileListTests
     [Fact]
     public void A_tagged_item_has_the_diamond_in_the_gutter_and_the_bar_covers_it()
     {
-        var (model, view, _, screen) = Tagging(File("a.txt"), File("b.txt"));
+        var (model, view, _, screen) = Tagging(Item("a.txt"), Item("b.txt"));
         model.SetTagged(model.Entries, tagged: true);
         var s = new Surface(4, 40);
 
@@ -301,7 +373,7 @@ public class FileListTests
     [Fact]
     public void Tags_changed_elsewhere_raise_Changed_and_show_on_the_next_frame()
     {
-        var (model, _, tags, screen) = Tagging(File("a.txt"), File("b.txt"));
+        var (model, _, tags, screen) = Tagging(Item("a.txt"), Item("b.txt"));
         var changes = 0;
         tags.Changed += (_, _) => changes++;
 
@@ -318,8 +390,8 @@ public class FileListTests
     [Fact]
     public void Without_a_tag_set_the_tag_keys_do_nothing()
     {
-        var (model, view, _, screen) = Make(4, 40, File("a.txt"), File("b.txt"));
-        _ = new FileListController(view);
+        var (model, view, _, screen) = Make(4, 40, Item("a.txt"), Item("b.txt"));
+        _ = new PSItemListController(view);
         screen.Focus.Focus(view);
 
         screen.Dispatch(new KeyInput(KeyCode.Character, 't'));
