@@ -1409,7 +1409,7 @@ public sealed class SessionMode : IDisposable
     // window at the bottom of the desktop, full width.
     private (TerminalPane Pane, TerminalPaneController Controller, Window Window) NewPaneWindow(string title, int rows)
     {
-        var pane = new TerminalPane { IsFullScreen = true, Title = title };
+        var pane = new TerminalPane { Chrome = PaneChrome.None, Title = title }; // the window around it is its chrome
         pane.LayoutUpdated += (s, e) => _paneMoved = true;
         var window = new Window(pane, title) { TaskTitle = title };
         _tiles.Add(window, rows == 0 ? 0 : HalfTile()); // half the screen, below or beside (ArrangeTiles)

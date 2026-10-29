@@ -28,15 +28,14 @@ public sealed class TerminalPane : Element
     /// <summary>One line: the program keeps running, its screen is hidden.</summary>
     public bool IsMinimised { get; set; }
 
-    /// <summary>No frame: the program has all of the pane (the host gives it the whole terminal).</summary>
-    public bool IsFullScreen { get; set; }
-
     /// <summary>
-    /// Only a title bar on top, no sides or bottom: the interior is full
-    /// width, as a console's is (the eXecute pane, where PSReadLine draws
-    /// the prompt inside the pane and wraps at the console's width).
+    /// What surrounds the program: <see cref="PaneChrome.Frame"/> (the
+    /// default), <see cref="PaneChrome.TitleBar"/> (a console's full-width
+    /// interior), <see cref="PaneChrome.None"/> (inside a <see cref="Window"/>,
+    /// or full screen), a <see cref="FrameChrome"/> with other glyphs or
+    /// labels, or a chrome of the application's own.
     /// </summary>
-    public bool IsTitleBarOnly { get; set; }
+    public PaneChrome Chrome { get; set; } = PaneChrome.Frame;
 
     /// <summary>The key that starts a pane command (shown on the frame).</summary>
     public string PrefixLabel { get; set; } = "F12";
@@ -66,12 +65,8 @@ public sealed class TerminalPane : Element
 
     private Style? _warningStyle;
 
-    /// <summary>Where the program draws, relative to the pane: inside the frame. Empty when minimised.</summary>
-    public Rect Interior => IsMinimised ? default
-        : IsFullScreen ? new Rect(0, 0, Bounds.Height, Bounds.Width)
-        : IsTitleBarOnly ? (Bounds.Height < 2 ? default : new Rect(1, 0, Bounds.Height - 1, Bounds.Width))
-        : Bounds.Height < 3 || Bounds.Width < 3 ? default
-        : new Rect(1, 1, Bounds.Height - 2, Bounds.Width - 2);
+    /// <summary>Where the program draws, relative to the pane: inside its chrome. Empty when minimised.</summary>
+    public Rect Interior => IsMinimised ? default : Chrome.InteriorOf(new Size(Bounds.Width, Bounds.Height));
 
     /// <summary><see cref="Interior"/> in screen coordinates: the viewport to give the program.</summary>
     public Rect ScreenInterior
@@ -94,135 +89,16 @@ public sealed class TerminalPane : Element
 
         if (IsMinimised)
         {
-            RenderStrip(canvas);
+            Chrome.RenderMinimised(canvas, this);
             return;
         }
 
-        if (IsFullScreen)
-        {
-            canvas.Reserve(Interior);
-            return;
-        }
-
-        var w = canvas.Width;
-        var h = canvas.Height;
-        if (IsTitleBarOnly)
-        {
-            RenderTitleBar(canvas, w);
-            if (!Interior.IsEmpty)
-            {
-                canvas.Reserve(Interior);
-            }
-
-            return;
-        }
-        canvas.Fill(new Rect(0, 0, 1, w), '─', FrameStyle);
-        canvas.Fill(new Rect(h - 1, 0, 1, w), '─', FrameStyle);
-        canvas.Fill(new Rect(1, 0, h - 2, 1), '│', FrameStyle);
-        canvas.Fill(new Rect(1, w - 1, h - 2, 1), '│', FrameStyle);
-        canvas.Write(0, 0, "┌", FrameStyle);
-        canvas.Write(0, w - 1, "┐", FrameStyle);
-        canvas.Write(h - 1, 0, "└", FrameStyle);
-        canvas.Write(h - 1, w - 1, "┘", FrameStyle);
-
-        // ┤ label ├ pieces on the top border: the state on the right, the title in what is left.
-        var right = 1 + RightLabels(out var labels);
-        var column = w - 1 - right;
-        canvas.Write(0, column, "┤", FrameStyle);
-        column++;
-        foreach (var label in labels)
-        {
-            column = DrawLabel(canvas, column, label);
-        }
-
-        canvas.Write(0, column, "├", FrameStyle);
-        var room = w - 1 - right - 2 - 4;
-        if (room > 0 && Title.Length > 0)
-        {
-            var title = TextCells.Truncate(" " + Title + " ", room);
-            var end = canvas.Write(0, 2, "┤", FrameStyle);
-            end = canvas.Write(0, end, title, TitleStyle);
-            canvas.Write(0, end, "├", FrameStyle);
-        }
-
+        Chrome.Render(canvas, this);
         if (!Interior.IsEmpty)
         {
-            canvas.Reserve(Interior);
+            canvas.Reserve(Interior); // the program draws there, never the renderer
         }
     }
-
-    private void RenderTitleBar(Canvas canvas, int w)
-    {
-        canvas.Fill(new Rect(0, 0, 1, w), '─', FrameStyle);
-        var right = 1 + RightLabels(out var labels);
-        var column = Math.Max(0, w - right);
-        canvas.Write(0, column, "┤", FrameStyle);
-        column++;
-        foreach (var label in labels)
-        {
-            column = DrawLabel(canvas, column, label);
-        }
-
-        var room = w - right - 6;
-        if (room > 0 && Title.Length > 0)
-        {
-            var end = canvas.Write(0, 1, "┤", FrameStyle);
-            end = canvas.Write(0, end, TextCells.Truncate(" " + Title + " ", room), TitleStyle);
-            canvas.Write(0, end, "├", FrameStyle);
-        }
-    }
-
-    private void RenderStrip(Canvas canvas)
-    {
-        canvas.Fill(new Rect(0, 0, 1, canvas.Width), ' ', FrameStyle);
-        var column = canvas.Write(0, 0, "▸ ", FrameStyle);
-        column = canvas.Write(0, column, Title, TitleStyle);
-        column = canvas.Write(0, column, " · running", FrameStyle);
-        if (Progress != ProgressState.Hidden)
-        {
-            column = canvas.Write(0, column, " · ", FrameStyle);
-            column = DrawLabel(canvas, column, (ProgressText(), ProgressStyle(), ShowsBar));
-        }
-
-        canvas.Write(0, column, $" · {PrefixLabel} m to restore", FrameStyle);
-    }
-
-    // The right-hand labels and their total width.
-    private int RightLabels(out List<(string Text, Style Style, bool IsBar)> labels)
-    {
-        labels = [(IsFocused ? " focused " : $" {PrefixLabel} to focus ", IsFocused ? ActiveStyle : FrameStyle, false)];
-        if (Progress != ProgressState.Hidden)
-        {
-            labels.Add((ProgressText() + " ", ProgressStyle(), ShowsBar));
-        }
-
-        return labels.Sum(l => TextCells.Width(l.Text)) + 1;
-    }
-
-    // The progress label's text: "⠿ working" without a percent; with one, the
-    // room a ProgressBar takes, which DrawLabel draws there.
-    private string ProgressText() => Progress == ProgressState.Indeterminate ? "⠿ working" : new string(' ', ProgressBar.Width);
-
-    private bool ShowsBar => Progress is not (ProgressState.Indeterminate or ProgressState.Hidden);
-
-    // A label at `column`: the progress one as a ProgressBar, any other as its text; returns the column after it.
-    private int DrawLabel(Canvas canvas, int column, (string Text, Style Style, bool IsBar) label)
-    {
-        if (!label.IsBar)
-        {
-            return canvas.Write(0, column, label.Text, label.Style);
-        }
-
-        var end = ProgressBar.Draw(canvas, 0, column, ProgressPercent, label.Style);
-        return canvas.Write(0, end, label.Text[ProgressBar.Width..], label.Style);
-    }
-
-    private Style ProgressStyle() => Progress switch
-    {
-        ProgressState.Error => ErrorStyle,
-        ProgressState.Warning => WarningStyle,
-        _ => ActiveStyle,
-    };
 }
 
 /// <summary>What the pane's prefix key can be followed by.</summary>

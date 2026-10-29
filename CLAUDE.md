@@ -1431,6 +1431,24 @@ to the terminal.
   console's scroll region and panes (Resized, Repainted).
 - Tests: `tests/PwrZTree.Hosting.Tests` (a recorded output, typed input,
   a settable window size).
+- **Hosting programs and composed apps: `PaneSession` is the framework's**
+  (moved from the module, 2026-10-28; user: "not only it can host a
+  generic console app, but users could build composed apps using the
+  framework itself"). It runs a console program in a `TerminalPane` on a
+  pseudo console (`Run`), or shows a console that already exists (`Host`),
+  and is made with the `Application` (`new PaneSession(app, controller)`:
+  the pane is redrawn when the application repaints). An app built on the
+  framework is itself a console program, so apps host apps. Tested with a
+  real program (`cmd`/`sh`) through an `Application`.
+- **The chrome around a hosted app is the app's choice** (user: "users of
+  the framework need options to customize the chrome around the app"):
+  `TerminalPane.Chrome` is a `PaneChrome`: `Frame` (a `FrameChrome`:
+  `Glyphs` Light, Rounded, DoubleLine, Heavy, Ascii; `Labels` Title, Focus,
+  Progress), `TitleBar` (a console's full-width interior), `None` (inside a
+  `Window`, whose title bar and lights are the chrome, or full screen), or a
+  class of the app's own (`InteriorOf`, `Render`, `RenderMinimised`, with
+  `DrawLabels`/`DrawTitle` to reuse). It replaced `IsTitleBarOnly` and the
+  pane's `IsFullScreen`.
 - Still to do before it is a framework of its own: the `PwrZTree.*` names.
 
 ## PwrZTree's controls: their own assembly (2026-10-28)
@@ -2704,7 +2722,7 @@ User, in order:
   scrolls up with it. No fixed prompt row, and no echo of the command line.
 
 **The layout.**
-- The eXecute pane (`TerminalPane.IsTitleBarOnly`) has a title bar and a
+- The eXecute pane (`PaneChrome.TitleBar`; now `None` inside its window) has a title bar and a
   full-width interior. It runs from a third of the way down the tree to
   the last row; `F12 z` maximises it.
 - Its interior is also the console's scrolling region

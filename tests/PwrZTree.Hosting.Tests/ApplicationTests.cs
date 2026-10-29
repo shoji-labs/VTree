@@ -121,6 +121,29 @@ public class ApplicationTests
         Assert.Null(Application.MissingConsole(options));
     }
 
+    [Fact]
+    public async Task A_console_program_runs_in_a_pane_and_its_output_lands_there()
+    {
+        const string said = "hosted-program";
+        const int success = 0;
+        var (program, arguments) = OperatingSystem.IsWindows()
+            ? ("cmd.exe", new[] { "/c", $"echo {said}" })
+            : ("/bin/sh", new[] { "-c", $"echo {said}" });
+        await using var host = await TestHost.StartAsync(_ => { });
+        var session = await host.App.Ui.InvokeAsync(() =>
+        {
+            var pane = host.App.Screen.Add(new TerminalPane { Bounds = new Rect(0, 0, WindowSize.Height, WindowSize.Width), Chrome = PaneChrome.TitleBar });
+            return new PaneSession(host.App, new TerminalPaneController(pane));
+        });
+
+        var exit = await Task.Run(() => session.Run(program, arguments, workingDirectory: null)); // a command's own thread: the UI draws meanwhile
+
+        Assert.Equal(success, exit);
+        Assert.Contains(said, await host.App.Ui.InvokeAsync(() => session.RecentText()), StringComparison.Ordinal);
+        Assert.Contains(said, host.Output.Text, StringComparison.Ordinal); // drawn on the terminal, inside the pane
+        await host.App.Ui.InvokeAsync(session.Dispose);
+    }
+
     private sealed class Label(string text) : Element
     {
         public override void Render(Canvas canvas) => canvas.Write(0, 0, text, Theme.Value);

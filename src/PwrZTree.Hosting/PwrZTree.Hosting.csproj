@@ -18,6 +18,7 @@
   <ItemGroup>
     <ProjectReference Include="..\PwrZTree.Terminal\PwrZTree.Terminal.csproj" />
     <ProjectReference Include="..\PwrZTree.Widgets\PwrZTree.Widgets.csproj" />
+    <ProjectReference Include="..\PwrZTree.Pty\PwrZTree.Pty.csproj" />
     <InternalsVisibleTo Include="PwrZTree.Hosting.Tests" />
   </ItemGroup>
 

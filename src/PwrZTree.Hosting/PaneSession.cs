@@ -1,23 +1,25 @@
 using System.Buffers;
 using PwrZTree.Pty;
 using PwrZTree.Terminal;
-using PwrZTree.Controls;
 using PwrZTree.Widgets;
 
-namespace PwrZTree;
+namespace PwrZTree.Hosting;
 
 /// <summary>
-/// Runs programs inside a <see cref="TerminalPane"/> (CLAUDE.md, "Terminal
-/// pane"): each on a pseudo console the size of the pane's interior, its
-/// output moved into the pane by a <see cref="ViewportProxy"/> inside the
-/// UI thread's transactions, its input the pane's keys and mouse events.
+/// Hosts console programs inside a <see cref="TerminalPane"/>: each on a
+/// pseudo console the size of the pane's interior, its output moved into the
+/// pane by a <see cref="ViewportProxy"/> inside the UI thread's
+/// transactions, its input the pane's keys and mouse events. Any console
+/// program runs there (vim, a shell, Claude Code), and so does any
+/// application built on this framework: a composed application is
+/// applications in panes (user, 2026-10-28). What surrounds each is the
+/// pane's <see cref="TerminalPane.Chrome"/>.
 /// </summary>
 /// <remarks>
-/// <see cref="Run"/> is called by a command (<c>ef</c>, a program run at the
-/// eXecute prompt) on its <see cref="ConsoleSpace"/>'s thread, and returns
-/// when the program ends; the UI thread draws the program's output and stays
-/// free meanwhile, so the pane can be left, minimised or maximised, and the
-/// rest of the UI keeps working.
+/// <see cref="Run"/> called off the UI thread (a command running on a thread
+/// of its own) returns when the program ends; the UI thread draws the
+/// program's output and stays free meanwhile, so the pane can be left,
+/// minimised or maximised, and the rest of the UI keeps working.
 /// </remarks>
 public sealed class PaneSession : IDisposable
 {
@@ -25,7 +27,7 @@ public sealed class PaneSession : IDisposable
     private readonly UiThread _ui;
     private readonly TerminalPaneController _controller;
     private readonly ViewportProxy _proxy;
-    private readonly Lock _inputGate = new();
+    private readonly object _inputGate = new(); // net8.0 has no Lock
 
     // What the pane showed recently (its VT stream, bounded): the proxy keeps
     // no copy of the screen, so a pane coming back (restored from minimised,
@@ -63,6 +65,23 @@ public sealed class PaneSession : IDisposable
         Pane.LostFocus += (_, _) => FocusChanged(false);
     }
 
+    /// <summary>
+    /// A session in <paramref name="application"/>'s pane <paramref name="controller"/>
+    /// controls: when the application draws the whole screen again (a resize),
+    /// the pane is redrawn too, by its program.
+    /// </summary>
+    public PaneSession(Application application, TerminalPaneController controller)
+        : this((application ?? throw new ArgumentNullException(nameof(application))).Terminal, application.Ui, controller)
+    {
+        application.Repainted += (_, _) =>
+        {
+            if (Pane.IsEffectivelyVisible)
+            {
+                Relayout();
+            }
+        };
+    }
+
     /// <summary>The pane.</summary>
     public TerminalPane Pane => _controller.Pane;
 
@@ -98,7 +117,7 @@ public sealed class PaneSession : IDisposable
     /// once it ends, pumping the UI meanwhile. On the UI thread.
     /// </summary>
     /// <remarks>
-    /// Off the UI thread (a <see cref="ConsoleSpace"/> running a command),
+    /// Off the UI thread (a command running on a thread of its own),
     /// the caller waits for the program while the UI thread draws its output;
     /// on the UI thread, the UI is pumped meanwhile.
     /// </remarks>
@@ -216,9 +235,9 @@ public sealed class PaneSession : IDisposable
 
     /// <summary>
     /// Writes text into the pane as a program's output would be (line breaks
-    /// as CR LF, SGR colours kept): PowerShell's formatted output, a command
-    /// line's echo. From any thread: off the UI thread (a command running in
-    /// a <see cref="ConsoleSpace"/>) it is drawn by the UI thread, in order,
+    /// as CR LF, SGR colours kept): a shell's formatted output, a command
+    /// line's echo. From any thread: off the UI thread (a command running on
+    /// a thread of its own) it is drawn by the UI thread, in order,
     /// and a fast writer waits for the UI now and then (never the UI for it).
     /// </summary>
     public void Write(string text)
