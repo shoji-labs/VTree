@@ -136,6 +136,9 @@ public sealed class TreeView : Element
     /// <summary>Columns reserved at the right edge for the badge; names never reach them.</summary>
     public const int BadgeColumns = 1;
 
+    // The name cells a row keeps beside a job's progress bar; narrower, the one-cell badge shows the percent.
+    private const int MinimumBarRoom = 8;
+
     /// <summary>A view of <paramref name="model"/>, cursor on the root.</summary>
     public TreeView(TreeModel model)
     {
@@ -353,8 +356,13 @@ public sealed class TreeView : Element
         }
 
         // Text stops before the badge column, cut with an ellipsis: nothing
-        // runs into the badge, and nothing is drawn past the view's edge.
-        var limit = canvas.Width - BadgeColumns;
+        // runs into the badge, and nothing is drawn past the view's edge. A
+        // job with a percent (a copy, a move) shows a progress bar at the
+        // row's right end instead of the one-cell badge: text stops before it.
+        var mark = Model.Marks[node.Item.Path];
+        var barAt = canvas.Width - ProgressBar.Width;
+        var showsBar = mark is { Attention: Attention.Busy, Progress: not null } && barAt - nameColumn >= MinimumBarRoom;
+        var limit = showsBar ? barAt - 1 : canvas.Width - BadgeColumns;
         var name = TextCells.Truncate(node.Item.Name, limit - nameColumn);
         var decoration = Decorations?.Invoke(node) is { IsBlank: false } d ? d : null;
         var link = Links?.Invoke(node);
@@ -391,7 +399,6 @@ public sealed class TreeView : Element
         }
 
         // The node's own badge, at the right edge.
-        var mark = Model.Marks[node.Item.Path];
         if (canvas.Width <= nameColumn)
         {
             return;
@@ -399,7 +406,11 @@ public sealed class TreeView : Element
 
         Ring.Frames = Glyphs.Spinner;
         Ring.Style = Colors.For(Attention.Busy);
-        if (mark is { Attention: Attention.Busy, Progress: null, Work: { } job } && BusyRing.IsRunning(job))
+        if (showsBar)
+        {
+            ProgressBar.Draw(canvas, row, barAt, (int)Math.Round(mark.Progress!.Value * 100), Colors.For(Attention.Busy));
+        }
+        else if (mark is { Attention: Attention.Busy, Progress: null, Work: { } job } && BusyRing.IsRunning(job))
         {
             Ring.DrawAt(canvas, row, canvas.Width - 1, job); // a job with no percent: the ring turns while it runs
         }

@@ -370,6 +370,27 @@ public class TreeViewTests
     }
 
     [Fact]
+    public async Task A_job_with_a_percent_shows_a_progress_bar_at_the_end_of_its_row()
+    {
+        var view = await LoggedView();
+        var width = 40;
+        var narrow = 14;
+        var half = 0.5;
+        view.Bounds = new Rect(0, 0, view.Bounds.Height, width);
+        var node = view.Model.Root.Children[0];
+        view.Model.Marks.Set(node.Item.Path, new TreeMark(Attention.Busy, half));
+        var row = view.Model.Rows.ToList().IndexOf(node);
+
+        var wide = Draw(view);
+        view.Bounds = new Rect(0, 0, view.Bounds.Height, narrow);
+        var cramped = Draw(view);
+
+        Assert.EndsWith("50%    ]", wide.RowText(row), StringComparison.Ordinal); // the bar fills the row's end
+        Assert.Contains(node.Item.Name, wide.RowText(row), StringComparison.Ordinal); // the name stays before it
+        Assert.Equal("▅", cramped.RowText(row)[(narrow - 1)..]); // too narrow: the one-cell badge
+    }
+
+    [Fact]
     public async Task A_node_being_read_has_a_dashed_run_and_a_turning_ring()
     {
         var source = new FakeTreeSource().Dir("Z:", "big", "small");

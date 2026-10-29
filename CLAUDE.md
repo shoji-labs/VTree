@@ -841,8 +841,16 @@ foreground should switch".
   detail), the viewer's long scans (before the words; the ring when there
   is no percent). Verified in Windows Terminal: a copy of 3,000 items, the
   bar at 10% and 19% with the words after it unmoved.
-- The tree's busy badge keeps its one-cell eighths (a cell cannot hold a
-  bar); a console pane's title keeps its own fixed-width bar.
+- **Console windows and running jobs too** (user, same day): a program's
+  OSC 9;4 percent is the bar on its window's title bar (`Window.StatusProgress`,
+  in the state's colour on the bar; done/failed/warning stay words) and
+  on a framed pane's label; a folder a copy or move works on shows the bar
+  at its tree row's right end (names stop before it; narrower than 8 name
+  cells, the one-cell eighths badge). The tree takes the operation's own
+  percent (`LiveTree.MeasureBy`: `ItemOperation.Percent`, which counts the
+  items passed through when `Copy-Item` reports nothing), so it says what
+  the status line says. Verified in Windows Terminal: `dst` at 11% beside
+  the status line's 11%; a console looping OSC 9;4 at 50%.
 
 ## The information panel and ZTW's screen (built 2026-10-16)
 

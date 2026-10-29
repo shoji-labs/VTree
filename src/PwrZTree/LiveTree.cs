@@ -105,6 +105,26 @@ public sealed class LiveTree : IDisposable
     }
 
     /// <summary>
+    /// Takes <paramref name="job"/>'s percent (0 to 100, or null) from
+    /// <paramref name="percent"/> rather than its progress records: an item
+    /// operation counts the items it passed through when the cmdlet reports
+    /// nothing (<c>Copy-Item</c> with many paths), so the tree's bar says
+    /// what the status line says. Call on the UI thread, after <see cref="Follow"/>.
+    /// </summary>
+    public void MeasureBy(Job job, Func<int?> percent)
+    {
+        ArgumentNullException.ThrowIfNull(job);
+        ArgumentNullException.ThrowIfNull(percent);
+        _ui.VerifyAccess();
+        if (_running.FirstOrDefault(f => f.Job == job) is { } followed)
+        {
+            followed.Measure = percent;
+            job.Output.DataAdded += (_, _) => PostMarks(); // the count moves with each item passed through
+            ApplyMarks();
+        }
+    }
+
+    /// <summary>
     /// The user looked at <paramref name="node"/> (the cursor is on it):
     /// its changed or failed mark is acknowledged and cleared. Busy stays.
     /// </summary>
@@ -281,9 +301,17 @@ public sealed class LiveTree : IDisposable
         // Containers it works on (PSPaths); filled from job threads.
         public ConcurrentDictionary<string, byte> Busy { get; } = new(PathComparer);
 
-        // The latest percent the job reported, 0 to 1, or null.
+        // Where its percent comes from instead of its progress records (MeasureBy), or null.
+        public Func<int?>? Measure { get; set; }
+
+        // The latest percent the job reported (or its measure gives), 0 to 1, or null.
         public double? Percent()
         {
+            if (Measure is { } measure)
+            {
+                return measure() is { } measured ? Math.Clamp(measured, 0, 100) / 100.0 : null;
+            }
+
             var records = Job.Progress;
             for (var i = records.Count - 1; i >= 0; i--)
             {

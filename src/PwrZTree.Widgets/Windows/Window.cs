@@ -74,6 +74,9 @@ public sealed class Window : Element
     /// <summary>The colours of <see cref="Status"/> (a program's progress: cyan, red, orange, green); null: the title bar's.</summary>
     public Style? StatusStyle { get; set; }
 
+    /// <summary>A running program's percent (0–100), on the right of the title bar as a <see cref="ProgressBar"/> instead of <see cref="Status"/>; or null.</summary>
+    public int? StatusProgress { get; set; }
+
     /// <summary>What the window shows, below its title bar.</summary>
     public Element Content
     {
@@ -189,7 +192,7 @@ public sealed class Window : Element
         Light(canvas, FullScreenColumn, active ? Lights.FullScreen : InactiveLight ?? bar.Foreground ?? Color.White, bar);
 
         var status = StatusThatFits(canvas.Width - FullScreenColumn - 3);
-        var room = canvas.Width - FullScreenColumn - 3 - TextCells.Width(status);
+        var room = canvas.Width - FullScreenColumn - 3 - status;
         if (room > 2)
         {
             var title = TextCells.Truncate(Title, room);
@@ -198,10 +201,7 @@ public sealed class Window : Element
             canvas.Write(0, start, title, bar);
         }
 
-        if (status.Length > 0)
-        {
-            canvas.Write(0, canvas.Width - TextCells.Width(status), status, StatusOn(bar));
-        }
+        DrawStatus(canvas, canvas.Width - status, status, bar);
     }
 
     // Windows: " Title          status ─ □ × " (the buttons in the bar's colour).
@@ -217,12 +217,12 @@ public sealed class Window : Element
 
         var buttons = width - WindowsMinimiseFromRight - 1;
         var status = StatusThatFits(buttons - 2);
-        if (status.Length > 0 && buttons - TextCells.Width(status) > 1)
+        if (buttons - status > 1)
         {
-            canvas.Write(0, buttons - TextCells.Width(status), status, StatusOn(bar));
+            DrawStatus(canvas, buttons - status, status, bar);
         }
 
-        var room = buttons - TextCells.Width(status) - 2;
+        var room = buttons - status - 2;
         if (room > 2)
         {
             canvas.Write(0, 1, TextCells.Truncate(Title, room), bar);
@@ -232,12 +232,32 @@ public sealed class Window : Element
     // The status as a label in its state's colour (readable on any bar), else in the bar's.
     private Style StatusOn(Style bar) => StatusStyle is { } state ? Theme.Label(state) : bar;
 
-    // The status, unless the title would not fit beside it: a narrow window keeps its title.
-    private string StatusThatFits(int room)
+    // The status's cells with a space either side: the progress bar, else the text.
+    private int StatusCells => StatusProgress is not null ? ProgressBar.Width + 2 : Status.Length > 0 ? TextCells.Width(Status) + 2 : 0;
+
+    // The status's cells, or 0 when the title would not fit beside it: a narrow window keeps its title.
+    private int StatusThatFits(int room)
     {
-        var status = Status.Length > 0 ? " " + Status + " " : string.Empty;
         var titleNeeds = Math.Min(TextCells.Width(Title), MinimumTitleCells);
-        return room - TextCells.Width(status) >= titleNeeds ? status : string.Empty;
+        return room - StatusCells >= titleNeeds ? StatusCells : 0;
+    }
+
+    // The status at `column`: a progress bar in the state's colour on the bar, else the text as a label.
+    private void DrawStatus(Canvas canvas, int column, int cells, Style bar)
+    {
+        if (cells == 0)
+        {
+            return;
+        }
+
+        if (StatusProgress is { } percent)
+        {
+            var colours = new Style { Foreground = StatusStyle?.Foreground ?? bar.Foreground, Background = bar.Background };
+            ProgressBar.Draw(canvas, 0, column + 1, percent, colours);
+            return;
+        }
+
+        canvas.Write(0, column, " " + Status + " ", StatusOn(bar));
     }
 
     private const int MinimumTitleCells = 12;

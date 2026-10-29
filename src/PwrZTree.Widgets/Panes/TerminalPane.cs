@@ -130,9 +130,9 @@ public sealed class TerminalPane : Element
         var column = w - 1 - right;
         canvas.Write(0, column, "┤", FrameStyle);
         column++;
-        foreach (var (text, style) in labels)
+        foreach (var label in labels)
         {
-            column = canvas.Write(0, column, text, style);
+            column = DrawLabel(canvas, column, label);
         }
 
         canvas.Write(0, column, "├", FrameStyle);
@@ -158,9 +158,9 @@ public sealed class TerminalPane : Element
         var column = Math.Max(0, w - right);
         canvas.Write(0, column, "┤", FrameStyle);
         column++;
-        foreach (var (text, style) in labels)
+        foreach (var label in labels)
         {
-            column = canvas.Write(0, column, text, style);
+            column = DrawLabel(canvas, column, label);
         }
 
         var room = w - right - 6;
@@ -181,33 +181,40 @@ public sealed class TerminalPane : Element
         if (Progress != ProgressState.Hidden)
         {
             column = canvas.Write(0, column, " · ", FrameStyle);
-            column = canvas.Write(0, column, ProgressText(), ProgressStyle());
+            column = DrawLabel(canvas, column, (ProgressText(), ProgressStyle(), ShowsBar));
         }
 
         canvas.Write(0, column, $" · {PrefixLabel} m to restore", FrameStyle);
     }
 
     // The right-hand labels and their total width.
-    private int RightLabels(out List<(string Text, Style Style)> labels)
+    private int RightLabels(out List<(string Text, Style Style, bool IsBar)> labels)
     {
-        labels = [(IsFocused ? " focused " : $" {PrefixLabel} to focus ", IsFocused ? ActiveStyle : FrameStyle)];
+        labels = [(IsFocused ? " focused " : $" {PrefixLabel} to focus ", IsFocused ? ActiveStyle : FrameStyle, false)];
         if (Progress != ProgressState.Hidden)
         {
-            labels.Add((ProgressText() + " ", ProgressStyle()));
+            labels.Add((ProgressText() + " ", ProgressStyle(), ShowsBar));
         }
 
         return labels.Sum(l => TextCells.Width(l.Text)) + 1;
     }
 
-    private string ProgressText()
+    // The progress label's text: "⠿ working" without a percent; with one, the
+    // room a ProgressBar takes, which DrawLabel draws there.
+    private string ProgressText() => Progress == ProgressState.Indeterminate ? "⠿ working" : new string(' ', ProgressBar.Width);
+
+    private bool ShowsBar => Progress is not (ProgressState.Indeterminate or ProgressState.Hidden);
+
+    // A label at `column`: the progress one as a ProgressBar, any other as its text; returns the column after it.
+    private int DrawLabel(Canvas canvas, int column, (string Text, Style Style, bool IsBar) label)
     {
-        if (Progress == ProgressState.Indeterminate)
+        if (!label.IsBar)
         {
-            return "⠿ working";
+            return canvas.Write(0, column, label.Text, label.Style);
         }
 
-        var filled = Math.Clamp(ProgressPercent, 0, 100) / 10;
-        return new string('█', filled) + new string('░', 10 - filled) + $" {ProgressPercent,3}%";
+        var end = ProgressBar.Draw(canvas, 0, column, ProgressPercent, label.Style);
+        return canvas.Write(0, end, label.Text[ProgressBar.Width..], label.Style);
     }
 
     private Style ProgressStyle() => Progress switch

@@ -3656,6 +3656,7 @@ public sealed class SessionMode : IDisposable
     {
         _operations.Add(operation);
         drive.Jobs.Add(operation.Job);
+        drive.Live.MeasureBy(operation.Job, () => operation.Percent); // the tree's bar says what the status line says
         foreach (var console in _drives.SelectMany(d => d.Consoles))
         {
             ShareJob(console, operation.Job);
@@ -3665,6 +3666,7 @@ public sealed class SessionMode : IDisposable
         {
             other.Jobs.Add(operation.Job);
             other.Live.Follow(operation.Job);
+            other.Live.MeasureBy(operation.Job, () => operation.Percent);
         }
 
         _statusOperation = operation;
@@ -4443,10 +4445,12 @@ public sealed class SessionMode : IDisposable
             (window.State, window.Percent, window.IsFinished) = (console.CommandState, null, console.CommandState == ProgressState.Error);
         }
 
+        // A running percent is a progress bar on the title bar; the other states are words.
+        window.StatusProgress = window.State == ProgressState.Normal && window.Percent is { } running and < 100 ? running : null;
         (window.Status, window.StatusStyle) = window.State switch
         {
             ProgressState.Normal when window.Percent is 100 => ("done", _screen.Theme.Done),
-            ProgressState.Normal when window.Percent is { } percent => ($"{percent}%", _screen.Theme.Running),
+            ProgressState.Normal when window.Percent is not null => (string.Empty, _screen.Theme.Running),
             ProgressState.Indeterminate => ("working", _screen.Theme.Running),
             ProgressState.Error => (window.Percent is { } p ? $"failed · {p}%" : "failed", _screen.Theme.Error),
             ProgressState.Warning => (window.Percent is { } p ? $"warning · {p}%" : "warning", _screen.Theme.Warning),
