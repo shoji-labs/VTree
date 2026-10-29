@@ -285,7 +285,6 @@ public sealed class PSItemListView : Element
             return;
         }
 
-        _longestStem = Model.Entries.Max(e => TextCells.Width(e.Stem));
         _sizeColumn = (Model.Entries.Max(e => e.Length) ?? 0).ToString("N0", CultureInfo.CurrentCulture).Length;
         var width = EntryWidth;
         for (var col = 0; col < Columns; col++)
@@ -333,12 +332,16 @@ public sealed class PSItemListView : Element
             PSItemListFormat.NameSize => 1 + SizeColumn + 1 + AttributesWidth,
             _ => 1 + SizeColumn + 1 + AttributesWidth + 1 + 10 + 1 + 11,
         };
+        // Details, as ZTW lays it out: the name on the left, the extension, size,
+        // attributes, date and time a block against the right edge, the name
+        // column taking what is left (not the longest name's width, which moved
+        // every field right as longer names were read).
         var gap = Format == PSItemListFormat.Details ? ExtensionGap : 0;
         var nameWidth = Format switch
         {
             PSItemListFormat.Name => 18,
             PSItemListFormat.NameSize => 23,
-            _ => DetailsNameWidth(room - extension - tail - gap) + gap,
+            _ => Math.Max(MinimumNameWidth, room - extension - tail - gap) + gap,
         };
         canvas.Write(row, x, TextCells.Truncate(entry.Stem, Math.Min(nameWidth - gap, room)), style, link);
         if (entry.Extension.Length > 0 && room > nameWidth)
@@ -373,24 +376,17 @@ public sealed class PSItemListView : Element
         }
     }
 
-    private int _longestStem; // measured once a frame (Render)
-
     // The size column: ZTW's 13 cells, or wider for a size that needs more
     // (40,216,813,568 ran into the extension); measured once a frame.
     private int SizeColumn => Math.Max(SizeWidth, _sizeColumn);
 
     private int _sizeColumn;
 
-    // Details: one cell between the name column and the extension column, so
-    // the extensions line up apart from the names even beside the longest
-    // name (ZTW's extension column of its own).
+    // Details: at least one cell between the name column and the extension
+    // column (ZTW's extension column of its own).
     private const int ExtensionGap = 1;
 
-    // Details' name column: as wide as the longest name listed, so the
-    // extension, size and date stay beside the names (not at the far edge of
-    // a wide window); at least 8 cells, at most what is left.
-    private int DetailsNameWidth(int available) => Math.Clamp(_longestStem, MinimumNameWidth, Math.Max(MinimumNameWidth, available));
-
+    // Details' name column never shrinks below this, however narrow the window.
     private const int MinimumNameWidth = 8;
 
     // Writes only what fits before `end`.

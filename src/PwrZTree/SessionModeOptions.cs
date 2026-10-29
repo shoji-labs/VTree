@@ -18,6 +18,14 @@ public sealed class SessionModeOptions
     /// <summary>The key that also leaves (the hotkey that entered), besides <c>q</c> and Esc in the tree.</summary>
     public KeyInput? LeaveKey { get; init; }
 
+    /// <summary>
+    /// Where Quit (<c>Q</c>, Esc in the tree) puts the session back, as
+    /// ZTreeWin's Quit returns to the startup directory; Alt+Q (ZTW's
+    /// Alt-Quit) and the hotkey leave it at the UI's location. Null: the
+    /// location when the UI starts.
+    /// </summary>
+    public string? ReturnTo { get; init; }
+
     /// <summary>Logs the whole branch of the drive's root at the start (ZTW <c>*</c>; for small drives and demos).</summary>
     public bool LogBranch { get; init; }
 

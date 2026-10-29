@@ -221,7 +221,15 @@ in a console window (see "eXecute" and "One console per drive").
   (`TreeModel.RevealAsync`), and `$PWD` follows the cursor from there
   (`LocationSync`, per logged drive; switching drives moves `$PWD` too).
   `q`, Esc in the tree, or the hotkey (even at an eXecute prompt:
-  `SessionMode.Leave`) leave. **`q` and Esc ask first, in ZTW's pattern**
+  `SessionMode.Leave`) leave. **Where the prompt is afterwards** (user,
+  2026-10-28: "Q restores to the startup directory, and Alt+Q does exit to
+  the current location", as ZTreeWin's Quit and Alt-Quit): `q` and Esc put
+  `$PWD` back where PwrZTree was entered (`SessionModeOptions.ReturnTo`;
+  `ztw -Path` remembers it before moving); Alt+Q and the hotkey leave it at
+  the UI's location. While the UI runs, `$PWD` still follows the cursor
+  (rule 4). This replaces "on exit there is nothing to restore".
+  The question is ZTW's, word for word (user: "simpler and identical"):
+  `QUIT`, then "Are you sure you wish to exit?" `[No]  Yes/Quit  Esc Cancel`. **`q` and Esc ask first, in ZTW's pattern**
   (user, 2026-10-26: "ZTW asks for confirmation", then "not identical to
   ZtreeWin, see the pattern they use"; observed in ZTW 2.4.217): the title
   `QUIT` alone, an empty line, then the question (ours: "Leave PwrZTree for
@@ -3567,8 +3575,16 @@ MVC, like the tree:
   The ordinal shows the counted total at once (`1/30,000`, verified with
   only the first viewport read). General messages say container and item
   list; Delete, Prune and the clipboard keep the FileSystem's words.
-- **Details' extension column stands apart** (one cell after the longest
-  name), and **the size column widens** to the widest size listed (ZTW's 13
+- **The command menu lists every command that works, and only those**
+  (user, 2026-10-28): the letters alphabetically over two lines, the keys
+  (Enter, F1, F3, F9, F11, `+ * -`, Alt+F, Alt+S, Alt+Q...) on the third, as
+  ZTW's; the Ctrl and Alt variants are on F1's list (ZTW shows them while
+  the key is held, which a terminal cannot report).
+- **Details is laid out as ZTW's** (user: "all file parts after basename are
+  shift to the right"): the name on the left, the extension, size,
+  attributes, date and time a block against the right edge; the name column
+  takes what is left (it used to be the longest name's width, which moved
+  the fields as longer names were read). And **the size column widens** to the widest size listed (ZTW's 13
   cells at least; 40,216,813,568 ran into the extension).
 - **Fixed with it: the list lost its folder.** Every logged drive's
   `CursorMoved` and live-tree `Refreshed` loaded *its* cursor's folder into

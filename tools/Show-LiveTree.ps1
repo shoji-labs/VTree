@@ -72,7 +72,12 @@ param(
     [string]$PlaySignals,
     # No git repositories in the sandbox (they are there for prompt decorations; without
     # a profile there are none, and their .git folders only fill the tree).
-    [switch]$NoRepositories
+    [switch]$NoRepositories,
+    # The demo's look, whatever the user chose with Alt+F6 (kept in their Settings.psd1):
+    # XTreeGold's, as the README recording shows it.
+    [string]$Theme = 'XTreeGold',
+    [ValidateSet('MacOS', 'Windows')]
+    [string]$WindowStyle = 'MacOS'
 )
 
 Write-Verbose "Creating the sandbox at '$Sandbox'."
@@ -170,6 +175,10 @@ Import-Module (Join-Path $shadow 'PwrZTree.dll') # the build output carries no m
 
 New-PSDrive -Name Demo -PSProvider FileSystem -Root $Sandbox -Scope Global | Out-Null
 $here = Get-Location
+# The variables win over the user's saved choice; theirs come back afterwards.
+$userLook = @{ Theme = $global:PwrZTreeTheme; WindowStyle = $global:PwrZTreeWindowStyle }
+$global:PwrZTreeTheme = $Theme
+$global:PwrZTreeWindowStyle = $WindowStyle
 try {
     Set-Location (Join-Path 'Demo:\' $Select)
     [string[]] $play = if ($PlayFile) { Get-Content -LiteralPath $PlayFile } else { @() }
@@ -192,6 +201,8 @@ try {
     if ([PwrZTree.SessionMode]::PlayFailure) { Write-Warning ([PwrZTree.SessionMode]::PlayFailure); Start-Sleep -Seconds 5 }
 }
 finally {
+    $global:PwrZTreeTheme = $userLook.Theme
+    $global:PwrZTreeWindowStyle = $userLook.WindowStyle
     Set-Location $here
     Remove-PSDrive Demo -ErrorAction SilentlyContinue
     Get-Job | Remove-Job -Force -ErrorAction SilentlyContinue

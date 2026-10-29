@@ -190,21 +190,25 @@ public class PSItemListTests
     }
 
     [Fact]
-    public void Details_keeps_the_extension_and_size_beside_the_longest_name_in_a_wide_window()
+    public void Details_puts_the_extension_size_and_date_against_the_right_edge_as_ZTW()
     {
         const int wide = 160;
-        const string longest = "release-notes";
-        var (_, view, s, screen) = Make(3, wide, Item(longest + ".md", 1563, ".a.."), Item("a.txt", 7, ".a.."));
+        const string name = "release-notes", longer = "a-much-longer-name-read-later";
+        var (model, view, s, screen) = Make(3, wide, Item(name + ".md", 1563, ".a.."), Item("a.txt", 7, ".a.."));
         view.Format = PSItemListFormat.Details;
 
         screen.Render(s);
-
-        var gap = 1;                                             // ZTW's extension column stands apart from the names
-        var extensionColumn = 1 + longest.Length + gap;          // the gutter, the longest name, the gap
         string[] rows = [Row(s, 0), Row(s, 1)];                  // sorted by name: a.txt first
-        Assert.Equal(extensionColumn, rows.Single(r => r.Contains(".md", StringComparison.Ordinal)).IndexOf(".md", StringComparison.Ordinal));
-        Assert.Equal(extensionColumn, rows.Single(r => r.Contains(".txt", StringComparison.Ordinal)).IndexOf(".txt", StringComparison.Ordinal));
-        Assert.All(rows, r => Assert.True(r.Length < wide / 2, "the fields stay together, not spread over the window"));
+        var extensionColumn = rows[1].IndexOf(".md", StringComparison.Ordinal);
+        var before = model.Entries.Count;
+        var (_, view2, s2, screen2) = Make(3, wide, Item(name + ".md", 1563, ".a.."), Item("a.txt", 7, ".a.."), Item(longer + ".log", 9, ".a.."));
+        view2.Format = PSItemListFormat.Details;
+        screen2.Render(s2);
+        var withLonger = Enumerable.Range(0, before + 1).Select(r => Row(s2, r)).Single(r => r.Contains(".md", StringComparison.Ordinal));
+
+        Assert.Equal(extensionColumn, rows[0].IndexOf(".txt", StringComparison.Ordinal)); // one column for every row
+        Assert.True(extensionColumn > wide / 2, rows[1]);                                  // in the block at the right edge
+        Assert.Equal(extensionColumn, withLonger.IndexOf(".md", StringComparison.Ordinal)); // a longer name moves nothing
     }
 
     [Fact]

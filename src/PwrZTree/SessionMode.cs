@@ -302,15 +302,28 @@ public sealed class SessionMode : IDisposable
             throw new InvalidOperationException("PwrZTree is already running in this process.");
         }
 
-        using var mode = new SessionMode(session, options ?? new SessionModeOptions());
-        _running = mode;
-        try
+        options ??= new SessionModeOptions();
+        var startup = options.ReturnTo ?? session.Path.CurrentLocation.Path;
+        string? leaveAt;
+        using (var mode = new SessionMode(session, options))
         {
-            mode.Loop();
+            _running = mode;
+            try
+            {
+                mode.Loop();
+            }
+            finally
+            {
+                _running = null;
+            }
+
+            leaveAt = mode._quitToStartup ? startup : null;
         }
-        finally
+
+        if (leaveAt is not null)
         {
-            _running = null;
+            // Quit, as ZTreeWin's: back to the startup location (Alt+Q and the hotkey stay where the UI is).
+            session.Path.SetLocation(leaveAt);
         }
     }
 
@@ -1176,7 +1189,7 @@ public sealed class SessionMode : IDisposable
             }
             else
             {
-                Guarded("Quit", QuitAsync);
+                Guarded("Quit", () => QuitAsync(toStartup: true));
             }
 
             e.Handled = true;
@@ -1186,10 +1199,12 @@ public sealed class SessionMode : IDisposable
     // ZTW asks before quitting, in its pattern (spec DN-15; observed 2026-10-26):
     // the title alone, an empty line, the question with [No] Yes/Quit Esc Cancel.
     // No is the default (Enter stays); Y, or Q again, quits.
-    private async Task QuitAsync()
+    // Q, Esc in the tree (toStartup: back to the startup location, as
+    // ZTreeWin's Quit) and Alt+Q (ZTW's Alt-Quit: stay at the UI's location).
+    // ZTW's question, word for word (user, 2026-10-28: "simpler and identical").
+    private async Task QuitAsync(bool toStartup)
     {
-        var here = _session.Path.CurrentLocation.Path;
-        var bar = new ConfirmBar("QUIT", string.Empty, string.Empty, string.Empty, $"Leave PwrZTree for the prompt at {here}?", offerAll: false)
+        var bar = new ConfirmBar("QUIT", string.Empty, string.Empty, string.Empty, "Are you sure you wish to exit?", offerAll: false)
         {
             Default = ConfirmChoice.No,
             AgainKey = 'q',
@@ -1197,9 +1212,12 @@ public sealed class SessionMode : IDisposable
         };
         if (await ConfirmAsync(bar) == ConfirmChoice.Yes)
         {
+            _quitToStartup = toStartup;
             _ui.Exit();
         }
     }
+
+    private bool _quitToStartup; // Q: Run puts the session back at its startup location
 
     // The command letters (ZTW's menu): only those that work are bound, and
     // the menu (DrawFrame) lists exactly these.
@@ -1213,6 +1231,13 @@ public sealed class SessionMode : IDisposable
         if (_options.LeaveKey is { } leave && e.Key == leave)
         {
             _ui.Exit();
+            e.Handled = true;
+            return;
+        }
+
+        if (e.Key == new KeyInput(KeyCode.Character, 'q', KeyModifiers.Alt) && !IsViewing)
+        {
+            Guarded("Quit", () => QuitAsync(toStartup: false)); // ZTW's Alt-Quit: exit at the UI's location
             e.Handled = true;
             return;
         }
@@ -1232,7 +1257,7 @@ public sealed class SessionMode : IDisposable
         switch (e.Key.Character)
         {
             case 'q' or 'Q':
-                Guarded("Quit", QuitAsync);
+                Guarded("Quit", () => QuitAsync(toStartup: true));
                 break;
             case 'l' or 'L':
                 ChooseDrive();
@@ -4714,15 +4739,18 @@ public sealed class SessionMode : IDisposable
             : _expanded
             ?
             [
-                new("FILE", ["&Copy", "&Edit", "&Move", "&Open", "cli&Pboard", "&Rename", "&View", "e&Xecute", "&Quit"]),
-                new("COMMANDS", ["&Tag", "&Untag", "&Invert", "{Ctrl+C} Copy tagged", "{Alt+F} Format", "{F12} Window"]),
-                message.Length > 0 ? statusLine : new("", ["{◄─┘} Tree", "{Esc} Tree"]),
+                // Every command letter that works here, as ZTW lays its menu out:
+                // alphabetical over two lines, the keys on the third (Ctrl and
+                // Alt ones are on F1's list: a terminal cannot show them while held).
+                new("FILE", ["&Attributes", "&Branch", "&Copy", "&Delete", "&Edit", "&Filter", "&Global", "&Invert", "&Move"]),
+                new("COMMANDS", ["&New date", "&Open", "cli&Pboard", "&Rename", "&Showall", "&Tag", "&Untag", "&View", "e&Xecute", "&Quit"]),
+                message.Length > 0 ? statusLine : new("", ["{◄─┘} Tree", "{F1} Help", "{F3} Refresh", "{F9} Menu", "{F11} Bookmarks", "{Alt+F} Format", "{Alt+S} Sort", "{F12} Window"]),
             ]
             :
             [
-                new("TREE", ["&Log", "&Open", "cli&Pboard", "&Rename", "&Tag", "&Untag", "e&Xecute", "&Quit"]),
-                new("COMMANDS", ["{+} Log", "{*} Branch", "{-} Release", "{Ctrl+C} Copy tagged", "{Shift+F10} Menu"]),
-                message.Length > 0 ? statusLine : new("", ["{◄─┘} File", "{Tab} Sibling", "{Esc} Quit"]),
+                new("TREE", ["&Branch", "&Delete", "&Filter", "&Global", "&Invert", "&Log", "&Make", "&New date"]),
+                new("COMMANDS", ["&Open", "cli&Pboard", "&Rename", "&Showall", "&Tag", "&Untag", "e&Xecute", "&Quit"]),
+                message.Length > 0 ? statusLine : new("", ["{◄─┘} File", "{F1} Help", "{F3} Refresh", "{F9} Menu", "{F11} Bookmarks", "{+ * -} Log", "{Tab} Sibling", "{Alt+Q} Quit here"]),
             ];
         (_viewer as ViewerView)?.Model.FollowGrowth(); // text still growing shows as it comes
 
