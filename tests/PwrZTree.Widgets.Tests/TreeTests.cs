@@ -364,8 +364,7 @@ public class TreeViewTests
         Assert.Equal("▅", view.Badge(new TreeMark(Attention.Busy, 0.5)));
         Assert.Equal("█", view.Badge(new TreeMark(Attention.Busy, 1.0)));
         Assert.Equal("∆", view.Badge(new TreeMark(Attention.Changed)));
-        view.Frame = 11;
-        Assert.Equal("⠙", view.Badge(new TreeMark(Attention.Busy)));
+        Assert.Equal(TreeGlyphs.Default.Spinner[view.Ring.Frame], view.Badge(new TreeMark(Attention.Busy))); // the ring's frame
         view.Glyphs = TreeGlyphs.Ascii;
         Assert.Equal("*", view.Badge(new TreeMark(Attention.Changed)));
     }

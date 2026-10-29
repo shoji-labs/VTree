@@ -19,8 +19,11 @@ public sealed record MenuItem(string Label, Action? Invoke = null)
     /// </summary>
     public Color? Light { get; init; }
 
-    /// <summary>Text at the right of the item (a job's progress: "▅ 62%", "failed").</summary>
+    /// <summary>Text at the right of the item (a job's state: "running", "failed").</summary>
     public string? Detail { get; init; }
+
+    /// <summary>A job's progress (0 to 100) at the right of the item, as a <see cref="ProgressBar"/>, instead of a <see cref="Detail"/>; or null.</summary>
+    public int? Progress { get; init; }
 
     /// <summary>Whether this is a separator line.</summary>
     public bool IsSeparator => Label.Length == 0;
@@ -102,7 +105,7 @@ public sealed class ContextMenu : Element
         var label = Items.Count == 0 ? 0 : Items.Max(i => TextCells.Width(i.Label));
         var key = Items.Any(i => i.Key is not null) ? 2 : 0;
         var light = Items.Any(i => i.Light is not null) ? 2 : 0;
-        var detail = Items.Count == 0 ? 0 : Items.Max(i => i.Detail is { } d ? TextCells.Width(d) + 2 : 0);
+        var detail = Items.Count == 0 ? 0 : Items.Max(i => i.Progress is not null ? ProgressBar.Width + 2 : i.Detail is { } d ? TextCells.Width(d) + 2 : 0);
         return (Items.Count + 2, light + label + detail + key + 4);
     }
 
@@ -190,9 +193,13 @@ public sealed class ContextMenu : Element
             }
 
             canvas.Write(row, labelColumn, item.Label, style);
-            if (item.Detail is { } detail)
+            var keyRoom = Items.Any(x => x.Key is not null) ? 2 : 0;
+            if (item.Progress is { } progress)
             {
-                var keyRoom = Items.Any(x => x.Key is not null) ? 2 : 0;
+                ProgressBar.Draw(canvas, row, width - 2 - keyRoom - ProgressBar.Width, progress, style);
+            }
+            else if (item.Detail is { } detail)
+            {
                 canvas.Write(row, width - 2 - keyRoom - TextCells.Width(detail), detail, style);
             }
 

@@ -806,9 +806,36 @@ or faulted".
   shown: the node's red name, the list's error line, the status lines.
 - Verified in Windows Terminal (output log): a folder of 30,001 folders,
   the badge `⠋ ⠙ ⠹ ⠸` 100 ms apart, gone when the 30,018 rows came.
-- Not yet: the job spinner on the tree's busy marks still turns by the
-  session's `TreeView.Frame`; status-line messages ("reading N folders of
-  … to tag") have no ring.
+- **A job without a percent turns the ring too** (user, same day): its
+  busy mark carries the job as a task (`TreeMark.Work`, from `LiveTree`'s
+  `Followed.Running`, ended with the job, faulted when it failed); the
+  session's `TreeView.Frame` counter is gone.
+- Not yet: status-line messages ("reading N folders of … to tag") have no
+  ring.
+
+### ProgressBar: a job's percent, first and fixed (built 2026-10-28)
+
+User: "some jobs do have progress ... currently the progress is moved back
+and forth because the text layout changes ... move the progress to first
+position and use a proper progress bar with text, like [XXX 25%     ]";
+"text must blend correctly"; "when the progress is 50% the background and
+foreground should switch".
+
+- **`ProgressBar`** (Widgets): 14 cells, `[`, 12 inside, `]`. The fill is
+  the style inverted (the bar's colour as the background), its last cell
+  an eighth block; the percent is right-aligned in the four middle cells,
+  and each of its characters is drawn inverted where the fill covers that
+  cell, so the text blends: at 50% the `5` is on the fill and `0%` is not.
+  Drawn with styles only (`ProgressBar.Draw`; an element with `Percent`):
+  there is no plain-text form, so nothing shows an unblended bar.
+- **First on the line:** the status line (`CommandLine.Progress`, drawn by
+  `CommandMenu` before the words; `ItemOperation.Describe` no longer holds
+  the percent), the job menus (`MenuItem.Progress` in place of the
+  detail), the viewer's long scans (before the words; the ring when there
+  is no percent). Verified in Windows Terminal: a copy of 3,000 items, the
+  bar at 10% and 19% with the words after it unmoved.
+- The tree's busy badge keeps its one-cell eighths (a cell cannot hold a
+  bar); a console pane's title keeps its own fixed-width bar.
 
 ## The information panel and ZTW's screen (built 2026-10-16)
 

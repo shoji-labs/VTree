@@ -87,7 +87,7 @@ public sealed record TreeGlyphs
     /// <summary>The badge of a node where something failed.</summary>
     public string Error { get; init; } = "!";
 
-    /// <summary>A job without known progress: one frame per <see cref="TreeView.Frame"/>.</summary>
+    /// <summary>A job without known progress, and a node being read: the frames of the tree's <see cref="BusyRing"/>.</summary>
     public IReadOnlyList<string> Spinner { get; init; } = ["⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏"];
 
     /// <summary>A job's progress in one cell, in eighths.</summary>
@@ -188,9 +188,6 @@ public sealed class TreeView : Element
     /// </summary>
     public Func<TreeNode, Hyperlink?>? Links { get; set; }
 
-    /// <summary>The animation frame (spinners); the host advances it while something is busy.</summary>
-    public int Frame { get; set; }
-
     /// <summary>Rows that fit on screen.</summary>
     public int PageSize => Math.Max(1, Bounds.Height);
 
@@ -289,7 +286,7 @@ public sealed class TreeView : Element
         Attention.Error => Glyphs.Error,
         Attention.Changed => Glyphs.Changed,
         Attention.Busy when mark.Progress is { } p => Glyphs.Progress[Math.Clamp((int)(p * Glyphs.Progress.Count), 0, Glyphs.Progress.Count - 1)],
-        Attention.Busy => Glyphs.Spinner[(int)((uint)Frame % (uint)Glyphs.Spinner.Count)],
+        Attention.Busy => Glyphs.Spinner[Ring.Frame % Glyphs.Spinner.Count],
         _ => string.Empty,
     };
 
@@ -385,16 +382,24 @@ public sealed class TreeView : Element
 
         // The node's own badge, at the right edge.
         var mark = Model.Marks[node.Item.Path];
-        if (mark.Attention != Attention.None && canvas.Width > nameColumn)
+        if (canvas.Width <= nameColumn)
+        {
+            return;
+        }
+
+        Ring.Frames = Glyphs.Spinner;
+        Ring.Style = Colors.For(Attention.Busy);
+        if (mark is { Attention: Attention.Busy, Progress: null, Work: { } job } && BusyRing.IsRunning(job))
+        {
+            Ring.DrawAt(canvas, row, canvas.Width - 1, job); // a job with no percent: the ring turns while it runs
+        }
+        else if (mark.Attention != Attention.None)
         {
             canvas.Write(row, canvas.Width - 1, Badge(mark), Colors.For(mark.Attention));
         }
-        else if (canvas.Width > nameColumn)
+        else
         {
-            // Still being read (a big folder takes a while): a turning ring, with the dashed run.
-            Ring.Frames = Glyphs.Spinner;
-            Ring.Style = Colors.For(Attention.Busy);
-            Ring.DrawAt(canvas, row, canvas.Width - 1, node.Reading);
+            Ring.DrawAt(canvas, row, canvas.Width - 1, node.Reading); // still being read (a big folder takes a while), with the dashed run
         }
     }
 

@@ -55,8 +55,8 @@ public sealed class ItemOperationTests : IDisposable
             Assert.Equal(percent, operation.Percent);
             Assert.Equal(ProgressState.Normal, operation.State);
             var line = operation.Describe();
-            Assert.StartsWith($"{Verb} {Subject} → {Target}: {activity} · {status} · {current}", line, StringComparison.Ordinal);
-            Assert.EndsWith($"{percent}%", line, StringComparison.Ordinal);
+            Assert.Equal($"{Verb} {Subject} → {Target}: {activity} · {status} · {current}", line); // the percent is drawn before it, as a bar
+            Assert.DoesNotContain("%", line, StringComparison.Ordinal);
         }
         finally
         {

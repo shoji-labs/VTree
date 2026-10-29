@@ -22,8 +22,6 @@ namespace PwrZTree;
 /// </remarks>
 public sealed class ItemOperation
 {
-    private const string Eighths = "▁▂▃▄▅▆▇█";
-
     /// <summary>
     /// An operation <paramref name="verb"/> (<c>Copy</c>) on <paramref name="subject"/>,
     /// towards <paramref name="target"/> (as typed), run by <paramref name="job"/>,
@@ -86,9 +84,10 @@ public sealed class ItemOperation
     };
 
     /// <summary>
-    /// One line about it: while it runs, the cmdlet's own words and percent
-    /// (<c>Copy notes.txt → dst: Copying 3 of 120 files ▅ 62%</c>); then
-    /// what was done, or why it failed.
+    /// One line about it: while it runs, the cmdlet's own words
+    /// (<c>Copy notes.txt → dst: Copying 3 of 120 files</c>; the line puts
+    /// <see cref="Percent"/> before them as a <see cref="Widgets.ProgressBar"/>);
+    /// then what was done, or why it failed.
     /// </summary>
     public string Describe()
     {
@@ -96,10 +95,12 @@ public sealed class ItemOperation
         var what = $"{Verb} {Subject}{towards}";
         if (IsRunning)
         {
+            // The percent is not in the words: the line shows it before them as
+            // a ProgressBar of a fixed width, so it never moves while they change length.
             if (Latest() is not { } record)
             {
-                return Items > 1 && Percent is { } share
-                    ? $"{what}: {Done.ToString("N0", CultureInfo.CurrentCulture)} of {Items.ToString("N0", CultureInfo.CurrentCulture)} items {Bar(share)}"
+                return Items > 1 && Percent is not null
+                    ? $"{what}: {Done.ToString("N0", CultureInfo.CurrentCulture)} of {Items.ToString("N0", CultureInfo.CurrentCulture)} items"
                     : what + ": working";
             }
 
@@ -107,8 +108,7 @@ public sealed class ItemOperation
             // the activity and "1.34 GB of 1.56 GB (685 MB/s)" in the status.
             var words = string.Join(" · ", new[] { record.Activity, record.StatusDescription, record.CurrentOperation }
                 .Select(s => s?.Trim()).Where(s => !string.IsNullOrEmpty(s)).Distinct(StringComparer.Ordinal));
-            var percent = Percent is { } p ? " " + Bar(p) : string.Empty;
-            return $"{what}: {(words.Length > 0 ? words : "working")}{percent}";
+            return $"{what}: {(words.Length > 0 ? words : "working")}";
         }
 
         var firstError = Job.Error.Count > 0 ? Job.Error[0].ToString() : Job.JobStateInfo.Reason?.Message;
@@ -120,9 +120,6 @@ public sealed class ItemOperation
             _ => $"{Past(Verb)} {Subject}{towards}",
         };
     }
-
-    // One cell of eighths and the number: "▅ 62%".
-    private static string Bar(int percent) => $"{Eighths[percent * (Eighths.Length - 1) / 100]} {percent.ToString(CultureInfo.CurrentCulture)}%";
 
     private static string Past(string verb) => verb switch
     {

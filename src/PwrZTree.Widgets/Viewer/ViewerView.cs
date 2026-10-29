@@ -277,20 +277,30 @@ public sealed class ViewerView : Element
             column = canvas.Write(row, column, "  " + growing, Colors.Value);
         }
 
-        var (said, style) = m.Activity is { } activity ? (m.ActivityPercent is { } p ? $"{activity}… {p}%  (Esc stops)" : $"{activity}…  (Esc stops)", Colors.Value)
+        var (said, style) = m.Activity is { } activity ? ($"{activity}…  (Esc stops)", Colors.Value)
             : m.Message is { } message ? (message.ReplaceLineEndings(" "), m.Failed ? Colors.Error : Colors.Value)
             : (null, Colors.Status);
         if (said is not null)
         {
-            var ring = m.Activity is not null && BusyRing.IsRunning(m.Work) ? 2 : 0; // a scan turns a ring before what it says
-            var room = canvas.Width - column - 2 - ring;
+            // A scan shows its percent before what it says, as a bar of a fixed
+            // width; without a percent, a turning ring.
+            var scanning = m.Activity is not null && BusyRing.IsRunning(m.Work);
+            var lead = !scanning ? 0 : m.ActivityPercent is not null ? ProgressBar.Width + 1 : 2;
+            var room = canvas.Width - column - 2 - lead;
             var shown = TextCells.Truncate(said, Math.Max(0, room));
             var at = canvas.Width - TextCells.Width(shown);
             canvas.Write(row, at, shown, style);
-            if (ring > 0 && at - ring >= column)
+            if (lead > 0 && at - lead >= column)
             {
-                Ring.Style = style;
-                Ring.DrawAt(canvas, row, at - ring, m.Work);
+                if (m.ActivityPercent is { } scanned)
+                {
+                    ProgressBar.Draw(canvas, row, at - lead, scanned, style);
+                }
+                else
+                {
+                    Ring.Style = style;
+                    Ring.DrawAt(canvas, row, at - lead, m.Work);
+                }
             }
         }
     }

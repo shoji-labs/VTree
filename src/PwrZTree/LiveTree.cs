@@ -151,6 +151,7 @@ public sealed class LiveTree : IDisposable
     // Any thread: the job ended.
     private void End(Followed followed)
     {
+        followed.Ended();
         foreach (var path in followed.Busy.Keys)
         {
             _changes.Add(path);
@@ -196,7 +197,7 @@ public sealed class LiveTree : IDisposable
         var byId = NodesById();
         foreach (var followed in _running)
         {
-            var mark = new TreeMark(Attention.Busy, followed.Percent());
+            var mark = new TreeMark(Attention.Busy, followed.Percent(), followed.Running);
             foreach (var path in followed.Busy.Keys)
             {
                 foreach (var node in byId.GetValueOrDefault(path, []))
@@ -258,7 +259,24 @@ public sealed class LiveTree : IDisposable
 
     private sealed class Followed(Job job)
     {
+        private readonly TaskCompletionSource _running = new(TaskCreationOptions.RunContinuationsAsynchronously);
+
         public Job Job { get; } = job;
+
+        // The job as a task, for the tree's ring: ends with the job, faulted when it failed.
+        public Task Running => _running.Task;
+
+        public void Ended()
+        {
+            if (Job.JobStateInfo.State == JobState.Failed)
+            {
+                _running.TrySetException(Job.JobStateInfo.Reason ?? new InvalidOperationException($"{Job.Name} failed"));
+            }
+            else
+            {
+                _running.TrySetResult();
+            }
+        }
 
         // Containers it works on (PSPaths); filled from job threads.
         public ConcurrentDictionary<string, byte> Busy { get; } = new(PathComparer);

@@ -21,6 +21,9 @@ public sealed record CommandLine(string Title, IReadOnlyList<string> Commands)
     /// <summary>The style of a literal line (null: the menu's words).</summary>
     public Style? Style { get; init; }
 
+    /// <summary>A literal line's progress (0 to 100), drawn first as a <see cref="ProgressBar"/>, or null.</summary>
+    public int? Progress { get; init; }
+
     /// <summary>A line that says <paramref name="text"/> as it is, in <paramref name="style"/>.</summary>
     public static CommandLine Message(string text, Style? style = null) => new(string.Empty, [text]) { IsLiteral = true, Style = style };
 }
@@ -63,6 +66,11 @@ public sealed class CommandMenu : Element
             {
                 canvas.Write(row, 0, line.Title, Text);
                 column = Math.Max(TitleWidth, TextCells.Width(line.Title) + 1);
+            }
+
+            if (line.IsLiteral && line.Progress is { } progress)
+            {
+                column = ProgressBar.Draw(canvas, row, column, progress, line.Style ?? Text) + 1; // first, so it never moves
             }
 
             for (var i = 0; i < line.Commands.Count; i++)

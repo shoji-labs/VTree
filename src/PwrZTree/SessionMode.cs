@@ -399,11 +399,7 @@ public sealed class SessionMode : IDisposable
         using var spinner = new Timer(_ => _ui.Post(() =>
         {
             FollowWindowSize(); // rule 3: the size is polled (SSH forwards resizes; there is no portable event)
-            if (_active?.Live.IsBusy is true)
-            {
-                View.Frame++; // spinners turn while a job runs
-            }
-        }), null, 120, 120);
+        }), null, 120, 120); // the rings turn by their own timers (BusyRing)
         using var clock = new Timer(_ => _ui.Post(() => { }), null, 1000, 1000); // the clock in the taskbar
         var reader = Task.Run(ReadInputAsync);
         _ui.Post(() => { });
@@ -991,10 +987,10 @@ public sealed class SessionMode : IDisposable
             var detail = state == ProgressState.Error ? "failed"
                 : state == ProgressState.Warning ? "warnings"
                 : finished ? "done"
-                : percent is { } p ? $"{"▁▂▃▄▅▆▇█"[Math.Clamp(p, 0, 100) * 7 / 100]} {p}%"
+                : percent is not null ? null
                 : "running";
             var light = _desktop.TaskBar.LightOf(new TaskBarEntry(job.Name) { State = state, IsFinished = finished });
-            items.Add(new MenuItem($"[{job.Id}] {job.Name}", () => _status = $"[{job.Id}] {job.Name}: {job.JobStateInfo.State}{(job.Error.Count > 0 ? " · " + job.Error[0] : "")}") { Light = light, Detail = detail });
+            items.Add(new MenuItem($"[{job.Id}] {job.Name}", () => _status = $"[{job.Id}] {job.Name}: {job.JobStateInfo.State}{(job.Error.Count > 0 ? " · " + job.Error[0] : "")}") { Light = light, Detail = detail, Progress = finished || state != ProgressState.Normal ? null : percent });
         }
 
         return items;
@@ -1062,7 +1058,7 @@ public sealed class SessionMode : IDisposable
             var detail = state == ProgressState.Error ? "failed"
                 : state == ProgressState.Warning ? "errors"
                 : finished ? "done"
-                : percent is { } p ? $"{p}%"
+                : percent is not null ? null
                 : "running";
             var light = _desktop.TaskBar.LightOf(new TaskBarEntry(job.Name) { State = state, IsFinished = finished });
             return new MenuItem($"[{job.Id}] {job.Name}", () =>
@@ -1073,7 +1069,7 @@ public sealed class SessionMode : IDisposable
                     _acknowledged.Add(job.InstanceId);
                 }
             })
-            { Light = light, Detail = detail };
+            { Light = light, Detail = detail, Progress = finished || state != ProgressState.Normal ? null : percent };
         }).ToList();
         if (jobs.Any(j => StateOf(j).Finished))
         {
@@ -4563,25 +4559,27 @@ public sealed class SessionMode : IDisposable
         }
         Style? statusStyle = _statusOperation is { } described && _status == described.Describe() ? StatusStyle(described) : null;
         var message = (active.Live.IsBusy && statusStyle is null ? "working · " : "") + _status;
+        // The running operation's percent goes first, as a bar of a fixed width (ProgressBar).
+        var statusLine = CommandLine.Message(message, statusStyle) with { Progress = statusStyle is not null && _statusOperation is { IsRunning: true } running ? running.Percent : null };
         _menu.Lines = ConsoleHasFocus()
             ?
             [
                 new("CONSOLE", ["{F12} Window:", "{m} Minimise", "{z} Maximise", "{f} Full screen", "{k} Kill", "{Esc} Leave"]),
                 new("COMMANDS", ["{Esc} Tree (on an empty line)", "{exit} Close", "{Alt+z} Leave PwrZTree"]),
-                message.Length > 0 ? CommandLine.Message(message, statusStyle) : new("", ["{↑↓} History", "{Tab} Complete"]),
+                message.Length > 0 ? statusLine : new("", ["{↑↓} History", "{Tab} Complete"]),
             ]
             : _expanded
             ?
             [
                 new("FILE", ["&Copy", "&Edit", "&Move", "&Open", "cli&Pboard", "&Rename", "&View", "e&Xecute", "&Quit"]),
                 new("COMMANDS", ["&Tag", "&Untag", "&Invert", "{Ctrl+C} Copy tagged", "{Alt+F} Format", "{F12} Window"]),
-                message.Length > 0 ? CommandLine.Message(message, statusStyle) : new("", ["{◄─┘} Tree", "{Esc} Tree"]),
+                message.Length > 0 ? statusLine : new("", ["{◄─┘} Tree", "{Esc} Tree"]),
             ]
             :
             [
                 new("TREE", ["&Log", "&Open", "cli&Pboard", "&Rename", "&Tag", "&Untag", "e&Xecute", "&Quit"]),
                 new("COMMANDS", ["{+} Log", "{*} Branch", "{-} Release", "{Ctrl+C} Copy tagged", "{Shift+F10} Menu"]),
-                message.Length > 0 ? CommandLine.Message(message, statusStyle) : new("", ["{◄─┘} File", "{Tab} Sibling", "{Esc} Quit"]),
+                message.Length > 0 ? statusLine : new("", ["{◄─┘} File", "{Tab} Sibling", "{Esc} Quit"]),
             ];
         (_viewer as ViewerView)?.Model.FollowGrowth(); // text still growing shows as it comes
 

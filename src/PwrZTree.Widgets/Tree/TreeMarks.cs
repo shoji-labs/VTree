@@ -19,8 +19,12 @@ public enum Attention
     Error = 3,
 }
 
-/// <summary>One node's mark: its attention, and for <see cref="Attention.Busy"/> the progress if known (0 to 1).</summary>
-public readonly record struct TreeMark(Attention Attention, double? Progress = null);
+/// <summary>
+/// One node's mark: its attention, and for <see cref="Attention.Busy"/> the
+/// progress if known (0 to 1) and the work (a job) while it runs, which the
+/// tree's <see cref="BusyRing"/> follows when there is no progress.
+/// </summary>
+public readonly record struct TreeMark(Attention Attention, double? Progress = null, Task? Work = null);
 
 /// <summary>
 /// The marks on the tree's nodes ("Status marks" in CLAUDE.md), keyed by
