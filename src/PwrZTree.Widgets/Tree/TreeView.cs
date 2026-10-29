@@ -122,7 +122,7 @@ public sealed record TreeGlyphs
 /// at the right edge: every line segment on the path from the root to a
 /// marked node is heavy (<c>┃ ┣ ┗ ━</c>), in the colour of the most severe
 /// mark beyond it; the node's own badge says what it is. A node being read
-/// has a dashed run (<c>├┄┄</c>) and a turning <see cref="BusyRing"/> as its badge.
+/// has a dashed run ending in a turning <see cref="BusyRing"/> just before its name (<c>├┄⠋</c>).
 /// </para>
 /// </remarks>
 public sealed class TreeView : Element
@@ -151,7 +151,7 @@ public sealed class TreeView : Element
     /// <summary>Stops following the model (a view that goes away while its model stays: the browse window's).</summary>
     public void Detach() => Model.Changed -= OnModelChanged;
 
-    /// <summary>The ring a node being read shows as its badge (it follows the node's <see cref="TreeNode.Reading"/>).</summary>
+    /// <summary>The ring of a node being read, just before its name (it follows the node's <see cref="TreeNode.Reading"/>), and of a job without a percent, as its badge.</summary>
     public BusyRing Ring => _ring ??= new BusyRing(this);
 
     private BusyRing? _ring;
@@ -342,6 +342,16 @@ public sealed class TreeView : Element
             canvas.Write(row, 1 + i, cells[i].Glyph, style);
         }
 
+        // A node being read (a big folder takes a while): a turning ring just
+        // before its name, in the last cell of its dashed run (the marker
+        // column for the root), in the bar's colours on the cursor's row.
+        if (BusyRing.IsRunning(node.Reading) && nameColumn > 0)
+        {
+            Ring.Frames = Glyphs.Spinner;
+            Ring.Style = isCursor ? Colors.Highlight : Colors.For(Attention.Busy);
+            Ring.DrawAt(canvas, row, nameColumn - 1, node.Reading);
+        }
+
         // Text stops before the badge column, cut with an ellipsis: nothing
         // runs into the badge, and nothing is drawn past the view's edge.
         var limit = canvas.Width - BadgeColumns;
@@ -396,10 +406,6 @@ public sealed class TreeView : Element
         else if (mark.Attention != Attention.None)
         {
             canvas.Write(row, canvas.Width - 1, Badge(mark), Colors.For(mark.Attention));
-        }
-        else
-        {
-            Ring.DrawAt(canvas, row, canvas.Width - 1, node.Reading); // still being read (a big folder takes a while), with the dashed run
         }
     }
 

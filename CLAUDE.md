@@ -798,7 +798,9 @@ or faulted".
   (`new BusyRing(view)`, `DrawAt(canvas, row, column, work, text)`); the
   ring follows every action it is asked to draw.
 - **Where:** a tree node being read (`TreeNode.Reading`, the source's read;
-  the badge cell, with the dashed run); the file list's "Reading…"
+  just before its name, in the last cell of the dashed run, `├┄⠋name`, the
+  marker column for the root; user: "it should show just before name of
+  the item that is getting logged", not in the badge column); the file list's "Reading…"
   (`FileListModel.Read`); the viewer's "Reading…", line count and long
   scans (`ViewerModel.Reading`, `Counting`, `Work`); the grid's
   "Reading…" (`IGridSource.Reading`, `RecordReader.Reading`); a picture's

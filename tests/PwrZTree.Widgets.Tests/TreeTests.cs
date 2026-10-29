@@ -385,9 +385,8 @@ public class TreeViewTests
         await load;
         var read = Draw(view);
 
-        var badge = width - 1;
-        Assert.StartsWith("+├┄┄big ", s.RowText(1), StringComparison.Ordinal); // still unlogged: ZTW's + marker, and dashes while reading
-        Assert.Equal(TreeGlyphs.Default.Spinner[view.Ring.Frame], s.RowText(1)[badge..]); // the ring in the badge cell, following the read
+        var ring = TreeGlyphs.Default.Spinner[view.Ring.Frame];
+        Assert.Equal($"+├┄{ring}big", s.RowText(1).TrimEnd()); // still unlogged: ZTW's + marker, dashes, and the ring just before the name
         Assert.Equal("+└──small", s.RowText(2).TrimEnd());
         Assert.Equal("├──big", read.RowText(1).Trim()); // read: no ring, no dashes
     }
