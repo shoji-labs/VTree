@@ -383,7 +383,7 @@ Every UI part is split three ways:
 Views are pure functions of model + view state, so they are tested by
 drawing into a `Surface` and asserting cells, without a terminal. Models are
 tested with fake data sources. Model interfaces and views live in
-`PwrZTree.Widgets` (no PowerShell); controllers and provider-backed models
+`ShojiTty.Controls` (no PowerShell); controllers and provider-backed models
 live in the `PwrZTree` module.
 
 ## Input dispatch: hit testing and logical focus (design rule, 2026-10-14)
@@ -1377,13 +1377,13 @@ all of them share the same space?", then chose a console per drive.
   (for screenshots without sending keys to the desktop).
 ## Layers: terminal writes stay separate from the UI (design rule, 2026-10-14)
 
-`PwrZTree.Terminal` is the low-level write component: transactions, scopes,
+`ShojiTty.Terminal` is the low-level write component: transactions, scopes,
 the terminal model, the `Vt` layer, `Surface`/`Canvas` and the diff
 `SurfaceRenderer`. It knows nothing of elements, focus, controllers, the UI
 thread or PowerShell, and must stay usable on its own (its own NuGet
 package).
 
-`PwrZTree.Widgets` is the UI component. It depends on Terminal only
+`ShojiTty.Controls` is the UI component. It depends on Terminal only
 through its value types (`Rect`, `KeyInput`, `MouseInput`, `Style`) and by
 drawing into a `Canvas`. Widgets never writes to the terminal: no
 `BeginWrite`, no escape sequences. Getting a frame onto the screen
@@ -1391,11 +1391,34 @@ drawing into a `Canvas`. Widgets never writes to the terminal: no
 loop, on `UiThread.Idle`). The dependency goes one way only, Widgets →
 Terminal, and tests enforce both directions.
 
+## ShojiTty: the UI framework (named 2026-10-28)
+
+User: "an awesome name for the UI framework"; "a combo between Shoji and
+Teletype as under the hood, all this framework does is input and output
+via a teletype"; then `ShojiTty.Widgets` → `ShojiTty.Controls`. Shoji are
+paper panels in wooden frames: cells, panes, frames. Free on NuGet and
+GitHub when chosen.
+
+| Was | Now | Holds |
+|---|---|---|
+| `PwrZTree.Terminal` | `ShojiTty.Terminal` | transactions, scopes, VT, surface, renderer, input parsing |
+| `PwrZTree.Widgets` | `ShojiTty.Controls` | elements, focus, commands, themes, windows, generic controls, `TerminalPane` |
+| `PwrZTree.Hosting` | `ShojiTty.Hosting` | `Application`, `PaneSession` |
+| `PwrZTree.Pty` | `ShojiTty.Pty` | pseudo consoles, `ConsoleTakeover` |
+
+PwrZTree's own assemblies keep their names: the module (`PwrZTree`) and
+its controls (`PwrZTree.Controls`), both on ShojiTty. **In this file,
+"Widgets" means `ShojiTty.Controls`** and "the Terminal layer" means
+`ShojiTty.Terminal`; older sections keep those words. Inside namespace
+`PwrZTree`, qualified names start with `ShojiTty.` (`ShojiTty.Terminal.Terminal`):
+`Terminal.Terminal` no longer finds the namespace. CHANGELOG.md keeps the
+old names in its history.
+
 ## The Application: a reusable host (built 2026-10-28)
 
 User: a console task manager is to come, "its own little C# app", so the
 console UI framework must stand apart from PwrZTree; "we need to setup a
-re-usable Application class". **`PwrZTree.Hosting`** (net8.0 + net10.0,
+re-usable Application class". **`ShojiTty.Hosting`** (net8.0 + net10.0,
 Terminal + Widgets, no PowerShell) holds it, since Widgets never writes
 to the terminal.
 - **`Application`** owns the `Terminal`, the `UiThread` (the thread that
@@ -1429,7 +1452,7 @@ to the terminal.
   size, `HandleInputAsync`, `ComposeFrame` (Rendering), the pictures'
   feeds (Arranged), a reading prompt's lock and cursor (`PromptFrame`), the
   console's scroll region and panes (Resized, Repainted).
-- Tests: `tests/PwrZTree.Hosting.Tests` (a recorded output, typed input,
+- Tests: `tests/ShojiTty.Hosting.Tests` (a recorded output, typed input,
   a settable window size).
 - **Hosting programs and composed apps: `PaneSession` is the framework's**
   (moved from the module, 2026-10-28; user: "not only it can host a
@@ -1620,13 +1643,13 @@ Consequences, accepted for simplicity:
 
 | Part | Layer | Does |
 |---|---|---|
-| `PseudoConsole` | **`PwrZTree.Pty`**, our own portable library (below) | runs a process on a pseudo console: bytes in and out, resize, exit code, kill |
+| `PseudoConsole` | **`ShojiTty.Pty`**, our own portable library (below) | runs a process on a pseudo console: bytes in and out, resize, exit code, kill |
 | `PaneProxy` | Terminal (`Vt`) | the tokenizer and the rewriting above, given the pane's rectangle |
 | `TerminalPane` | Widgets | the element: frame, title, focus, minimised strip; keys while focused are encoded to VT (`Vt`) and written to the child |
 
-### `PwrZTree.Pty`: a portable pseudo console library in C# (decided 2026-10-16)
+### `ShojiTty.Pty`: a portable pseudo console library in C# (decided 2026-10-16)
 
-User: "We need a portable library in C#". Like `PwrZTree.Terminal`:
+User: "We need a portable library in C#". Like `ShojiTty.Terminal`:
 - its own assembly (net8.0 + net10.0) and, later, its own NuGet package;
 - independent of PwrZTree and PowerShell.
 
@@ -1734,8 +1757,8 @@ sequences", "we should be able to host ourselves in this control".
 
 | Part | Where | Does |
 |---|---|---|
-| `PseudoConsole`, `PtyStartInfo` | `src/PwrZTree.Pty` (net8.0 + net10.0, own NuGet later) | Starts a program on a pseudo console; provides `Output`/`Input` streams, `Resize`, `WaitForExitAsync`, `Kill`. Windows: inbox ConPTY (`CreatePseudoConsole` + `PROC_THREAD_ATTRIBUTE_PSEUDOCONSOLE`). Unix: `posix_openpt` + `posix_spawnp` with `POSIX_SPAWN_SETSID`, the secondary side opened as fds 0–2; no `fork()` from .NET, no native binaries. Natives in `Windows/NativeMethods.cs` and `Unix/NativeMethods.cs`. |
-| `ViewportProxy` | `src/PwrZTree.Terminal/VtViewportProxy.cs` | No screen copy: it tracks only the program's cursor, margins (top/bottom and left/right, DECLRMM), rendition (replayed after the UI draws), saved cursor, character set and modes. |
+| `PseudoConsole`, `PtyStartInfo` | `src/ShojiTty.Pty` (net8.0 + net10.0, own NuGet later) | Starts a program on a pseudo console; provides `Output`/`Input` streams, `Resize`, `WaitForExitAsync`, `Kill`. Windows: inbox ConPTY (`CreatePseudoConsole` + `PROC_THREAD_ATTRIBUTE_PSEUDOCONSOLE`). Unix: `posix_openpt` + `posix_spawnp` with `POSIX_SPAWN_SETSID`, the secondary side opened as fds 0–2; no `fork()` from .NET, no native binaries. Natives in `Windows/NativeMethods.cs` and `Unix/NativeMethods.cs`. |
+| `ViewportProxy` | `src/ShojiTty.Terminal/VtViewportProxy.cs` | No screen copy: it tracks only the program's cursor, margins (top/bottom and left/right, DECLRMM), rendition (replayed after the UI draws), saved cursor, character set and modes. |
 | demo | `tools/Show-TerminalPane.ps1` | vim (default) in a framed pane, with a list above it. F12 is the prefix: Esc leave, m minimise, z maximise, k kill, F12 send F12. Clicks move focus. The frame shows the program's title and progress. `$env:PWRZTREE_PANE_LOG` logs every input batch and every byte sent to the program. |
 
 What `ViewportProxy` does with the program's output:
@@ -2508,7 +2531,7 @@ be its own process in pwsh", like the Pwsh MCP server).
 
 ### Built (2026-10-25): `ConsoleTakeover`, and eXecute on it
 
-- **`PwrZTree.Pty.ConsoleTakeover`**: `Start(relay)`, `NewConsole` (a
+- **`ShojiTty.Pty.ConsoleTakeover`**: `Start(relay)`, `NewConsole` (a
   `HostedConsole`: `Output`, `Input`, `Resize`), `Attach`, `Terminal`,
   `TerminalInput`, `TerminalSize`, `Switched`, `Interrupted`; `Dispose`
   puts the process back. Windows (`WindowsConsoleTakeover`): each hosted
@@ -2516,7 +2539,7 @@ be its own process in pwsh", like the Pwsh MCP server).
   process group, so Ctrl-C does not end it); `AttachConsole` retried a
   moment (a console just made has no attached program yet: it failed at
   once without); `ConsoleRelay.Run` is the relay, here this same pwsh
-  loading PwrZTree.Pty (`-Command Add-Type ...; [ConsoleRelay]::Run(pipe)`,
+  loading ShojiTty.Pty (`-Command Add-Type ...; [ConsoleRelay]::Run(pipe)`,
   about 235 ms): two named pipes, frames out, input and sizes back (kind,
   16-bit length, payload). A Ctrl-C handler of the process's own takes
   Ctrl-C typed on a hosted console (`Interrupted`); programs, not
@@ -2863,7 +2886,7 @@ User:
 - "The env: should use listview, but registry can still use a TreeView.
   variables and functions can use a TreeView".
 
-The Widgets parts (`src/PwrZTree.Widgets/Windows`):
+The Widgets parts (`src/ShojiTty.Controls/Windows`):
 
 | Part | Does |
 |---|---|
@@ -4056,16 +4079,16 @@ so `Set-Location .\app.db\Customers` works and `$PWD` follows the UI there.
 
 | Path | Contents |
 |---|---|
-| `src/PwrZTree.Terminal/` | The Terminal library (net8.0 + net10.0): transactions, scopes, terminal model, Vt layer. Independent of PwrZTree and PowerShell; meant to become its own NuGet package. |
-| `src/PwrZTree.Pty/` | Portable pseudo console library (net8.0 + net10.0): ConPTY on Windows, `posix_openpt` + `posix_spawn` on Unix, no native binaries. Independent of PwrZTree and PowerShell. |
-| `tests/PwrZTree.Pty.Tests/` | Real programs on real pseudo consoles, on every CI platform. |
-| `tests/PwrZTree.Terminal.Tests/` | xUnit tests: one per design rule, plus the architecture check (no escape sequences outside `Vt.cs`). |
-| `src/PwrZTree.Widgets/` | The UI framework (net8.0 + net10.0): element tree, input dispatch, `LogicalFocus`, `UiThread`, commands, themes, windows, generic controls. No PowerShell, never writes to the terminal. |
+| `src/ShojiTty.Terminal/` | The Terminal library (net8.0 + net10.0): transactions, scopes, terminal model, Vt layer. Independent of PwrZTree and PowerShell; meant to become its own NuGet package. |
+| `src/ShojiTty.Pty/` | Portable pseudo console library (net8.0 + net10.0): ConPTY on Windows, `posix_openpt` + `posix_spawn` on Unix, no native binaries. Independent of PwrZTree and PowerShell. |
+| `tests/ShojiTty.Pty.Tests/` | Real programs on real pseudo consoles, on every CI platform. |
+| `tests/ShojiTty.Terminal.Tests/` | xUnit tests: one per design rule, plus the architecture check (no escape sequences outside `Vt.cs`). |
+| `src/ShojiTty.Controls/` | The UI framework (net8.0 + net10.0): element tree, input dispatch, `LogicalFocus`, `UiThread`, commands, themes, windows, generic controls. No PowerShell, never writes to the terminal. |
 | `src/PwrZTree.Controls/` | PwrZTree's own controls on it (net8.0 + net10.0): ZTW's tree, item list, panel, menu, prompts, viewer. |
 | `tests/PwrZTree.Controls.Tests/` | Tests of those controls, drawn into a `Surface`. |
-| `tests/PwrZTree.Widgets.Tests/` | xUnit tests for the element tree, routing, focus and the UI thread, plus the layering check. |
-| `src/PwrZTree.Hosting/` | The `Application` host (net8.0 + net10.0): terminal, UI thread, input thread, frames, resize. No PowerShell; PwrZTree's session mode and future console apps run on it. |
-| `tests/PwrZTree.Hosting.Tests/` | The host on a recorded output and typed input. |
+| `tests/ShojiTty.Controls.Tests/` | xUnit tests for the element tree, routing, focus and the UI thread, plus the layering check. |
+| `src/ShojiTty.Hosting/` | The `Application` host (net8.0 + net10.0): terminal, UI thread, input thread, frames, resize. No PowerShell; PwrZTree's session mode and future console apps run on it. |
+| `tests/ShojiTty.Hosting.Tests/` | The host on a recorded output and typed input. |
 | `src/PwrZTree/` | The PowerShell module (net10.0, pwsh 7.6+): `PwrZTree.psd1`, provider-backed models (`ProviderTreeSource`), `$PWD` sync (`LocationSync`), later the session mode and cmdlet-running controllers. |
 | `tests/PwrZTree.Tests/` | Module tests against a real engine (`Microsoft.PowerShell.SDK`): FileSystem, PSDrives, Env:, Registry, `$PWD` and `LocationChangedAction`, thread-job operations and the live tree. |
 | `docs/spec/` | The functional spec, in our words. Source of truth for behaviour. |

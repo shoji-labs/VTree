@@ -1,4 +1,4 @@
-using TerminalColor = PwrZTree.Terminal.Color;
+using TerminalColor = ShojiTty.Terminal.Color;
 
 namespace PwrZTree.Tests;
 

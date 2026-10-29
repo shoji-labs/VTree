@@ -2,9 +2,9 @@ using System.Collections;
 using System.Globalization;
 using System.Management.Automation;
 using System.Text;
-using PwrZTree.Terminal;
+using ShojiTty.Terminal;
 using PwrZTree.Controls;
-using PwrZTree.Widgets;
+using ShojiTty.Controls;
 
 namespace PwrZTree;
 

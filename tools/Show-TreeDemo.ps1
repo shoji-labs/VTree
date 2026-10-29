@@ -21,9 +21,9 @@ param(
 
 $shadowDir = Join-Path ([IO.Path]::GetTempPath()) ("PwrZTree.Demo-" + [guid]::NewGuid().ToString('N'))
 New-Item -ItemType Directory $shadowDir | Out-Null
-Copy-Item (Join-Path $Bin 'PwrZTree.Terminal.dll'), (Join-Path $Bin 'PwrZTree.Widgets.dll'), (Join-Path $Bin 'PwrZTree.Controls.dll') $shadowDir
-$terminalDll = Join-Path $shadowDir 'PwrZTree.Terminal.dll'
-$widgetsDll = Join-Path $shadowDir 'PwrZTree.Widgets.dll'
+Copy-Item (Join-Path $Bin 'ShojiTty.Terminal.dll'), (Join-Path $Bin 'ShojiTty.Controls.dll'), (Join-Path $Bin 'PwrZTree.Controls.dll') $shadowDir
+$terminalDll = Join-Path $shadowDir 'ShojiTty.Terminal.dll'
+$widgetsDll = Join-Path $shadowDir 'ShojiTty.Controls.dll'
 $controlsDll = Join-Path $shadowDir 'PwrZTree.Controls.dll'
 Add-Type -Path $terminalDll, $widgetsDll, $controlsDll
 
@@ -35,9 +35,9 @@ using System.IO;
 using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
-using PwrZTree.Terminal;
+using ShojiTty.Terminal;
 using PwrZTree.Controls;
-using PwrZTree.Widgets;
+using ShojiTty.Controls;
 
 public sealed class DemoDirectorySource : ITreeSource
 {

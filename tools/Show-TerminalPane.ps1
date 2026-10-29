@@ -4,8 +4,8 @@
     inside a framed rectangle of this terminal.
 
 .DESCRIPTION
-    The program runs on a pseudo console (PwrZTree.Pty: ConPTY here) the size
-    of the pane. Its output goes through ViewportProxy (PwrZTree.Terminal),
+    The program runs on a pseudo console (ShojiTty.Pty: ConPTY here) the size
+    of the pane. Its output goes through ViewportProxy (ShojiTty.Terminal),
     which maps its viewport onto the pane: every position, scroll region and
     erase lands inside the frame, queries are answered from the pane's size,
     and modes that would change this terminal (mouse, focus, alternate
@@ -34,8 +34,8 @@
 #>
 [CmdletBinding()]
 param(
-    [string]$Bin = (Join-Path $PSScriptRoot '..\src\PwrZTree.Terminal\bin\Debug\net10.0'),
-    [string]$PtyBin = (Join-Path $PSScriptRoot '..\src\PwrZTree.Pty\bin\Debug\net10.0'),
+    [string]$Bin = (Join-Path $PSScriptRoot '..\src\ShojiTty.Terminal\bin\Debug\net10.0'),
+    [string]$PtyBin = (Join-Path $PSScriptRoot '..\src\ShojiTty.Pty\bin\Debug\net10.0'),
     [string]$Program = '',
     [string[]]$Arguments = @()
 )
@@ -62,8 +62,8 @@ Write-Verbose "Running $Program $Arguments"
 
 $shadow = Join-Path ([IO.Path]::GetTempPath()) ("PwrZTree.Pane-" + [guid]::NewGuid().ToString('N'))
 New-Item -ItemType Directory $shadow | Out-Null
-Copy-Item (Join-Path $Bin 'PwrZTree.Terminal.dll'), (Join-Path $PtyBin 'PwrZTree.Pty.dll') $shadow
-$dlls = 'PwrZTree.Terminal.dll', 'PwrZTree.Pty.dll' | ForEach-Object { Join-Path $shadow $_ }
+Copy-Item (Join-Path $Bin 'ShojiTty.Terminal.dll'), (Join-Path $PtyBin 'ShojiTty.Pty.dll') $shadow
+$dlls = 'ShojiTty.Terminal.dll', 'ShojiTty.Pty.dll' | ForEach-Object { Join-Path $shadow $_ }
 Add-Type -Path $dlls
 
 $references = $dlls + @('System.Runtime', 'System.Console', 'System.Memory', 'System.Linq', 'System.Collections', 'System.Threading', 'System.Runtime.InteropServices', 'System.Text.Encoding.Extensions', 'System.Text.RegularExpressions')
@@ -77,8 +77,8 @@ using System.Runtime.InteropServices;
 using System.Text;
 using System.Threading;
 using System.Threading.Tasks;
-using PwrZTree.Pty;
-using PwrZTree.Terminal;
+using ShojiTty.Pty;
+using ShojiTty.Terminal;
 
 public static class PaneDemo
 {

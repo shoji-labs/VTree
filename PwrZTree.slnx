@@ -1,18 +1,18 @@
 <Solution>
   <Folder Name="/src/">
     <Project Path="src/PwrZTree.Controls/PwrZTree.Controls.csproj" />
-    <Project Path="src/PwrZTree.Hosting/PwrZTree.Hosting.csproj" />
-    <Project Path="src/PwrZTree.Pty/PwrZTree.Pty.csproj" />
-    <Project Path="src/PwrZTree.Terminal/PwrZTree.Terminal.csproj" />
+    <Project Path="src/ShojiTty.Hosting/ShojiTty.Hosting.csproj" />
+    <Project Path="src/ShojiTty.Pty/ShojiTty.Pty.csproj" />
+    <Project Path="src/ShojiTty.Terminal/ShojiTty.Terminal.csproj" />
     <Project Path="src/PwrZTree/PwrZTree.csproj" />
-    <Project Path="src/PwrZTree.Widgets/PwrZTree.Widgets.csproj" />
+    <Project Path="src/ShojiTty.Controls/ShojiTty.Controls.csproj" />
   </Folder>
   <Folder Name="/tests/">
     <Project Path="tests/PwrZTree.Tests/PwrZTree.Tests.csproj" />
     <Project Path="tests/PwrZTree.Controls.Tests/PwrZTree.Controls.Tests.csproj" />
-    <Project Path="tests/PwrZTree.Hosting.Tests/PwrZTree.Hosting.Tests.csproj" />
-    <Project Path="tests/PwrZTree.Pty.Tests/PwrZTree.Pty.Tests.csproj" />
-    <Project Path="tests/PwrZTree.Terminal.Tests/PwrZTree.Terminal.Tests.csproj" />
-    <Project Path="tests/PwrZTree.Widgets.Tests/PwrZTree.Widgets.Tests.csproj" />
+    <Project Path="tests/ShojiTty.Hosting.Tests/ShojiTty.Hosting.Tests.csproj" />
+    <Project Path="tests/ShojiTty.Pty.Tests/ShojiTty.Pty.Tests.csproj" />
+    <Project Path="tests/ShojiTty.Terminal.Tests/ShojiTty.Terminal.Tests.csproj" />
+    <Project Path="tests/ShojiTty.Controls.Tests/ShojiTty.Controls.Tests.csproj" />
   </Folder>
 </Solution>

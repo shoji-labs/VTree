@@ -1,7 +1,7 @@
 using System.Globalization;
 using System.Text;
 using System.Text.RegularExpressions;
-using PwrZTree.Widgets;
+using ShojiTty.Controls;
 
 namespace PwrZTree.Controls;
 

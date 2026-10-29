@@ -5,7 +5,7 @@ namespace PwrZTree;
 
 /// <summary>
 /// What this process cached about the console it was on, made fresh after
-/// it moved to another one (<see cref="Pty.ConsoleTakeover.Switched"/>), so
+/// it moved to another one (<see cref="ShojiTty.Pty.ConsoleTakeover.Switched"/>), so
 /// what is written from now on goes to the console it is on.
 /// </summary>
 /// <remarks>

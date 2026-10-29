@@ -1,5 +1,5 @@
 using System.Globalization;
-using PwrZTree.Terminal;
+using ShojiTty.Terminal;
 
 namespace PwrZTree;
 

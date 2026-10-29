@@ -1,4 +1,4 @@
-using PwrZTree.Terminal;
+using ShojiTty.Terminal;
 
 namespace PwrZTree.Tests;
 

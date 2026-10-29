@@ -1,5 +1,5 @@
 using System.Management.Automation;
-using PwrZTree.Terminal;
+using ShojiTty.Terminal;
 
 namespace PwrZTree.Tests;
 
@@ -121,7 +121,7 @@ public sealed class ItemOperationTests : IDisposable
     {
         const int percent = 40;
         var output = new MemoryTerminalOutput();
-        var indicator = new OperationIndicator(new Terminal.Terminal(output, new TerminalSize(80, 24)));
+        var indicator = new OperationIndicator(new ShojiTty.Terminal.Terminal(output, new TerminalSize(80, 24)));
         var job = await StartAsync($"Write-Progress -Activity Copy-Item -PercentComplete {percent}; Start-Sleep -Milliseconds 300; throw 'boom'"); // fails: red
         var operation = new ItemOperation(job, Verb, Subject, Target);
         List<ItemOperation> operations = [operation];

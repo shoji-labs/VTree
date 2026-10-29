@@ -1,6 +1,6 @@
 <#
 .SYNOPSIS
-    Smoke test of PwrZTree.Terminal in a real terminal: fixed header,
+    Smoke test of ShojiTty.Terminal in a real terminal: fixed header,
     scrolling region, streamed output, cursor model checked against reality.
 
 .DESCRIPTION
@@ -11,7 +11,7 @@
 #>
 [CmdletBinding()]
 param(
-    [string]$Assembly = (Join-Path $PSScriptRoot '..\src\PwrZTree.Terminal\bin\Debug\net10.0\PwrZTree.Terminal.dll'),
+    [string]$Assembly = (Join-Path $PSScriptRoot '..\src\ShojiTty.Terminal\bin\Debug\net10.0\ShojiTty.Terminal.dll'),
     [int]$Lines = 50,
     [int]$HeaderRows = 3
 )
@@ -19,14 +19,14 @@ param(
 # Load a private copy of the library: Add-Type locks the DLL for the life of
 # the session, which would block the next build. Best run in a child pwsh
 # (pwsh -NoProfile -File <script>) so nothing stays loaded afterwards.
-$shadowDir = Join-Path ([IO.Path]::GetTempPath()) ("PwrZTree.Terminal-" + [guid]::NewGuid().ToString('N'))
+$shadowDir = Join-Path ([IO.Path]::GetTempPath()) ("ShojiTty.Terminal-" + [guid]::NewGuid().ToString('N'))
 New-Item -ItemType Directory $shadowDir | Out-Null
 Copy-Item (Resolve-Path $Assembly) $shadowDir
-Add-Type -Path (Join-Path $shadowDir 'PwrZTree.Terminal.dll')
-$term = [PwrZTree.Terminal.Terminal]::ForConsole()
+Add-Type -Path (Join-Path $shadowDir 'ShojiTty.Terminal.dll')
+$term = [ShojiTty.Terminal.Terminal]::ForConsole()
 try {
     $height = $term.Size.Height
-    $style = [PwrZTree.Terminal.Style]::Colors([PwrZTree.Terminal.Color]::BrightYellow, [PwrZTree.Terminal.Color]::Blue)
+    $style = [ShojiTty.Terminal.Style]::Colors([ShojiTty.Terminal.Color]::BrightYellow, [ShojiTty.Terminal.Color]::Blue)
 
     $tx = $term.BeginWrite()
     try {

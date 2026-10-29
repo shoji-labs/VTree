@@ -1,7 +1,7 @@
 <#
 .SYNOPSIS
     Generates the wide-character table (East Asian Width W and F) used by
-    PwrZTree.Terminal's CellWidth from Unicode's EastAsianWidth.txt.
+    ShojiTty.Terminal's CellWidth from Unicode's EastAsianWidth.txt.
 
 .DESCRIPTION
     Ambiguous (A) characters stay one cell, as Western terminals draw them
@@ -13,7 +13,7 @@
 [CmdletBinding()]
 param(
     [string]$Source = 'https://www.unicode.org/Public/UCD/latest/ucd/EastAsianWidth.txt',
-    [string]$Out = (Join-Path $PSScriptRoot '..\src\PwrZTree.Terminal\CellWidthTable.g.cs')
+    [string]$Out = (Join-Path $PSScriptRoot '..\src\ShojiTty.Terminal\CellWidthTable.g.cs')
 )
 
 Write-Verbose "Reading '$Source'."
@@ -47,7 +47,7 @@ $code = @"
 // Do not edit; re-run the script.
 // </auto-generated>
 
-namespace PwrZTree.Terminal;
+namespace ShojiTty.Terminal;
 
 internal static partial class CellWidth
 {

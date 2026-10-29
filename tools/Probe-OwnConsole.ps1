@@ -7,7 +7,7 @@
 .DESCRIPTION
     1. A relay pwsh is started on the real console; it copies a named pipe
        to its own stdout (the real terminal).
-    2. A pseudo console is made (PwrZTree.Pty) running a placeholder program.
+    2. A pseudo console is made (ShojiTty.Pty) running a placeholder program.
     3. This process leaves the real console (FreeConsole) and attaches to
        the pseudo console (AttachConsole on the placeholder's id).
     4. Children are started the ways scripts do it: Process.Start with
@@ -21,7 +21,7 @@
 #>
 [CmdletBinding()]
 param(
-    [string]$Bin = (Join-Path $PSScriptRoot '..\src\PwrZTree.Pty\bin\Debug\net10.0'),
+    [string]$Bin = (Join-Path $PSScriptRoot '..\src\ShojiTty.Pty\bin\Debug\net10.0'),
     [Parameter(Mandatory)][string]$Log
 )
 
@@ -33,7 +33,7 @@ trap { Trace "ERROR: $_ at $($_.InvocationInfo.ScriptLineNumber)"; break }
 $shadow = Join-Path ([IO.Path]::GetTempPath()) ('PwrZTree.Probe-' + [guid]::NewGuid().ToString('N'))
 New-Item -ItemType Directory $shadow | Out-Null
 Copy-Item (Join-Path $Bin '*') $shadow -Recurse
-Add-Type -Path (Join-Path $shadow 'PwrZTree.Pty.dll')
+Add-Type -Path (Join-Path $shadow 'ShojiTty.Pty.dll')
 Add-Type -Namespace Probe -Name Con -MemberDefinition @'
 [DllImport("kernel32.dll", SetLastError = true)] public static extern bool FreeConsole();
 [DllImport("kernel32.dll", SetLastError = true)] public static extern bool AttachConsole(uint pid);
@@ -61,9 +61,9 @@ function Draw([string]$text) { Trace "draw: $($text.Trim())"; $b = [Text.Encodin
 Draw "relay: drawing on the real terminal`r`n"
 
 # 2. A pseudo console with a placeholder program.
-$info = [PwrZTree.Pty.PtyStartInfo]::new('cmd.exe', [string[]]@('/k')) # waits for input forever
+$info = [ShojiTty.Pty.PtyStartInfo]::new('cmd.exe', [string[]]@('/k')) # waits for input forever
 $info.Columns = 80; $info.Rows = 25
-$pty = [PwrZTree.Pty.PseudoConsole]::Start($info)
+$pty = [ShojiTty.Pty.PseudoConsole]::Start($info)
 # .NET reads it (a script block on a pool thread has no runspace to run in).
 $sink = [IO.MemoryStream]::new()
 $reader = $pty.Output.CopyToAsync($sink)

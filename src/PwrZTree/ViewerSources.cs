@@ -2,7 +2,7 @@ using System.Management.Automation;
 using System.Text;
 using Microsoft.Win32.SafeHandles;
 using PwrZTree.Controls;
-using PwrZTree.Widgets;
+using ShojiTty.Controls;
 
 namespace PwrZTree;
 
@@ -30,7 +30,7 @@ public static class ViewerSources
     // and an eXecute command sets OutputRendering to Ansi while it runs.
     private const string ContentScript = """
         param([string] $Path, [object] $Item, [int] $Width, [int] $Limit)
-        function Plain([string] $s) { ($s -split "`n" | ForEach-Object { [PwrZTree.Terminal.ForeignText]::WithoutEscapes($_.TrimEnd("`r")) }) -join "`n" }
+        function Plain([string] $s) { ($s -split "`n" | ForEach-Object { [ShojiTty.Terminal.ForeignText]::WithoutEscapes($_.TrimEnd("`r")) }) -join "`n" }
         $text = [System.Text.StringBuilder]::new()
         $cut = $false
         # Content when the path is an item and its provider reads content (a

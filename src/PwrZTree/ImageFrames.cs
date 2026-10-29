@@ -1,6 +1,6 @@
 using System.Management.Automation;
 using System.Management.Automation.Runspaces;
-using PwrZTree.Terminal;
+using ShojiTty.Terminal;
 using PSPowerShell = System.Management.Automation.PowerShell;
 
 namespace PwrZTree;
@@ -69,7 +69,7 @@ public sealed class ImageFrames : IDisposable
     /// <summary>
     /// Reading up to the first picture: completes when it is made (or the
     /// viewer ended without one), faults when the viewer failed first, is
-    /// cancelled when stopped first. What a <see cref="Widgets.BusyRing"/> follows.
+    /// cancelled when stopped first. What a <see cref="ShojiTty.Controls.BusyRing"/> follows.
     /// </summary>
     public Task FirstPicture => _first.Task;
 

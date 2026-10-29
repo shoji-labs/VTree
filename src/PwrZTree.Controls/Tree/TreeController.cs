@@ -1,5 +1,5 @@
-using PwrZTree.Terminal;
-using PwrZTree.Widgets;
+using ShojiTty.Terminal;
+using ShojiTty.Controls;
 
 namespace PwrZTree.Controls;
 
@@ -113,7 +113,7 @@ public sealed class TreeController
 
     /// <summary>
     /// A right click or Shift+F10 on a node. The host shows a
-    /// <see cref="Widgets.ContextMenu"/>, typically <see cref="MenuFor"/>
+    /// <see cref="ShojiTty.Controls.ContextMenu"/>, typically <see cref="MenuFor"/>
     /// plus its own operations.
     /// </summary>
     public event EventHandler<TreeContextEventArgs>? ContextRequested;

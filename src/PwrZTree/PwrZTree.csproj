@@ -3,8 +3,8 @@
   <!--
     The PwrZTree PowerShell module: the parts that need PowerShell. That means
     provider-backed models, $PWD sync, controllers that run cmdlets, and the
-    session mode. The UI itself is PwrZTree.Widgets, and terminal output is
-    PwrZTree.Terminal.
+    session mode. The UI itself is ShojiTty.Controls, and terminal output is
+    ShojiTty.Terminal.
 
     pwsh 7.6 or later only (net10.0). It compiles against the oldest 7.6
     System.Management.Automation, so any 7.6.x loads it. The engine is never
@@ -39,11 +39,11 @@
   </ItemGroup>
 
   <ItemGroup>
-    <ProjectReference Include="..\PwrZTree.Hosting\PwrZTree.Hosting.csproj" />
+    <ProjectReference Include="..\ShojiTty.Hosting\ShojiTty.Hosting.csproj" />
     <ProjectReference Include="..\PwrZTree.Controls\PwrZTree.Controls.csproj" />
-    <ProjectReference Include="..\PwrZTree.Widgets\PwrZTree.Widgets.csproj" />
-    <ProjectReference Include="..\PwrZTree.Terminal\PwrZTree.Terminal.csproj" />
-    <ProjectReference Include="..\PwrZTree.Pty\PwrZTree.Pty.csproj" />
+    <ProjectReference Include="..\ShojiTty.Controls\ShojiTty.Controls.csproj" />
+    <ProjectReference Include="..\ShojiTty.Terminal\ShojiTty.Terminal.csproj" />
+    <ProjectReference Include="..\ShojiTty.Pty\ShojiTty.Pty.csproj" />
     <InternalsVisibleTo Include="PwrZTree.Tests" />
   </ItemGroup>
 

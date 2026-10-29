@@ -1,9 +1,9 @@
 using System.Collections;
 using System.Globalization;
 using System.Management.Automation;
-using PwrZTree.Terminal;
+using ShojiTty.Terminal;
 using PwrZTree.Controls;
-using PwrZTree.Widgets;
+using ShojiTty.Controls;
 using static PwrZTree.ConfigurationFiles;
 
 namespace PwrZTree;
@@ -297,7 +297,7 @@ public static class StyleText
     // One colour from the front of words; the reason it is not one, or null.
     private static string? Color(Queue<string> words, out Color color)
     {
-        color = Terminal.Color.Default;
+        color = ShojiTty.Terminal.Color.Default;
         if (words.Count == 0)
         {
             return "a colour is missing";
@@ -306,7 +306,7 @@ public static class StyleText
         var word = words.Dequeue();
         if (word.StartsWith('#') && word.Length == 7 && int.TryParse(word.AsSpan(1), NumberStyles.HexNumber, CultureInfo.InvariantCulture, out var rgb))
         {
-            color = Terminal.Color.FromRgb((byte)(rgb >> 16), (byte)(rgb >> 8), (byte)rgb);
+            color = ShojiTty.Terminal.Color.FromRgb((byte)(rgb >> 16), (byte)(rgb >> 8), (byte)rgb);
             return null;
         }
 
@@ -328,7 +328,7 @@ public static class StyleText
             return $"'{word}' is not a colour (Black, Red, Green, Yellow, Blue, Magenta, Cyan, White, Bright..., Default, #RRGGBB)";
         }
 
-        color = Terminal.Color.Basic(index + (bright ? Names.Length : 0));
+        color = ShojiTty.Terminal.Color.Basic(index + (bright ? Names.Length : 0));
         return null;
     }
 }

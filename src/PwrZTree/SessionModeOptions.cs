@@ -1,6 +1,6 @@
-using PwrZTree.Terminal;
+using ShojiTty.Terminal;
 using PwrZTree.Controls;
-using PwrZTree.Widgets;
+using ShojiTty.Controls;
 
 namespace PwrZTree;
 

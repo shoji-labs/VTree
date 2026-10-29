@@ -1,7 +1,7 @@
 using System.Collections;
 using SkiaSharp;
-using TerminalColor = PwrZTree.Terminal.Color;
-using TerminalImage = PwrZTree.Terminal.TerminalImage;
+using TerminalColor = ShojiTty.Terminal.Color;
+using TerminalImage = ShojiTty.Terminal.TerminalImage;
 
 namespace PwrZTree.Tests;
 

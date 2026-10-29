@@ -1,4 +1,4 @@
-using PwrZTree.Widgets;
+using ShojiTty.Controls;
 namespace PwrZTree.Controls.Tests;
 
 /// <summary>ZTW's filespec (spec §1.4): names by part, dates and sizes by group, labels; the worked examples of §1.4.4.</summary>

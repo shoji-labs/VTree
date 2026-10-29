@@ -1,7 +1,7 @@
 <Project Sdk="Microsoft.NET.Sdk">
 
   <!--
-    PwrZTree's own controls, on the Widgets framework: ZTreeWin's tree and
+    PwrZTree's own controls, on the ShojiTty framework: ZTreeWin's tree and
     item list, statistics panel, command menu, prompts, history and browse
     windows, and the viewer. No PowerShell dependency (the module gives
     them their sources). See CLAUDE.md, "PwrZTree's controls".
@@ -14,8 +14,8 @@
   </PropertyGroup>
 
   <ItemGroup>
-    <ProjectReference Include="..\PwrZTree.Widgets\PwrZTree.Widgets.csproj" />
-    <ProjectReference Include="..\PwrZTree.Terminal\PwrZTree.Terminal.csproj" />
+    <ProjectReference Include="..\ShojiTty.Controls\ShojiTty.Controls.csproj" />
+    <ProjectReference Include="..\ShojiTty.Terminal\ShojiTty.Terminal.csproj" />
     <InternalsVisibleTo Include="PwrZTree.Controls.Tests" />
   </ItemGroup>
 

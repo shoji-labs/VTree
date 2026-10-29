@@ -1,6 +1,6 @@
 <#
 .SYNOPSIS
-    Exercises PwrZTree.Pty's ConsoleTakeover in a real terminal: the
+    Exercises ShojiTty.Pty's ConsoleTakeover in a real terminal: the
     process moves onto a hosted console, programs started every way land
     there, and the real terminal is reached only through the takeover.
 
@@ -11,7 +11,7 @@
 #>
 [CmdletBinding()]
 param(
-    [string]$Bin = (Join-Path $PSScriptRoot '..\src\PwrZTree.Pty\bin\Debug\net10.0'),
+    [string]$Bin = (Join-Path $PSScriptRoot '..\src\ShojiTty.Pty\bin\Debug\net10.0'),
     [Parameter(Mandatory)][string]$Log,
     # Seconds to stay open at the end (for a screenshot).
     [int]$Hold = 0
@@ -24,17 +24,17 @@ trap { Note "ERROR: $_ at $($_.InvocationInfo.ScriptLineNumber)"; break }
 $shadow = Join-Path ([IO.Path]::GetTempPath()) ('PwrZTree.Takeover-' + [guid]::NewGuid().ToString('N'))
 New-Item -ItemType Directory $shadow | Out-Null
 Copy-Item (Join-Path $Bin '*') $shadow -Recurse
-$dll = Join-Path $shadow 'PwrZTree.Pty.dll'
+$dll = Join-Path $shadow 'ShojiTty.Pty.dll'
 Add-Type -LiteralPath $dll
 
 $pwsh = (Get-Process -Id $PID).Path
-$relay = [Func[string, PwrZTree.Pty.PtyStartInfo]] {
+$relay = [Func[string, ShojiTty.Pty.PtyStartInfo]] {
     param($pipe)
-    [PwrZTree.Pty.PtyStartInfo]::new($pwsh, [string[]]@('-NoProfile', '-NonInteractive', '-NoLogo', '-Command', "Add-Type -LiteralPath '$dll'; [PwrZTree.Pty.ConsoleRelay]::Run('$pipe')"))
+    [ShojiTty.Pty.PtyStartInfo]::new($pwsh, [string[]]@('-NoProfile', '-NonInteractive', '-NoLogo', '-Command', "Add-Type -LiteralPath '$dll'; [ShojiTty.Pty.ConsoleRelay]::Run('$pipe')"))
 }.GetNewClosure()
 
 $started = Get-Date
-$takeover = [PwrZTree.Pty.ConsoleTakeover]::Start($relay)
+$takeover = [ShojiTty.Pty.ConsoleTakeover]::Start($relay)
 Note ("started in {0:N0} ms; terminal {1}x{2}" -f ((Get-Date) - $started).TotalMilliseconds, $takeover.TerminalSize.Item1, $takeover.TerminalSize.Item2)
 function Draw([string]$text) { $b = [Text.Encoding]::UTF8.GetBytes($text); $takeover.Terminal.Write($b, 0, $b.Length); $takeover.Terminal.Flush() }
 Draw "takeover: drawing through the relay`r`n"

@@ -19,7 +19,7 @@
 #>
 [CmdletBinding()]
 param(
-    [string]$Bin = (Join-Path $PSScriptRoot '..\src\PwrZTree.Pty\bin\Debug\net10.0'),
+    [string]$Bin = (Join-Path $PSScriptRoot '..\src\ShojiTty.Pty\bin\Debug\net10.0'),
     [Parameter(Mandatory)][string]$Log
 )
 
@@ -31,7 +31,7 @@ trap { Trace "ERROR: $_ at $($_.InvocationInfo.ScriptLineNumber)"; break }
 $shadow = Join-Path ([IO.Path]::GetTempPath()) ('PwrZTree.Probe-' + [guid]::NewGuid().ToString('N'))
 New-Item -ItemType Directory $shadow | Out-Null
 Copy-Item (Join-Path $Bin '*') $shadow -Recurse
-Add-Type -Path (Join-Path $shadow 'PwrZTree.Pty.dll')
+Add-Type -Path (Join-Path $shadow 'ShojiTty.Pty.dll')
 Add-Type -Namespace Probe -Name Con -MemberDefinition @'
 [DllImport("kernel32.dll", SetLastError = true)] public static extern bool FreeConsole();
 [DllImport("kernel32.dll", SetLastError = true)] public static extern bool AttachConsole(uint pid);
@@ -65,9 +65,9 @@ Real "kept: writing to the real terminal`r`n"
 $parent = (Get-CimInstance Win32_Process -Filter "ProcessId = $PID").ParentProcessId
 
 # 2. The pseudo console, in place of the real one.
-$info = [PwrZTree.Pty.PtyStartInfo]::new('cmd.exe', [string[]]@('/k'))
+$info = [ShojiTty.Pty.PtyStartInfo]::new('cmd.exe', [string[]]@('/k'))
 $info.Columns = 80; $info.Rows = 25
-$pty = [PwrZTree.Pty.PseudoConsole]::Start($info)
+$pty = [ShojiTty.Pty.PseudoConsole]::Start($info)
 $sink = [IO.MemoryStream]::new()
 $reader = $pty.Output.CopyToAsync($sink)
 Start-Sleep -Milliseconds 500

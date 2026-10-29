@@ -1,6 +1,6 @@
 using System.Management.Automation;
 using System.Management.Automation.Runspaces;
-using PwrZTree.Terminal;
+using ShojiTty.Terminal;
 using PSPowerShell = System.Management.Automation.PowerShell;
 
 namespace PwrZTree;

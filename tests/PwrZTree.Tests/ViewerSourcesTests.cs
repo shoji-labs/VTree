@@ -1,6 +1,6 @@
 using System.Text;
 using PwrZTree.Controls;
-using PwrZTree.Widgets;
+using ShojiTty.Controls;
 
 namespace PwrZTree.Tests;
 

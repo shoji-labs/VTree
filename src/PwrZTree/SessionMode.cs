@@ -2,11 +2,11 @@ using System.Collections;
 using System.Globalization;
 using System.Management.Automation;
 using System.Management.Automation.Language;
-using PwrZTree.Hosting;
-using PwrZTree.Pty;
-using PwrZTree.Terminal;
+using ShojiTty.Hosting;
+using ShojiTty.Pty;
+using ShojiTty.Terminal;
 using PwrZTree.Controls;
-using PwrZTree.Widgets;
+using ShojiTty.Controls;
 
 namespace PwrZTree;
 
@@ -42,7 +42,7 @@ public sealed class SessionMode : IDisposable
     private readonly SessionState _session;
     private readonly SessionModeOptions _options;
     private readonly Application _app; // the terminal, the UI thread, the input thread, frames
-    private readonly Terminal.Terminal _term;
+    private readonly ShojiTty.Terminal.Terminal _term;
     private readonly UiThread _ui;
     private readonly TagSet _tags;
     // Smaller than this, the windows cannot be laid out: the screen says so instead.
@@ -282,13 +282,13 @@ public sealed class SessionMode : IDisposable
     /// <summary>Whether the UI is running (the hotkey then leaves it).</summary>
     public static bool IsRunning => _running is not null;
 
-    // The relay is this pwsh again, loading PwrZTree.Pty from where this
+    // The relay is this pwsh again, loading ShojiTty.Pty from where this
     // process loaded it, left on the real console while this one moves off it.
     private static ConsoleTakeover StartTakeover()
     {
         var pty = typeof(ConsoleTakeover).Assembly.Location.Replace("'", "''", StringComparison.Ordinal);
         var pwsh = Environment.ProcessPath ?? "pwsh";
-        return ConsoleTakeover.Start(pipe => new PtyStartInfo(pwsh, ["-NoProfile", "-NonInteractive", "-NoLogo", "-Command", $"Add-Type -LiteralPath '{pty}'; [PwrZTree.Pty.ConsoleRelay]::Run('{pipe}')"]));
+        return ConsoleTakeover.Start(pipe => new PtyStartInfo(pwsh, ["-NoProfile", "-NonInteractive", "-NoLogo", "-Command", $"Add-Type -LiteralPath '{pty}'; [ShojiTty.Pty.ConsoleRelay]::Run('{pipe}')"]));
     }
 
     /// <summary>
@@ -1423,16 +1423,16 @@ public sealed class SessionMode : IDisposable
     {
         switch (command)
         {
-            case Widgets.PaneCommand.Leave:
+            case ShojiTty.Controls.PaneCommand.Leave:
                 _screen.Focus.Focus(_expanded ? _itemView : View);
                 break;
-            case Widgets.PaneCommand.Minimise:
+            case ShojiTty.Controls.PaneCommand.Minimise:
                 _desktop.Minimise(window);
                 break;
-            case Widgets.PaneCommand.Maximise or Widgets.PaneCommand.FullScreen:
+            case ShojiTty.Controls.PaneCommand.Maximise or ShojiTty.Controls.PaneCommand.FullScreen:
                 _desktop.ToggleFullScreen(window);
                 break;
-            case Widgets.PaneCommand.Kill:
+            case ShojiTty.Controls.PaneCommand.Kill:
                 paneSession.Kill();
                 break;
         }
@@ -4432,11 +4432,11 @@ public sealed class SessionMode : IDisposable
     private sealed class PromptCursorKept : IDisposable
     {
         private readonly object _lock;
-        private readonly Terminal.Terminal _term;
+        private readonly ShojiTty.Terminal.Terminal _term;
         private readonly int _row;
         private readonly int _column;
 
-        public PromptCursorKept(object outputLock, Terminal.Terminal term)
+        public PromptCursorKept(object outputLock, ShojiTty.Terminal.Terminal term)
         {
             (_lock, _term) = (outputLock, term);
             Monitor.Enter(_lock);

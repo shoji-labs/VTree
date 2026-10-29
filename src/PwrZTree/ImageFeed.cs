@@ -1,5 +1,5 @@
 using PwrZTree.Controls;
-using PwrZTree.Widgets;
+using ShojiTty.Controls;
 
 namespace PwrZTree;
 
@@ -59,7 +59,7 @@ public sealed class ImageFeed : IDisposable
             return;
         }
 
-        var background = Theme.AsRgb(_view.Theme.Background.Background ?? Terminal.Color.Black);
+        var background = Theme.AsRgb(_view.Theme.Background.Background ?? ShojiTty.Terminal.Color.Black);
         var window = new PictureWindow(_view.Zoom, _view.Center.X, _view.Center.Y);
         var request = new ImageRequest(file.Viewer, file.Path, new PictureSize(width, height, background), _fps, window);
         if (request == _started)
@@ -87,7 +87,7 @@ public sealed class ImageFeed : IDisposable
     /// <summary>Stops the pictures.</summary>
     public void Dispose() => Stop();
 
-    private void Showed(ImageFrames frames, Terminal.TerminalImage picture)
+    private void Showed(ImageFrames frames, ShojiTty.Terminal.TerminalImage picture)
     {
         if (frames == _frames)
         {

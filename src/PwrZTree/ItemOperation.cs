@@ -1,6 +1,6 @@
 using System.Globalization;
 using System.Management.Automation;
-using PwrZTree.Terminal;
+using ShojiTty.Terminal;
 
 namespace PwrZTree;
 
@@ -86,7 +86,7 @@ public sealed class ItemOperation
     /// <summary>
     /// One line about it: while it runs, the cmdlet's own words
     /// (<c>Copy notes.txt → dst: Copying 3 of 120 files</c>; the line puts
-    /// <see cref="Percent"/> before them as a <see cref="Widgets.ProgressBar"/>);
+    /// <see cref="Percent"/> before them as a <see cref="ShojiTty.Controls.ProgressBar"/>);
     /// then what was done, or why it failed.
     /// </summary>
     public string Describe()
@@ -152,9 +152,9 @@ public sealed class ItemOperation
 /// with errors orange, and that stays after the last one ends until the
 /// next starts (<see cref="Operation"/>). Call on the UI thread.
 /// </summary>
-public sealed class OperationIndicator(Terminal.Terminal terminal)
+public sealed class OperationIndicator(ShojiTty.Terminal.Terminal terminal)
 {
-    private readonly Terminal.Terminal _terminal = terminal ?? throw new ArgumentNullException(nameof(terminal));
+    private readonly ShojiTty.Terminal.Terminal _terminal = terminal ?? throw new ArgumentNullException(nameof(terminal));
     private readonly HashSet<ItemOperation> _ended = [];
     private Operation? _shown;
     private int? _percent = -1; // what was last reported (-1: nothing yet)
