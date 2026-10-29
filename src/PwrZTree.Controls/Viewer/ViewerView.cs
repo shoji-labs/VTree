@@ -66,8 +66,8 @@ public sealed class ViewerView : Element
         "&Alpha", "&Dump", "&Hex", "&Wrap", "&Line numbers", "&Charset", "&Tab", "&Find", "&Back", "{/\\} Search", "{+-} Next", "&Goto", "{F3} Reload", "&Quit",
     ];
 
-    /// <summary>The command line at the bottom (with <c>Records</c> when the host can switch, <see cref="CanSwitch"/>).</summary>
-    public CommandLine Commands => new("VIEW", ViewerCommands.With(this, CanSwitch ? [IsRecords ? "&Raw" : "&Records", .. CommonCommands] : CommonCommands));
+    /// <summary>The command line at the bottom (with <c>Structured</c>, the tree or grid, when the host can switch, <see cref="CanSwitch"/>).</summary>
+    public CommandLine Commands => new("VIEW", ViewerCommands.With(this, CanSwitch ? [IsRecords ? "&Raw" : "St&ructured", .. CommonCommands] : CommonCommands));
 
     /// <summary>The host has another view of the same item (records and raw text): <c>R</c> switches.</summary>
     public bool CanSwitch { get; set; }

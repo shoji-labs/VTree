@@ -3912,6 +3912,8 @@ viewer (spec §3.8), on any provider and any size.
   - In the tree and the grid, `&Text` (`T`; it replaced `&Raw` on the
     line, `R` still switches) shows the file's text: the raw view, in
     Alpha if it was left in Hex or Dump (`TextRequested`).
+  - The text view's way back to the tree or grid is `St&ructured` (`R`;
+    user: "&Records is a bad name", and S is ZTW's search).
   - In the text viewer, `L` toggles a gutter of line numbers (`ViewerView.LineNumbers`):
     digits alone, as wide as the page's largest number, a wrapped line
     numbered on its first row, blank while the lines are being counted;
