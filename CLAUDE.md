@@ -3887,6 +3887,25 @@ viewer (spec §3.8), on any provider and any size.
     `docs/design/viewer-tree.png`.
   - `r` switches to the raw text and back (each keeps its place); `q` or
     Esc close.
+- **`E` edits what the viewer shows** (2026-10-28; user: "we need to have
+  the command &Edit available", then "it should open in the same place
+  that shows the file, and replace it", "not put a chrome", and a command
+  line "to show the user how to exit from or close this edit session"):
+  - Edit is a `RoutedCommand` bound on the viewer's window, for the text,
+    tree and grid views, not a picture. The VIEW lines add the host's letter
+    commands within reach before Quit (`ViewerCommands.With`), so `Edit` and
+    `eXecute` show there.
+  - The editor takes the viewer's place: the window's content becomes a
+    `TerminalPane` with no chrome, above a one-line EDIT menu built from the
+    pane's keymap (`TerminalPaneController.MenuLabels`, which the CONSOLE
+    line uses too).
+  - `ef` runs in an idle console runspace of the drive. With the console
+    takeover, the process is attached to a console made for this edit,
+    shown in the pane; no eXecute window opens. Without it, programs are
+    routed into the pane.
+  - Quitting the editor, or F12 `k` or the red light (which close the
+    edit's console), brings the viewer back, reading the file again.
+  - Verified by the user in Windows Terminal.
   - Not built: searching in the tree or the grid, sorting or filtering the
     grid.
 - (The user first called PwrSqlite's test `Test-IsSqlite`; PwrSqlite ships

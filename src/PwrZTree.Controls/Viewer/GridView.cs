@@ -144,9 +144,9 @@ public sealed class GridView : Element
     public int PageRows => Math.Max(1, Bounds.Height - (Bounds.Height >= 5 ? 3 : 2));
 
     /// <summary>The command line at the bottom.</summary>
-    public CommandLine Commands => new("VIEW", CanSwitch
+    public CommandLine Commands => new("VIEW", ViewerCommands.With(this, CanSwitch
         ? ["&Raw", "&Hex", "&Dump", "{←↑→↓} Cell", "{Home End} Row", "{Ctrl+Home Ctrl+End} Sheet", "&Quit"]
-        : ["{←↑→↓} Cell", "{Home End} Row", "{Ctrl+Home Ctrl+End} Sheet", "&Quit"]);
+        : ["{←↑→↓} Cell", "{Home End} Row", "{Ctrl+Home Ctrl+End} Sheet", "&Quit"]));
 
     /// <summary>Moves the current cell (clamped to the rows read and the columns), and scrolls it into view.</summary>
     public void MoveTo(int row, int column)

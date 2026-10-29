@@ -80,6 +80,20 @@ public class TerminalPaneTests
     }
 
     [Fact]
+    public void Its_menu_is_made_from_the_prefix_and_the_keymap_so_a_rebound_key_shows()
+    {
+        const char newKill = 'x';
+        var (_, _, controller, _, _) = Create();
+        string[] defaults = ["{F12} then:", "{Esc/Tab} Leave", "{m} Minimise", "{z} Maximise", "{f} Full screen", "{k} Kill", "{F12} Send F12"];
+        Assert.Equal(defaults, controller.MenuLabels());
+
+        controller.Keymap.Remove(new KeyInput(KeyCode.Character, 'k'));
+        controller.Keymap[new KeyInput(KeyCode.Character, newKill)] = PaneCommand.Kill;
+
+        Assert.Contains($"{{{newKill}}} Kill", controller.MenuLabels());
+    }
+
+    [Fact]
     public void Mouse_events_inside_the_interior_go_to_the_program()
     {
         var (screen, _, _, sent, _) = Create();

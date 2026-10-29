@@ -48,9 +48,9 @@ public sealed class DataTreeView : Element
     private ViewerColors? _colors;
 
     /// <summary>The command line at the bottom.</summary>
-    public CommandLine Commands => new("VIEW", CanSwitch
+    public CommandLine Commands => new("VIEW", ViewerCommands.With(this, CanSwitch
         ? ["&Raw", "&Hex", "&Dump", "{←→} Collapse/Expand", "{+} Expand", "{*} All", "{-} Collapse", "&Quit"]
-        : ["{←→} Collapse/Expand", "{+} Expand", "{*} All", "{-} Collapse", "&Quit"]);
+        : ["{←→} Collapse/Expand", "{+} Expand", "{*} All", "{-} Collapse", "&Quit"]));
 
     private static string DefaultPlace(TreeNode node)
     {

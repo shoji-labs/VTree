@@ -81,6 +81,7 @@ public sealed class SessionMode : IDisposable
     // E's editor, and x's consoles.
     private PaneSession? _editing;
     private Window? _editWindow;
+    private Action? _endEdit; // ends an edit made in the viewer's place (its own console, or its program)
     private DriveConsole? _current; // the console whose prompt is open, or was last
     private volatile bool _reading; // a console's prompt is reading (PSReadLine owns the cursor)
     private PromptInput? _promptInput;
@@ -1444,7 +1445,14 @@ public sealed class SessionMode : IDisposable
         var window = (Window)sender!;
         if (window == _editWindow)
         {
-            _editing?.Kill();
+            if (_endEdit is { } end)
+            {
+                end(); // an edit in the viewer's place
+            }
+            else
+            {
+                _editing?.Kill();
+            }
         }
         else if (window == _viewWindow)
         {
@@ -1653,6 +1661,10 @@ public sealed class SessionMode : IDisposable
 
     private bool IsViewing => _viewWindow is { } window && window.IsFocusWithin;
 
+    // The pane whose window has the keyboard: a console's, or E's editor.
+    private PaneSession? FocusedPane() =>
+        AllConsoles().FirstOrDefault(c => c.Window?.IsFocusWithin is true)?.Pane ?? (_editWindow?.IsFocusWithin is true ? _editing : null);
+
     // Whether a console window (eXecute's, or E's editor) has the keyboard.
     private bool ConsoleHasFocus() =>
         _drives.SelectMany(d => d.Consoles).Any(c => c.Window?.IsFocusWithin is true) || _editWindow?.IsFocusWithin is true;
@@ -1724,6 +1736,9 @@ public sealed class SessionMode : IDisposable
     private void ShowViewer(Element shown, PSItemEntry entry, ViewerView? other)
     {
         var window = new Window(shown, entry.Path) { TaskTitle = "View " + entry.Name };
+        // E edits what is viewed as text (the text itself, its records' tree or
+        // grid; user, 2026-10-28), not a picture; the VIEW line shows it.
+        window.CommandBindings.Add(new CommandBinding(SessionCommands.Edit, () => Guarded("Edit", () => EditFromViewerAsync(entry)), () => _viewer is not ImageView && _editing is null));
         _viewer = shown;
         _otherViewer = other;
         _viewWindow = window;
@@ -1735,6 +1750,137 @@ public sealed class SessionMode : IDisposable
     }
 
     private static Element FocusOf(Element view) => view is DataTreeView tree ? tree.Tree : view;
+
+    // E in the viewer: the editor opens where the file is shown, in its place
+    // (user, 2026-10-28: "it should open in the same place that shows the
+    // file, and replace it", not in an eXecute console), and the viewer comes
+    // back when it ends, reading the file again (it may have changed).
+    private async Task EditFromViewerAsync(PSItemEntry entry)
+    {
+        if (_viewWindow is not { } window || _editing is not null)
+        {
+            return;
+        }
+
+        var pane = new TerminalPane { Chrome = PaneChrome.None, Title = "ef " + entry.Name }; // the viewer's window is its chrome
+        var controller = new TerminalPaneController(pane);
+        controller.PrefixChanged += (s, e) => _status = controller.IsPrefixPending ? "F12: Esc leave · m minimise · z/f full screen · k kill · F12 send F12" : "";
+        var paneSession = new PaneSession(_app, controller);
+        HostedConsole? hosted = null;
+        // Kill (F12 k, the red light): a console of the process's own is closed,
+        // which hangs its editor up; else the pane's program ends.
+        _endEdit = () =>
+        {
+            if (hosted is null)
+            {
+                paneSession.Kill();
+                return;
+            }
+
+            _takeover!.Attach(_backstage!); // never on a console that is going away
+            hosted.Dispose();
+        };
+        controller.Command += (s, e) =>
+        {
+            if (e.Command == ShojiTty.Controls.PaneCommand.Kill)
+            {
+                _endEdit?.Invoke();
+                return;
+            }
+
+            PaneCommand(paneSession, window, e.Command);
+        };
+        var shown = window.Content;
+        // The viewer covers the desktop's command menu: the edit has its own,
+        // under the editor, saying how to leave or end it (user, 2026-10-28).
+        const int menuRows = 1;
+        var menu = new CommandMenu { Lines = [new CommandLine("EDIT", controller.MenuLabels())] }; // from the pane's keymap
+        var editing = new SplitContainer(SplitOrientation.Rows);
+        editing.Add(pane, 0); // the rest
+        editing.Add(menu, menuRows);
+        window.Content = editing;
+        window.TaskTitle = "Edit " + entry.Name;
+        _editing = paneSession;
+        _editWindow = window;
+        _screen.Focus.Focus(pane);
+        DrawFrame(); // the pane has its place before the editor takes its size
+        paneSession.Clear();
+        // A console made for this edit, shown in the pane: the editor ef starts, however it starts it, draws there.
+        hosted = _takeover?.NewConsole(Math.Max(1, pane.ScreenInterior.Width), Math.Max(1, pane.ScreenInterior.Height));
+        if (hosted is not null)
+        {
+            paneSession.Host(hosted);
+        }
+
+        try
+        {
+            _status = await EditInPaneAsync(entry, paneSession, hosted);
+        }
+        finally
+        {
+            if (hosted is not null)
+            {
+                _takeover!.Attach(_backstage!); // never on a console that is going away
+                hosted.Dispose();
+            }
+
+            paneSession.Dispose();
+            _endEdit = null;
+            _editing = null;
+            _editWindow = null;
+            window.Content = shown;
+            _app.Invalidate();
+            await ViewAsync(entry); // the file again, as it is now
+        }
+    }
+
+    // `ef <file>` in an idle console runspace of the drive, its editor in
+    // `paneSession`: on `hosted` (the process on it while ef runs), else routed there.
+    private async Task<string> EditInPaneAsync(PSItemEntry entry, PaneSession paneSession, HostedConsole? hosted)
+    {
+        var dc = IdleConsoleFor(_active!);
+        // A file as the system names it: ef hands it to a program (vim), which knows no PowerShell drives.
+        var fileInfo = (entry.Data as PSObject)?.BaseObject as FileInfo;
+        var file = fileInfo?.FullName ?? entry.Path;
+        var drive = DriveSpec.Of(_session, entry.Path);
+        if (dc.Loading)
+        {
+            _status = LoadingProfile;
+        }
+
+        dc.Prompting = true;
+        try
+        {
+            await dc.Ready;
+            if (hosted is not null)
+            {
+                await TakePromptAsync();
+                _takeover!.Attach(hosted);
+                var ok = await dc.Space.InvokeAsync(s =>
+                {
+                    ConsoleSpace.Mirror(s, drive);
+                    return (dc.Prompt ??= new PromptLine(s)).Run($"ef '{file.Replace("'", "''", StringComparison.Ordinal)}'", addToHistory: false);
+                });
+                return ok ? $"edited {entry.Name}" : $"ef {entry.Name}: it reported errors";
+            }
+
+            var directory = fileInfo?.DirectoryName;
+            return await dc.Space.InvokeAsync(s =>
+            {
+                ConsoleSpace.Mirror(s, drive);
+                var exitCode = 0;
+                using var route = NativeCommandRoute.Into(s, (program, arguments) => exitCode = paneSession.Run(program, arguments, directory ?? s.Path.CurrentFileSystemLocation.ProviderPath));
+                s.InvokeCommand.InvokeScript(s, ScriptBlock.Create("& { param($file) ef $file } @args"), file); // a scope of its own: InvokeScript dot-sources
+                return route.Launches == 0 ? $"ef opened {entry.Name} without a console program"
+                    : exitCode == 0 ? $"edited {entry.Name}"
+                    : $"the editor ended with exit code {exitCode} ({entry.Name})";
+            });
+        }
+        finally
+        {
+            dc.Prompting = false;
+        }
+    }
 
     // An image viewer's pictures, full screen (a video at ViewFps frames a
     // second), the file's name under them. No option of its own (user,
@@ -4394,7 +4540,7 @@ public sealed class SessionMode : IDisposable
         _menu.Lines = ConsoleHasFocus()
             ?
             [
-                new("CONSOLE", ["{F12} Window:", "{m} Minimise", "{z} Maximise", "{f} Full screen", "{k} Kill", "{Esc} Leave"]),
+                new("CONSOLE", FocusedPane()?.Controller.MenuLabels() ?? []), // from the pane's keymap
                 new("COMMANDS", ["{Esc} Tree (on an empty line)", "{exit} Close", "{Alt+z} Leave PwrZTree"]),
                 message.Length > 0 ? statusLine : new("", ["{↑↓} History", "{Tab} Complete"]),
             ]

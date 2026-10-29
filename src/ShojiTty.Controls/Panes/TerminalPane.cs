@@ -177,6 +177,42 @@ public sealed class TerminalPaneController
     /// <summary>Whether the prefix was pressed and the next key is a command.</summary>
     public bool IsPrefixPending => _prefixPending;
 
+    /// <summary>
+    /// The pane's commands as a command menu writes them, from <see cref="Prefix"/>
+    /// and <see cref="Keymap"/> (so a rebound key shows as bound): the prefix,
+    /// then each command with its keys (<c>{F12} then:</c>, <c>{Esc/Tab} Leave</c>, <c>{m} Minimise</c>).
+    /// </summary>
+    public IReadOnlyList<string> MenuLabels()
+    {
+        var labels = new List<string> { $"{{{KeyLabel(Prefix)}}} then:" };
+        foreach (var command in Enum.GetValues<PaneCommand>())
+        {
+            var keys = Keymap.Where(binding => binding.Value == command).Select(binding => KeyLabel(binding.Key)).ToList();
+            if (keys.Count > 0)
+            {
+                labels.Add($"{{{string.Join("/", keys)}}} {TextOf(command)}");
+            }
+        }
+
+        return labels;
+    }
+
+    /// <summary>What a pane command is called on a menu.</summary>
+    public string TextOf(PaneCommand command) => command switch
+    {
+        PaneCommand.Leave => "Leave",
+        PaneCommand.Minimise => "Minimise",
+        PaneCommand.Maximise => "Maximise",
+        PaneCommand.FullScreen => "Full screen",
+        PaneCommand.Kill => "Kill",
+        PaneCommand.SendPrefix => "Send " + KeyLabel(Prefix),
+        _ => command.ToString(),
+    };
+
+    // A key after the prefix is typed as it is (m, not M); any other as people write it.
+    private static string KeyLabel(KeyInput key) =>
+        key is { Key: KeyCode.Character, Modifiers: KeyModifiers.None } ? key.Character.ToString() : RoutedCommand.KeyText(key);
+
     /// <summary>A key or mouse event for the program.</summary>
     public event EventHandler<PaneInputEventArgs>? ProgramInput;
 

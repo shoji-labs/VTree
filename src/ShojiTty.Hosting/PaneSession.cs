@@ -85,6 +85,9 @@ public sealed class PaneSession : IDisposable
     /// <summary>The pane.</summary>
     public TerminalPane Pane => _controller.Pane;
 
+    /// <summary>The pane's controller: its prefix, its keymap, and its commands for a menu (<see cref="TerminalPaneController.MenuLabels"/>).</summary>
+    public TerminalPaneController Controller => _controller;
+
     /// <summary>Whether a program is running in the pane.</summary>
     public bool IsRunning => _program is not null;
 
