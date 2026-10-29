@@ -3253,7 +3253,9 @@ own lines are always there (user: the hex and ASCII views, "those always
 present"): under the picture its status line (the file, the zoom) and its
 VIEW command line (Alpha, Dump, Hex, Wrap, the zoom keys, Open, Quit;
 `O` is the file window's Open, `Start-Process` on the file: user,
-2026-10-28, "the image viewer needs the &Open command"); a mode's
+2026-10-28, "the image viewer needs the &Open command"; what it did is
+on the viewer's status line after the zoom, red when it failed, since the
+viewer covers the session's status line: `ImageView.Notice`); a mode's
 letter shows the file in that mode, and in the text view the letter of the
 mode it is in goes back to the picture, as a mode's letter again goes back
 to the mode before it. A video plays in both: a frame a second in the

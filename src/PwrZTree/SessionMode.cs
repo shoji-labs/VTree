@@ -1624,7 +1624,7 @@ public sealed class SessionMode : IDisposable
         var controller = new ImageController(view);
         controller.Closed += (s, e) => CloseViewer();
         controller.RawRequested += (s, e) => SwitchViewer(e.Mode);
-        controller.OpenRequested += (s, e) => Guarded("Open", () => OpenAsync(entry.Name, entry.Data));
+        controller.OpenRequested += (s, e) => Guarded("Open", () => OpenFromViewerAsync(view, entry));
         // In the text view, the letter of the mode it is in goes back to the
         // picture, as a mode's letter again goes back to the mode before it.
         raw.PreviewKeyPressed += (s, e) =>
@@ -3664,12 +3664,13 @@ public sealed class SessionMode : IDisposable
     // O: Start-Process on the item, which opens it with its program (the
     // system's association, a folder in the file browser). Only file system
     // items have one; the cmdlet runs in the global space, off the UI thread.
-    private async Task OpenAsync(string name, object? data)
+    // False when the item has no program; a failure of the cmdlet throws.
+    private async Task<bool> OpenAsync(string name, object? data)
     {
         if ((data as PSObject)?.BaseObject is not FileSystemInfo item)
         {
             _status = $"O opens files and folders: {name} has no program to open it";
-            return;
+            return false;
         }
 
         _status = $"opening {name}";
@@ -3683,6 +3684,24 @@ public sealed class SessionMode : IDisposable
             drive: null,
             CancellationToken.None);
         _status = $"opened {name}";
+        return true;
+    }
+
+    // O in the image viewer: as in the file window, and what it did said on
+    // the viewer's own status line, which covers the session's (red if it failed).
+    private async Task OpenFromViewerAsync(ImageView view, FileEntry entry)
+    {
+        (view.Notice, view.NoticeFailed) = ($"opening {entry.Name}", false);
+        try
+        {
+            var opened = await OpenAsync(entry.Name, entry.Data);
+            (view.Notice, view.NoticeFailed) = (_status, !opened);
+        }
+        catch (Exception ex)
+        {
+            (view.Notice, view.NoticeFailed) = ($"Open failed: {ex.GetBaseException().Message}", true);
+            throw; // Guarded puts it on the session's status line too, and in PWRZTREE_DEBUG's log
+        }
     }
 
     private async Task EditAsync(FileEntry entry)

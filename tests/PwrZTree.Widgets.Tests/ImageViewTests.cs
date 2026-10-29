@@ -131,6 +131,21 @@ public class ImageViewTests
     }
 
     [Fact]
+    public void A_notice_follows_the_zoom_on_the_status_line_in_red_when_it_failed()
+    {
+        var (width, height) = (80, Rows); // room for the file, the zoom and the notice
+        var failure = "Open failed: no program";
+        var view = new ImageView { Bounds = new Rect(0, 0, height, width), Caption = "a.png", Notice = failure, NoticeFailed = true };
+
+        var surface = Render(view, height, width);
+
+        var status = height - ImageView.ViewerLines;
+        var at = surface.RowText(status).IndexOf(failure, StringComparison.Ordinal);
+        Assert.True(at > 0, surface.RowText(status));
+        Assert.Equal(ViewerColors.From(view.Theme).Error.Foreground, surface.StyleAt(status, at).Foreground);
+    }
+
+    [Fact]
     public void Plus_and_minus_zoom_by_steps_and_the_arrows_move_only_inside_the_picture()
     {
         var view = new ImageView { Bounds = new Rect(0, 0, Rows, Columns), IsFocusable = true };

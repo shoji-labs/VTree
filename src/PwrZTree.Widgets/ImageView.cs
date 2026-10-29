@@ -35,6 +35,15 @@ public sealed class ImageView : Element
     /// </summary>
     public string? Caption { get; set; }
 
+    /// <summary>
+    /// What a command from the viewer did (Open), after the zoom on the status
+    /// line, while the viewer covers the session's own status line; null for none.
+    /// </summary>
+    public string? Notice { get; set; }
+
+    /// <summary>The <see cref="Notice"/> is a failure: drawn in the error colour.</summary>
+    public bool NoticeFailed { get; set; }
+
     /// <summary>The rows under the picture with a <see cref="Caption"/>: a status line and the command line.</summary>
     public const int ViewerLines = 2;
 
@@ -148,12 +157,16 @@ public sealed class ImageView : Element
     // The rows the picture may take: all, or all but the viewer's lines.
     private int PictureRows(int rows) => Caption is null ? rows : Math.Max(0, rows - ViewerLines);
 
-    // The status line: the file, then how far it is zoomed.
+    // The status line: the file, then how far it is zoomed, then the notice.
     private void DrawStatus(Canvas canvas, int row, string caption, ViewerColors colors)
     {
         var percent = (int)Math.Round(Zoom * 100);
         var column = canvas.Write(row, 0, TextCells.Truncate(caption, canvas.Width), colors.Value);
-        canvas.Write(row, column + 2, $"Picture  {percent}%", colors.Status);
+        column = canvas.Write(row, column + 2, $"Picture  {percent}%", colors.Status);
+        if (Notice is { Length: > 0 } notice && column + 2 < canvas.Width)
+        {
+            canvas.Write(row, column + 2, TextCells.Truncate(notice, canvas.Width - column - 2), NoticeFailed ? colors.Error : colors.Value);
+        }
     }
 
     /// <summary>The picture's size in pixels for the element's cells: the cells' pixels for Sixel, two pixels a cell for half blocks.</summary>
