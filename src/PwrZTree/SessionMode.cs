@@ -4,6 +4,7 @@ using System.Management.Automation;
 using System.Management.Automation.Language;
 using ShojiTty.Hosting;
 using ShojiTty.Pty;
+using ShojiTty.Syntax;
 using ShojiTty.Terminal;
 using PwrZTree.Controls;
 using ShojiTty.Controls;
@@ -83,6 +84,9 @@ public sealed class SessionMode : IDisposable
     private Window? _editWindow;
     private Action? _endEdit; // ends an edit made in the viewer's place (its own console, or its program)
     private bool _lineNumbers; // the text viewer shows line numbers (L), kept for the next file
+    private bool _syntaxColors = true; // the text viewer colours source code (U), kept for the next file
+    private LanguageConfiguration? _languages; // which language colours which file: Languages.psd1 at every level
+    private (string Key, SyntaxCatalog Catalog)? _syntax; // the grammars, for the associations they were made with
     private DriveConsole? _current; // the console whose prompt is open, or was last
     private volatile bool _reading; // a console's prompt is reading (PSReadLine owns the cursor)
     private PromptInput? _promptInput;
@@ -1687,7 +1691,7 @@ public sealed class SessionMode : IDisposable
         CloseViewer();
         var file = (entry.Data as PSObject)?.BaseObject as FileInfo;
         var (bytes, notice) = await ViewerSources.OpenAsync(_session, _space, entry, _size.Width);
-        var raw = NewViewer(new ViewerModel(bytes) { Notice = notice });
+        var raw = NewViewer(new ViewerModel(bytes) { Notice = notice, Colorizer = await ColorizerForAsync(entry.Name) });
         _viewed.Add(raw.Model);
         var viewer = file is null ? null : ViewerFor(file);
         if (viewer?.Show == ViewerShow.Image)
@@ -1995,10 +1999,49 @@ public sealed class SessionMode : IDisposable
         return view;
     }
 
+    // The colours of a file's source (CLAUDE.md, "Syntax colours"): the
+    // language Languages.psd1 or the bundled grammars give its name, or none.
+    // The configuration is read again each time (a file edited meanwhile
+    // counts), the grammars kept while it stays the same; a grammar is read
+    // off the UI thread, the first time its language is shown.
+    private async Task<ILineColorizer?> ColorizerForAsync(string name)
+    {
+        _languages ??= new LanguageConfiguration(_session);
+        var associations = _languages.Load();
+        if (_languages.Problems.Count > 0)
+        {
+            Say("Languages.psd1: " + string.Join(" · ", _languages.Problems));
+        }
+
+        var key = string.Join("\n", associations.Select(a => $"{a.Name}|{a.Grammar}|{string.Join(',', a.Extensions)}|{string.Join(',', a.FileNames ?? [])}"));
+        if (_syntax is not { } syntax || syntax.Key != key)
+        {
+            syntax = (key, new SyntaxCatalog(associations));
+            _syntax = syntax;
+        }
+
+        try
+        {
+            NativeLibraries.Register(); // the grammars' regular expressions are Oniguruma's
+            return await Task.Run(() =>
+            {
+                var colorizer = syntax.Catalog.ForFile(name);
+                colorizer?.Colorize(name, null); // loads the native library here, where a failure is said, not in a frame
+                return colorizer;
+            });
+        }
+        catch (Exception ex) when (ex is IOException or InvalidOperationException or DllNotFoundException or ArgumentException)
+        {
+            Say($"no source colours for {name}: {ex.GetBaseException().Message}"); // a grammar that fails is said, the text shown plain
+            return null;
+        }
+    }
+
     private ViewerView NewViewer(ViewerModel model)
     {
-        var view = new ViewerView(model) { LineNumbers = _lineNumbers }; // as the last file was shown
+        var view = new ViewerView(model) { LineNumbers = _lineNumbers, SyntaxColors = _syntaxColors }; // as the last file was shown
         view.LineNumbersChanged += (s, e) => _lineNumbers = view.LineNumbers;
+        view.SyntaxColorsChanged += (s, e) => _syntaxColors = view.SyntaxColors;
         var controller = new ViewerController(view)
         {
             History = () => PromptHistory.Recent(_session),

@@ -3929,6 +3929,51 @@ viewer (spec §3.8), on any provider and any size.
 - Not built yet: Junk mode, Line mode, bookmarks, Gather, the hex editor, tail mode
   (Ctrl-F3), Ctrl-View of the tagged files, Autoview (F7), images.
 
+## Syntax colours in the viewer (built 2026-10-29)
+
+User: "line colorizers for most programming languages and msbuild and
+gradle", then "Start with TextMate, and test it" (phase 1 of the plan;
+Markdown and Mermaid come later).
+
+- **`ShojiTty.Syntax`**: TextMate grammars through **TextMateSharp 2.0.4**
+  and its bundled grammars (MIT; about 50 languages, Kotlin not among
+  them). Its regular expressions are Oniguruma's (`Onigwrap`, a native
+  library per RID under `runtimes/`): `NativeLibraries` resolves
+  `libonigwrap` as it does SkiaSharp, registered before the first grammar
+  (it was registered only by pictures, and the first frame threw
+  "Unable to load DLL 'libonigwrap'").
+  - `SyntaxCatalog.ForFile(name)`: a configured association by whole
+    name (`Directory.Build.props`), then by the longest ending, then the
+    bundled grammar for the extension, else none.
+  - `TextMateColorizer` maps scopes to `SyntaxRole`s (innermost scope
+    first, a prefix up to a `.`): Comment, Keyword, StringLiteral,
+    NumberLiteral, Constant, TypeName, FunctionName, VariableName, TagName,
+    AttributeName, Heading. 50 ms a line at most.
+- **Controls**: `ILineColorizer` (a line and the state it starts in, the
+  spans and the state it ends in). `LineColoring` colours a page a line at
+  a time, each from the state the line above ended in, cached by offset.
+  The viewer keeps no line index, so a page reached by a jump starts
+  afresh (a guess, wrong only inside a comment or string) and is coloured
+  again once the lines above it are. Lines over 4,096 characters, or cut,
+  stay plain.
+- **The viewer**: Alpha and Wrap only. Search hits are drawn over the
+  colours. The status line names the language. `U` (`Colo&urs`, listed only
+  when there is a grammar) turns them off and on, and the choice carries to
+  the next file.
+- **Themes**: the roles are foreground-only (`Theme.Syntax(role)` puts them
+  on Text's background). `Theme.psd1` gives them to XTreeGold, Dark (VS
+  Code's Dark+), Light (Light+) and Light ANSI; the others inherit them.
+- **`Languages.psd1`** (every configuration level, merged by `Name`):
+  `Grammar` (a bundled language id or a `.tmLanguage.json` next to the
+  file), `Extensions`, `FileNames`. The module's level adds MSBuild
+  (`.csproj`, `.props`, `.targets`, `.slnx`... on the XML grammar), Gradle
+  (`.gradle`, `Jenkinsfile`, on Groovy) and PowerShell XML. Read again each
+  time a file is viewed.
+- Verified in Windows Terminal: people.json in Text, keys, strings and
+  numbers coloured, `JSON` on the status line. Not yet run on Linux or
+  macOS (the native library). Not built: the background pass that
+  colours a jumped-to page correctly without scrolling, Kotlin.
+
 ## Thumbnails (measured and decided 2026-10-16)
 
 User: "a multi platform way of getting a thumbnail image of a file", fast.
@@ -4122,6 +4167,8 @@ so `Set-Location .\app.db\Customers` works and `$PWD` follows the UI there.
 | `tests/ShojiTty.Controls.Tests/` | xUnit tests for the element tree, routing, focus and the UI thread, plus the layering check. |
 | `src/ShojiTty.Hosting/` | The `Application` host (net8.0 + net10.0): terminal, UI thread, input thread, frames, resize. No PowerShell; PwrZTree's session mode and future console apps run on it. |
 | `tests/ShojiTty.Hosting.Tests/` | The host on a recorded output and typed input. |
+| `src/ShojiTty.Syntax/` | Source colours from TextMate grammars (TextMateSharp, net8.0 + net10.0): `SyntaxCatalog`, `TextMateColorizer`. No PowerShell. |
+| `tests/ShojiTty.Syntax.Tests/` | Real grammars on real lines: C#, PowerShell, MSBuild, Gradle, state across lines. |
 | `src/PwrZTree/` | The PowerShell module (net10.0, pwsh 7.6+): `PwrZTree.psd1`, provider-backed models (`ProviderTreeSource`), `$PWD` sync (`LocationSync`), later the session mode and cmdlet-running controllers. |
 | `tests/PwrZTree.Tests/` | Module tests against a real engine (`Microsoft.PowerShell.SDK`): FileSystem, PSDrives, Env:, Registry, `$PWD` and `LocationChangedAction`, thread-job operations and the live tree. |
 | `docs/spec/` | The functional spec, in our words. Source of truth for behaviour. |

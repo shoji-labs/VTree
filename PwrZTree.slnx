@@ -3,6 +3,7 @@
     <Project Path="src/PwrZTree.Controls/PwrZTree.Controls.csproj" />
     <Project Path="src/ShojiTty.Hosting/ShojiTty.Hosting.csproj" />
     <Project Path="src/ShojiTty.Pty/ShojiTty.Pty.csproj" />
+    <Project Path="src/ShojiTty.Syntax/ShojiTty.Syntax.csproj" />
     <Project Path="src/ShojiTty.Terminal/ShojiTty.Terminal.csproj" />
     <Project Path="src/PwrZTree/PwrZTree.csproj" />
     <Project Path="src/ShojiTty.Controls/ShojiTty.Controls.csproj" />
@@ -12,6 +13,7 @@
     <Project Path="tests/PwrZTree.Controls.Tests/PwrZTree.Controls.Tests.csproj" />
     <Project Path="tests/ShojiTty.Hosting.Tests/ShojiTty.Hosting.Tests.csproj" />
     <Project Path="tests/ShojiTty.Pty.Tests/ShojiTty.Pty.Tests.csproj" />
+    <Project Path="tests/ShojiTty.Syntax.Tests/ShojiTty.Syntax.Tests.csproj" />
     <Project Path="tests/ShojiTty.Terminal.Tests/ShojiTty.Terminal.Tests.csproj" />
     <Project Path="tests/ShojiTty.Controls.Tests/ShojiTty.Controls.Tests.csproj" />
   </Folder>

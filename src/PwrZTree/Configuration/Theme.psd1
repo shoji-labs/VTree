@@ -48,6 +48,17 @@
                 Hit            = '#FFFFFF on #00AAAA'
                 OtherHit       = '#000000 on #AAAAAA'
                 Cursor         = '#0000AA on #FFFF55'
+                # Source code (the viewer's colours, on Text's background)
+                AttributeName   = '#55FF55'
+                Comment         = '#AAAAAA italic'
+                Constant        = '#FFFFFF'
+                FunctionName    = '#FFFF55'
+                Keyword         = '#FFFFFF bold'
+                NumberLiteral   = '#55FFFF'
+                StringLiteral   = '#55FFFF'
+                TagName         = '#FFFFFF'
+                TypeName        = '#55FF55'
+                VariableName    = '#FFFF55'
             }
         }
         @{
@@ -88,6 +99,17 @@
                 Hit            = '#000000 on #FFC107'
                 OtherHit       = '#000000 on #999999'
                 Cursor         = '#000000 on #D77757'
+                # Source code (the viewer's colours, on Text's background)
+                AttributeName   = '#9CDCFE'
+                Comment         = '#6A9955 italic'
+                Constant        = '#569CD6'
+                FunctionName    = '#DCDCAA'
+                Keyword         = '#569CD6'
+                NumberLiteral   = '#B5CEA8'
+                StringLiteral   = '#CE9178'
+                TagName         = '#569CD6'
+                TypeName        = '#4EC9B0'
+                VariableName    = '#9CDCFE'
             }
         }
         @{
@@ -125,6 +147,17 @@
                 Hit            = '#000000 on #FFD54F'
                 OtherHit       = '#000000 on #DDDDDD'
                 Cursor         = '#FFFFFF on #333333'
+                # Source code (the viewer's colours, on Text's background)
+                AttributeName   = '#E50000'
+                Comment         = '#008000 italic'
+                Constant        = '#0000FF'
+                FunctionName    = '#795E26'
+                Keyword         = '#0000FF'
+                NumberLiteral   = '#098658'
+                StringLiteral   = '#A31515'
+                TagName         = '#800000'
+                TypeName        = '#267F99'
+                VariableName    = '#001080'
             }
         }
         @{
@@ -191,6 +224,17 @@
                 Hit            = 'Bright White on Blue'
                 OtherHit       = 'Black on White'
                 Cursor         = 'Bright White on Black'
+                # Source code (the viewer's colours, on Text's background)
+                AttributeName   = 'Red'
+                Comment         = 'Bright Black italic'
+                Constant        = 'Blue'
+                FunctionName    = 'Magenta'
+                Keyword         = 'Blue'
+                NumberLiteral   = 'Green'
+                StringLiteral   = 'Red'
+                TagName         = 'Blue'
+                TypeName        = 'Cyan'
+                VariableName    = 'Black'
             }
         }
     )

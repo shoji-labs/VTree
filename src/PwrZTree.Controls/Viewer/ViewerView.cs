@@ -31,6 +31,9 @@ public sealed record ViewerColors
     /// <summary>The prompt's cursor cell.</summary>
     public Style Cursor { get; init; } = Style.Colors(Color.Black, Color.BrightYellow);
 
+    /// <summary>Source code's colours, by role (on the text's background).</summary>
+    public Func<SyntaxRole, Style> Syntax { get; init; } = Theme.Ansi.Syntax;
+
     /// <summary>The dark scheme.</summary>
     public static ViewerColors Default { get; } = new();
 
@@ -48,6 +51,7 @@ public sealed record ViewerColors
             Value = theme.Value,
             Error = Theme.On(theme.Error, theme.Frame),
             Cursor = theme.Cursor,
+            Syntax = theme.Syntax,
         };
     }
 }
@@ -67,7 +71,10 @@ public sealed class ViewerView : Element
     ];
 
     /// <summary>The command line at the bottom (with <c>Structured</c>, the tree or grid, when the host can switch, <see cref="CanSwitch"/>).</summary>
-    public CommandLine Commands => new("VIEW", ViewerCommands.With(this, CanSwitch ? [IsRecords ? "&Raw" : "St&ructured", .. CommonCommands] : CommonCommands));
+    public CommandLine Commands => new("VIEW", ViewerCommands.With(this, Model.Colorizer is null ? Own : [.. Own[..^1], "Colo&urs", Own[^1]]));
+
+    // The view's own commands, Quit last.
+    private string[] Own => CanSwitch ? [IsRecords ? "&Raw" : "St&ructured", .. CommonCommands] : CommonCommands;
 
     /// <summary>The host has another view of the same item (records and raw text): <c>R</c> switches.</summary>
     public bool CanSwitch { get; set; }
@@ -123,6 +130,29 @@ public sealed class ViewerView : Element
     /// <summary>Line numbers were turned on or off (a host keeps the choice for the next file).</summary>
     public event EventHandler? LineNumbersChanged;
 
+    /// <summary>
+    /// Text is coloured as source code by <see cref="ViewerModel.Colorizer"/>
+    /// when it has one (<c>U</c> toggles it; user, 2026-10-29).
+    /// </summary>
+    public bool SyntaxColors
+    {
+        get => _syntaxColors;
+        set
+        {
+            if (value != _syntaxColors)
+            {
+                _syntaxColors = value;
+                SyntaxColorsChanged?.Invoke(this, EventArgs.Empty);
+            }
+        }
+    }
+
+    private bool _syntaxColors = true;
+    private LineColoring? _coloring;
+
+    /// <summary>Source colours were turned on or off (a host keeps the choice for the next file).</summary>
+    public event EventHandler? SyntaxColorsChanged;
+
     /// <inheritdoc/>
     public override void Render(Canvas canvas)
     {
@@ -134,6 +164,7 @@ public sealed class ViewerView : Element
         _ = Model.ResizeAsync(rows, content.Width); // nothing when it has not changed
         var page = Model.Page;
         var number = Model.TopLine;
+        var spans = text ? SpansOf(page, Math.Min(rows, page.Count)) : null;
         for (var i = 0; i < Math.Min(rows, page.Count); i++)
         {
             if (!text)
@@ -154,7 +185,7 @@ public sealed class ViewerView : Element
                 canvas.Write(i, gutter - 1 - shown.Length, shown, Colors.Offset);
             }
 
-            DrawText(content, i, page[i]);
+            DrawText(content, i, page[i], spans?[i] ?? []);
         }
 
         if (page.Count == 0 && Model.Length == 0 && !Model.IsBusy)
@@ -201,7 +232,23 @@ public sealed class ViewerView : Element
         return Math.Min(Math.Max(least, digits + space), width / 2);
     }
 
-    private void DrawText(Canvas canvas, int row, ViewRow line)
+    // The page's source colours, when the model has a colorizer and they are on.
+    private IReadOnlyList<IReadOnlyList<SyntaxSpan>>? SpansOf(IReadOnlyList<ViewRow> page, int rows)
+    {
+        if (!SyntaxColors || Model.Colorizer is not { } colorizer)
+        {
+            return null;
+        }
+
+        if (_coloring?.Colorizer != colorizer)
+        {
+            _coloring = new LineColoring(colorizer);
+        }
+
+        return _coloring.For(page.Take(rows).ToList());
+    }
+
+    private void DrawText(Canvas canvas, int row, ViewRow line, IReadOnlyList<SyntaxSpan> spans)
     {
         var layout = line.Layout!;
         int from, count;
@@ -222,6 +269,17 @@ public sealed class ViewerView : Element
         if (line.Cut && layout.Cells <= from + count && end < canvas.Width)
         {
             canvas.Write(row, end, "…", Colors.Status); // the rest of a line too long to show
+        }
+
+        // Source colours over the text, then the search's matches over them.
+        foreach (var span in spans)
+        {
+            var a = Math.Max(layout.CellOf(span.Start), from);
+            var b = Math.Min(layout.CellOf(span.Start + span.Length), from + count);
+            if (a < b)
+            {
+                canvas.Write(row, a - from, layout.Slice(a, b - a), Colors.Syntax(span.Role));
+            }
         }
 
         foreach (var (start, stop, current) in Matches(line))
@@ -305,6 +363,10 @@ public sealed class ViewerView : Element
         column = canvas.Write(row, column, encoding, Colors.Value);
         column = canvas.Write(row, column, "  ", Colors.Status);
         column = canvas.Write(row, column, m.Mode.ToString(), Colors.Value);
+        if (m.Mode is ViewMode.Alpha or ViewMode.Wrap && SyntaxColors && m.Colorizer is { } colorizer)
+        {
+            column = canvas.Write(row, column, "  " + colorizer.Language, Colors.Value);
+        }
         if (m.Mode is ViewMode.Alpha or ViewMode.Wrap)
         {
             column = canvas.Write(row, column, $"  Tab {m.TabWidth}", Colors.Status);
@@ -376,7 +438,7 @@ public sealed class ViewerView : Element
 public enum ViewerCommand
 {
 #pragma warning disable CS1591 // The names are the documentation (spec §3.8).
-    Alpha, Wrap, Hex, Dump, Charset, TabWidth, CaseSensitivity, LineNumbers,
+    Alpha, Wrap, Hex, Dump, Charset, TabWidth, CaseSensitivity, LineNumbers, Colors,
     GoTo, SearchFromStart, SearchFromEnd, SearchDown, SearchUp, NextHit, PreviousHit, RepeatSearch,
     PageDown, PageUp, Start, End, WideLeft, WideRight, FarLeft, FarRight, Reload, Quit, Switch,
 #pragma warning restore CS1591
@@ -439,6 +501,7 @@ public sealed class ViewerController
         [new KeyInput(KeyCode.Character, 'd')] = ViewerCommand.Dump,
         [new KeyInput(KeyCode.Character, 'c')] = ViewerCommand.Charset,
         [new KeyInput(KeyCode.Character, 'l')] = ViewerCommand.LineNumbers,
+        [new KeyInput(KeyCode.Character, 'u')] = ViewerCommand.Colors,
         [new KeyInput(KeyCode.Character, 't')] = ViewerCommand.TabWidth,
         [new KeyInput(KeyCode.Character, 'g')] = ViewerCommand.GoTo,
         [new KeyInput(KeyCode.Character, 'o')] = ViewerCommand.GoTo,
@@ -494,6 +557,9 @@ public sealed class ViewerController
         {
             case ViewerCommand.LineNumbers:
                 View.LineNumbers = !View.LineNumbers;
+                break;
+            case ViewerCommand.Colors:
+                View.SyntaxColors = !View.SyntaxColors;
                 break;
             case ViewerCommand.WideLeft:
                 Model.ScrollSideways(-20);

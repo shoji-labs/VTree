@@ -121,6 +121,9 @@ public sealed class ViewerModel : IDisposable
     /// <summary>What is viewed.</summary>
     public IByteSource Source { get; }
 
+    /// <summary>Colours the text as source code (a language's grammar), or null: plain text.</summary>
+    public ILineColorizer? Colorizer { get; set; }
+
     /// <summary>A word about the content, shown with it (e.g. "only the first 64 MB").</summary>
     public string? Notice { get; init; }
 

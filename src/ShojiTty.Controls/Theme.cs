@@ -121,6 +121,50 @@ public sealed record Theme
     /// <summary>The cursor of a line being typed.</summary>
     public Style Cursor { get; init; } = Style.Colors(Color.Black, Color.BrightYellow);
 
+    // Source code's colours (SyntaxRole): foreground only, drawn on Text's background,
+    // so a theme that leaves them out still colours code on its own background.
+
+    /// <summary>Comments in source code.</summary>
+    public Style Comment { get; init; } = new() { Foreground = Color.BrightBlack, Italic = true };
+
+    /// <summary>Keywords in source code.</summary>
+    public Style Keyword { get; init; } = new() { Foreground = Color.BrightBlue };
+
+    /// <summary>Strings in source code.</summary>
+    public Style StringLiteral { get; init; } = new() { Foreground = Color.Yellow };
+
+    /// <summary>Numbers in source code.</summary>
+    public Style NumberLiteral { get; init; } = new() { Foreground = Color.BrightGreen };
+
+    /// <summary>Language constants in source code (<c>true</c>, <c>null</c>).</summary>
+    public Style Constant { get; init; } = new() { Foreground = Color.BrightBlue };
+
+    /// <summary>Type names in source code.</summary>
+    public Style TypeName { get; init; } = new() { Foreground = Color.BrightCyan };
+
+    /// <summary>Function names in source code.</summary>
+    public Style FunctionName { get; init; } = new() { Foreground = Color.BrightYellow };
+
+    /// <summary>Variables in source code.</summary>
+    public Style VariableName { get; init; } = new() { Foreground = Color.Cyan };
+
+    /// <summary>Markup tags.</summary>
+    public Style TagName { get; init; } = new() { Foreground = Color.BrightBlue };
+
+    /// <summary>Markup attributes.</summary>
+    public Style AttributeName { get; init; } = new() { Foreground = Color.BrightCyan };
+
+    /// <summary>
+    /// <paramref name="role"/>'s style for source code: its foreground (and
+    /// bold, italic) on <see cref="Text"/>'s background; plain text for <see cref="SyntaxRole.None"/>.
+    /// </summary>
+    public Style Syntax(SyntaxRole role) => role switch
+    {
+        SyntaxRole.None => Text,
+        SyntaxRole.Heading => Text with { Foreground = Heading.Foreground ?? Text.Foreground, Bold = true },
+        _ => this[role.ToString()] with { Background = Text.Background },
+    };
+
     /// <summary>The built-in theme: the terminal's 16 colours on black, the widgets' own.</summary>
     public static Theme Ansi { get; } = new();
 

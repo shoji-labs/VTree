@@ -40,6 +40,7 @@
 
   <ItemGroup>
     <ProjectReference Include="..\ShojiTty.Hosting\ShojiTty.Hosting.csproj" />
+    <ProjectReference Include="..\ShojiTty.Syntax\ShojiTty.Syntax.csproj" />
     <ProjectReference Include="..\PwrZTree.Controls\PwrZTree.Controls.csproj" />
     <ProjectReference Include="..\ShojiTty.Controls\ShojiTty.Controls.csproj" />
     <ProjectReference Include="..\ShojiTty.Terminal\ShojiTty.Terminal.csproj" />
