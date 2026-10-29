@@ -196,7 +196,11 @@ public sealed class SessionMode : IDisposable
         _size = _term.Size;
         _screen = new Screen(_size.Height, _size.Width, _ui);
         _source = new ProviderTreeSource(session, _space);
-        _sections = new InfoSections(session);
+        _sections = new InfoSections(session)
+        {
+            LeafTotalsOf = path => _source.TotalsOf(path), // ZTW's statistics, as the tree counted them
+            TaggedTotals = TaggedTotals,
+        };
         _themeConfiguration = new ThemeConfiguration(session);
 
         // The file window: the cursor folder's items, read through the provider.
@@ -1247,7 +1251,23 @@ public sealed class SessionMode : IDisposable
     // In the tree, T / U / Space act on the folder's files, then move to the
     // next folder, so the key can be held down the tree (ZTW). Space flips:
     // tags them unless all are tagged already.
-    // The container's items are listed a window at a time: the rest are read
+    // $Tagged's items and the bytes of those with a Length, for the Info panel's statistics.
+    private LeafTotals TaggedTotals()
+    {
+        var (count, bytes) = (0L, 0L);
+        foreach (var item in _tags)
+        {
+            count++;
+            if (item.Properties["Length"]?.Value is long length)
+            {
+                bytes += length;
+            }
+        }
+
+        return new LeafTotals(count, bytes);
+    }
+
+    // The container's items are listed a viewport at a time: the rest are read
     // first, then tagged, and only then does the cursor move on (moving
     // lists the next container).
     private async Task TagContainerAsync(char key)
@@ -4640,8 +4660,12 @@ public sealed class SessionMode : IDisposable
         // Then what is listed: the scope (BRANCH, SHOWALL, GLOBAL), a filter (- as ZTW's indicator, ♦ tagged only).
         var scope = _itemList.Scope == PSItemScope.Container ? "" : _itemList.Scope.ToString().ToUpperInvariant() + " ";
         var filter = (_itemList.TagsOnly ? "♦" : "") + (_itemList.Spec.IsAll ? "" : "-");
+        // Of how many: all of them, when read or when the tree counted the container's items; else so far, with a +.
+        var listed = _itemList.IsComplete ? $"{_itemList.Entries.Count:N0}"
+            : _itemList is { Scope: PSItemScope.Container, Spec.IsAll: true, TagsOnly: false, Container: { } container } && _source.TotalsOf(container) is { } counted ? $"{counted.Items:N0}"
+            : $"{_itemList.Entries.Count:N0}+";
         var filesStatus = (filter.Length > 0 ? filter + " " : "") + scope
-            + (_itemList.Entries.Count > 0 ? $"{sort} {(taggedHere > 0 ? taggedHere + " " : "")}{_itemView.Cursor + 1}/{_itemList.Entries.Count}{(_itemList.IsComplete ? "" : "+")}" : sort);
+            + (_itemList.Entries.Count > 0 ? $"{sort} {(taggedHere > 0 ? taggedHere + " " : "")}{_itemView.Cursor + 1:N0}/{listed}" : sort);
         _treeWindow.Status = _expanded ? filesStatus : $"{treeView.CursorIndex + 1}/{active.Model.Rows.Count} · {filesStatus}";
         _desktop.TaskBar.Right = DateTime.Now.ToString("ddd h:mm tt", CultureInfo.InvariantCulture);
         foreach (var console in AllConsoles())

@@ -199,11 +199,28 @@ public class PSItemListTests
 
         screen.Render(s);
 
-        var extensionColumn = 1 + longest.Length;               // the gutter, then the longest name
+        var gap = 1;                                             // ZTW's extension column stands apart from the names
+        var extensionColumn = 1 + longest.Length + gap;          // the gutter, the longest name, the gap
         string[] rows = [Row(s, 0), Row(s, 1)];                  // sorted by name: a.txt first
         Assert.Equal(extensionColumn, rows.Single(r => r.Contains(".md", StringComparison.Ordinal)).IndexOf(".md", StringComparison.Ordinal));
         Assert.Equal(extensionColumn, rows.Single(r => r.Contains(".txt", StringComparison.Ordinal)).IndexOf(".txt", StringComparison.Ordinal));
         Assert.All(rows, r => Assert.True(r.Length < wide / 2, "the fields stay together, not spread over the window"));
+    }
+
+    [Fact]
+    public void A_size_wider_than_the_column_widens_it_instead_of_running_into_the_extension()
+    {
+        const int wide = 120;
+        const long huge = 40_216_813_568;                      // a hibernation file: 14 cells with separators
+        var (_, view, s, screen) = Make(3, wide, Item("hiberfil.sys", huge, "-a-hs"), Item("a.txt", 7, "-a---"));
+        view.Format = PSItemListFormat.NameSize;
+
+        screen.Render(s);
+
+        var row = s.RowText(0).Contains("hiberfil", StringComparison.Ordinal) ? s.RowText(0) : s.RowText(1);
+        var size = huge.ToString("N0", CultureInfo.CurrentCulture);
+        var extensionEnd = row.IndexOf(".sys", StringComparison.Ordinal) + ".sys".Length;
+        Assert.True(row.IndexOf(size, StringComparison.Ordinal) > extensionEnd, row); // a space at least between them
     }
 
     [Fact]

@@ -175,7 +175,7 @@ public sealed class PSItemListView : Element
     private int EntryWidth => Format switch
     {
         PSItemListFormat.Name => 1 + 18 + ExtensionWidth,
-        PSItemListFormat.NameSize when !ValuesOnly => 1 + 23 + ExtensionWidth + 1 + SizeWidth + 1 + AttributesWidth,
+        PSItemListFormat.NameSize when !ValuesOnly => 1 + 23 + ExtensionWidth + 1 + SizeColumn + 1 + AttributesWidth,
         _ => Bounds.Width,
     };
 
@@ -286,6 +286,7 @@ public sealed class PSItemListView : Element
         }
 
         _longestStem = Model.Entries.Max(e => TextCells.Width(e.Stem));
+        _sizeColumn = (Model.Entries.Max(e => e.Length) ?? 0).ToString("N0", CultureInfo.CurrentCulture).Length;
         var width = EntryWidth;
         for (var col = 0; col < Columns; col++)
         {
@@ -329,16 +330,17 @@ public sealed class PSItemListView : Element
         var tail = Format switch
         {
             PSItemListFormat.Name => 0,
-            PSItemListFormat.NameSize => 1 + SizeWidth + 1 + AttributesWidth,
-            _ => 1 + SizeWidth + 1 + AttributesWidth + 1 + 10 + 1 + 11,
+            PSItemListFormat.NameSize => 1 + SizeColumn + 1 + AttributesWidth,
+            _ => 1 + SizeColumn + 1 + AttributesWidth + 1 + 10 + 1 + 11,
         };
+        var gap = Format == PSItemListFormat.Details ? ExtensionGap : 0;
         var nameWidth = Format switch
         {
             PSItemListFormat.Name => 18,
             PSItemListFormat.NameSize => 23,
-            _ => DetailsNameWidth(room - extension - tail),
+            _ => DetailsNameWidth(room - extension - tail - gap) + gap,
         };
-        canvas.Write(row, x, TextCells.Truncate(entry.Stem, Math.Min(nameWidth, room)), style, link);
+        canvas.Write(row, x, TextCells.Truncate(entry.Stem, Math.Min(nameWidth - gap, room)), style, link);
         if (entry.Extension.Length > 0 && room > nameWidth)
         {
             canvas.Write(row, x + nameWidth, TextCells.Truncate(entry.Extension, Math.Min(extension, room - nameWidth)), style, link);
@@ -359,8 +361,8 @@ public sealed class PSItemListView : Element
         }
 
         var size = entry.Length?.ToString("N0", CultureInfo.CurrentCulture) ?? string.Empty;
-        Write(canvas, row, at + 1 + SizeWidth - TextCells.Width(size), end, size, style);
-        at += 1 + SizeWidth;
+        Write(canvas, row, at + 1 + SizeColumn - TextCells.Width(size), end, size, style);
+        at += 1 + SizeColumn;
         Write(canvas, row, at + 1, end, entry.Attributes ?? string.Empty, style);
         at += 1 + AttributesWidth;
         if (Format == PSItemListFormat.Details && entry.Modified is { } when)
@@ -372,6 +374,17 @@ public sealed class PSItemListView : Element
     }
 
     private int _longestStem; // measured once a frame (Render)
+
+    // The size column: ZTW's 13 cells, or wider for a size that needs more
+    // (40,216,813,568 ran into the extension); measured once a frame.
+    private int SizeColumn => Math.Max(SizeWidth, _sizeColumn);
+
+    private int _sizeColumn;
+
+    // Details: one cell between the name column and the extension column, so
+    // the extensions line up apart from the names even beside the longest
+    // name (ZTW's extension column of its own).
+    private const int ExtensionGap = 1;
 
     // Details' name column: as wide as the longest name listed, so the
     // extension, size and date stay beside the names (not at the far edge of

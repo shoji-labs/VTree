@@ -178,13 +178,34 @@ public sealed class ItemInfoTests : IDisposable
 
         Assert.Equal("ITEMS *", lines[0].Label);
         Assert.Equal(InfoLineKind.Separator, lines[1].Kind);
-        Assert.StartsWith("DISK ", lines[2].Label, StringComparison.Ordinal);
+        Assert.StartsWith("VOLUME ", lines[2].Label, StringComparison.Ordinal); // a FileSystem drive is a volume
         var path = lines.Single(l => l.Kind == InfoLineKind.Text && l.IsPath);
         Assert.Equal(_dir, path.Label);
         Assert.StartsWith("file://", path.Link?.Uri, StringComparison.Ordinal);
-        Assert.Contains(lines, l => l.Label == "Containers" && l.Value == "1");   // the root; sub is not logged yet
+        Assert.Contains(lines, l => l.Label == "VOLUME Statistics");               // ZTW's DISK Statistics
         Assert.DoesNotContain(lines, l => l.Kind == InfoLineKind.Heading && l.Label.Contains("Info", StringComparison.Ordinal)); // no type names
         Assert.Contains(lines, l => l.Label == "CreationTime");
+    });
+
+    [Fact]
+    public Task The_volumes_statistics_add_up_the_items_the_tree_counted_in_every_logged_container() => _engine.OnUiThreadAsync(async () =>
+    {
+        var source = new ProviderTreeSource(_engine.Session, new ProviderSpace());
+        var model = new TreeModel(source, source.ItemFor(_dir));
+        await model.LogBranchAsync(model.Root); // the root (no items of its own) and sub (notes.txt)
+        var sub = model.Root.Children.Single();
+        var sections = new InfoSections(_engine.Session) { LeafTotalsOf = path => source.TotalsOf(path) };
+        var (items, bytes) = (1L, 5L); // notes.txt: "hello"
+
+        var lines = sections.For(sub, model).ToList();
+
+        var statistics = lines.FindIndex(l => l.Label == "VOLUME Statistics");
+        Assert.True(statistics > 0, string.Join(" | ", lines.Select(l => l.Label)));
+        Assert.Equal(new LeafTotals(items, bytes), source.TotalsOf(sub.Item.Path));
+        string Value(string heading, string label) => lines.Skip(lines.FindIndex(l => l.Label == heading)).First(l => l.Label == label).Value;
+        Assert.Equal($"{items}", Value("Logged", "Items"));
+        Assert.Equal($"{bytes}", Value("Logged", "Bytes"));
+        Assert.Equal($"{items}", Value("Current Container", "Items")); // the cursor's container, counted by the tree
     });
 
     [Fact]
@@ -198,7 +219,7 @@ public sealed class ItemInfoTests : IDisposable
 
         var lines = sections.For(model.Root, model);
 
-        Assert.Contains(lines, l => l.Label == "DRIVE Env:Environment");          // not its description, a sentence
+        Assert.Contains(lines, l => l.Label == "CONTAINER Env:Environment");      // not its description, a sentence
         Assert.DoesNotContain(lines, l => l.Label.Contains("Available", StringComparison.Ordinal));
     });
 }

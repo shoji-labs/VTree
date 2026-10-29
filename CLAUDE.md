@@ -3549,6 +3549,19 @@ MVC, like the tree:
   `FileSystemInfo` stay where the code handles the FileSystem provider
   itself (its size, date and Mode). Not renamed yet: the theme roles
   `Folder` and `File` (data in `Theme.psd1` at every level).
+- **ZTW's statistics, counted by the tree's own read** (user, 2026-10-28):
+  `ProviderTreeSource` counts a container's leaf items and adds up their
+  `Length` in the pass that finds its containers (a registry key: its
+  `ValueCount`), kept per container (`TotalsOf`). The panel shows `{KIND}
+  Statistics` (user: "for a disk the correct word is volume"; the kind is
+  `InfoSections.KindOf`: VOLUME, HIVE, STORE, else CONTAINER, also on the
+  drive's line): Logged (every logged container of the drive), Matching,
+  Tagged (`$Tagged`'s items and bytes), Current Container; and the list's
+  ordinal shows the container's real total (`1/24,877`) while only a
+  viewport of it is read. A logged container not counted yet adds a `+`.
+- **Details' extension column stands apart** (one cell after the longest
+  name), and **the size column widens** to the widest size listed (ZTW's 13
+  cells at least; 40,216,813,568 ran into the extension).
 - **Fixed with it: the list lost its folder.** Every logged drive's
   `CursorMoved` and live-tree `Refreshed` loaded *its* cursor's folder into
   the one shared list, so another drive's cursor moving (a `cd` in its

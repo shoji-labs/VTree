@@ -35,6 +35,37 @@ public sealed class InfoSections
     /// <summary>Colours for marks and errors, by attention.</summary>
     public TreeViewColors Colors { get; set; } = TreeViewColors.Default;
 
+    /// <summary>A logged container's leaf items, as the tree read them (<see cref="ProviderTreeSource.TotalsOf"/>), or null.</summary>
+    public Func<string, LeafTotals?>? LeafTotalsOf { get; set; }
+
+    /// <summary>The tagged items (<c>$Tagged</c>): how many, and their bytes; null: not shown.</summary>
+    public Func<LeafTotals>? TaggedTotals { get; set; }
+
+    // The items of every logged container below `node`, and whether one of them was not counted.
+    private (long Count, long Bytes, bool Unread) Logged(TreeNode node)
+    {
+        var (count, bytes, unread) = (0L, 0L, false);
+        if (node.State == NodeState.Logged)
+        {
+            if (LeafTotalsOf?.Invoke(node.Item.Path) is { } totals)
+            {
+                (count, bytes) = (totals.Items, totals.Bytes);
+            }
+            else
+            {
+                unread = true;
+            }
+
+            foreach (var child in node.Children)
+            {
+                var below = Logged(child);
+                (count, bytes, unread) = (count + below.Count, bytes + below.Bytes, unread || below.Unread);
+            }
+        }
+
+        return (count, bytes, unread);
+    }
+
     /// <summary>
     /// The panel's lines: for the tree's cursor, or, when the item list has
     /// the focus, for its current <paramref name="item"/>. <paramref name="items"/>
@@ -57,24 +88,54 @@ public sealed class InfoSections
         lines.Add(InfoLine.Separator);
         string Number(long n) => n.ToString("N0", CultureInfo.CurrentCulture);
         string SoFar(long n) => Number(n) + (items is { IsComplete: false } ? "+" : string.Empty); // the rest not read yet
-        if (item is null)
+        void Totals(string heading, long count, long bytes, string suffix = "")
         {
-            lines.Add(InfoLine.Text("TREE Statistics"));
-            lines.Add(InfoLine.Heading("Logged"));
-            lines.Add(new InfoLine("Containers", Number(Count(model.Root, n => n.State == NodeState.Logged))));
-            lines.Add(new InfoLine("Shown", Number(model.Rows.Count)));
+            lines.Add(InfoLine.Heading(heading));
+            lines.Add(new InfoLine("Items", Number(count) + suffix));
+            lines.Add(new InfoLine("Bytes", Number(bytes) + suffix));
         }
 
-        if (items is { State: PSItemListState.Loaded })
+        if (item is null)
         {
-            if (item is not null)
+            // ZTW's DISK Statistics, named by the drive's kind (VOLUME, HIVE...):
+            // the items of every logged container of the drive (counted as the
+            // tree read them), those the filespec matches, the tagged ones,
+            // then the current container's.
+            var kind = entry.Drive.Count > 0 ? entry.Drive[0].Label.Split(' ')[0] : "CONTAINER"; // the drive line starts with KindOf
+            lines.Add(InfoLine.Text($"{kind} Statistics"));
+            var (count, bytes, unread) = Logged(model.Root);
+            var suffix = unread ? "+" : string.Empty; // a logged container whose items were not counted
+            Totals("Logged", count, bytes, suffix);
+            if (items is null or { Spec.IsAll: true, TagsOnly: false })
             {
-                lines.Add(InfoLine.Text($"{items.Scope.ToString().ToUpperInvariant()} Statistics")); // CONTAINER, BRANCH, SHOWALL, GLOBAL
+                Totals("Matching", count, bytes, suffix);
             }
 
+            if (TaggedTotals?.Invoke() is { } tagged)
+            {
+                Totals("Tagged", tagged.Items, tagged.Bytes);
+            }
+
+            if (LeafTotalsOf?.Invoke(cursor.Item.Path) is { } current && cursor.State == NodeState.Logged)
+            {
+                Totals("Current Container", current.Items, current.Bytes);
+            }
+            else if (items is { State: PSItemListState.Loaded })
+            {
+                Totals("Current Container", items.TotalCount, items.TotalBytes, items.IsComplete ? string.Empty : "+");
+            }
+
+            if (items is { State: PSItemListState.Loaded } && !(items.Spec.IsAll && !items.TagsOnly))
+            {
+                Totals("Matching here", items.Entries.Count, items.Bytes, items.IsComplete ? string.Empty : "+"); // the filespec, in the current container
+            }
+        }
+        else if (items is { State: PSItemListState.Loaded })
+        {
+            lines.Add(InfoLine.Text($"{items.Scope.ToString().ToUpperInvariant()} Statistics")); // CONTAINER, BRANCH, SHOWALL, GLOBAL
             if (items.Spec.IsAll && !items.TagsOnly)
             {
-                lines.Add(InfoLine.Heading(item is null ? "Current Container" : "Logged"));
+                lines.Add(InfoLine.Heading("Logged"));
                 lines.Add(new InfoLine("Items", SoFar(items.Entries.Count)));
                 lines.Add(new InfoLine("Bytes", SoFar(items.Bytes)));
             }
@@ -150,7 +211,7 @@ public sealed class InfoSections
             if (psDrive is not null)
             {
                 var name = SessionMode.DriveLabel(psDrive); // "C:" before its label, as ZTW ("C:OSDisk"); "/ " on Unix
-                drive.Add(InfoLine.Text($"{(isFileSystem ? "DISK" : "DRIVE")} {name}{(name.EndsWith(':') ? "" : " ")}{DriveLabelOf(psDrive, provider, isFileSystem)}"));
+                drive.Add(InfoLine.Text($"{KindOf(provider)} {name}{(name.EndsWith(':') ? "" : " ")}{DriveLabelOf(psDrive, provider, isFileSystem)}"));
                 if (FreeBytes(psDrive) is { } free)
                 {
                     drive.Add(InfoLine.Text("   Available"));
@@ -190,15 +251,22 @@ public sealed class InfoSections
     private static bool IsNumber(object value) =>
         PSObject.AsPSObject(value).BaseObject is long or ulong or int or uint or double or decimal;
 
-    private static int Count(TreeNode node, Func<TreeNode, bool> predicate)
+    /// <summary>
+    /// What a drive is, in its provider's words, for the panel's headings
+    /// (user, 2026-10-28: ZTW's DISK is a volume in most systems): a
+    /// FileSystem drive is a VOLUME, a registry drive a HIVE, a certificate
+    /// drive a STORE, any other a CONTAINER.
+    /// </summary>
+    public static string KindOf(ProviderInfo provider)
     {
-        var count = predicate(node) ? 1 : 0;
-        foreach (var child in node.Children)
+        ArgumentNullException.ThrowIfNull(provider);
+        return provider.Name switch
         {
-            count += Count(child, predicate);
-        }
-
-        return count;
+            "FileSystem" => "VOLUME",
+            "Registry" => "HIVE",
+            "Certificate" => "STORE",
+            _ => "CONTAINER",
+        };
     }
 
     // Reading the item failed: say so, in red.

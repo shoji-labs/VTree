@@ -24,20 +24,39 @@ namespace PwrZTree;
 /// </remarks>
 public sealed class ProviderTreeSource : ITreeSource
 {
-    // Containers only, each with its drive-qualified path, built by the provider.
+    // Containers, each with its drive-qualified path, built by the provider;
+    // then, last, the container's own leaf items counted and their Length
+    // added up in the same pass (ZTW's statistics need no second read). A
+    // registry key's leaf items are its values (spec §5.1).
     private const string ChildrenScript = """
         param([string] $Path)
-        # -Force: hidden folders too (AppData, .git), as ZTW lists them; $PWD may be in one.
+        $items = 0
+        $bytes = [long] 0
+        # -Force: hidden containers too (AppData, .git), as ZTW lists them; $PWD may be in one.
         foreach ($child in Get-ChildItem -LiteralPath $Path -Force -ErrorAction Stop) {
             if ($child.PSIsContainer) {
                 $child
                 $ExecutionContext.SessionState.Path.Combine($Path, $child.PSChildName)
+            } else {
+                $items++
+                if ($child.Length -is [long]) { $bytes += $child.Length }
             }
         }
+        $provider = $ExecutionContext.SessionState.Path.GetResolvedPSPathFromPSPath($Path)[0].Provider.Name
+        if ($provider -eq 'Registry') { $items = (Get-Item -LiteralPath $Path).ValueCount }
+        [pscustomobject]@{ PwrZTreeLeafItems = $items; Bytes = $bytes }
         """;
 
     private readonly SessionState _session;
     private readonly ProviderSpace _space;
+    private readonly System.Collections.Concurrent.ConcurrentDictionary<string, LeafTotals> _totals = new(LiveTree.PathComparer);
+
+    /// <summary>
+    /// The leaf items of <paramref name="path"/> (a container read by the
+    /// tree): how many, and their bytes; null for one not read. The Info
+    /// panel's statistics, as ZTW counts them when it logs a container.
+    /// </summary>
+    public LeafTotals? TotalsOf(string path) => _totals.TryGetValue(path, out var totals) ? totals : null;
 
     /// <summary>
     /// A source over the user's session (a cmdlet's <c>SessionState</c>),
@@ -74,11 +93,21 @@ public sealed class ProviderTreeSource : ITreeSource
             ChildrenScript, new Dictionary<string, object?> { ["Path"] = parent.Path }, drive, cancellationToken)
             .ConfigureAwait(false);
 
-        var containers = new List<TreeItem>(results.Count / 2);
-        for (var i = 0; i + 1 < results.Count; i += 2)
+        // Pairs of container and path, then the leaf items' totals, last.
+        var totals = results.Count > 0 && results[^1].Properties["PwrZTreeLeafItems"]?.Value is not null ? results[^1] : null;
+        var pairs = totals is null ? results.Count : results.Count - 1;
+        var containers = new List<TreeItem>(pairs / 2);
+        for (var i = 0; i + 1 < pairs; i += 2)
         {
             var child = results[i];
             containers.Add(new TreeItem(ChildName(child, parent.Path), (string)results[i + 1].BaseObject) { Data = child });
+        }
+
+        if (totals is not null)
+        {
+            _totals[parent.Path] = new LeafTotals(
+                LanguagePrimitives.ConvertTo<long>(totals.Properties["PwrZTreeLeafItems"].Value),
+                LanguagePrimitives.ConvertTo<long>(totals.Properties["Bytes"]?.Value));
         }
 
         return containers;
@@ -106,3 +135,8 @@ public sealed class ProviderTreeSource : ITreeSource
     private static string ChildName(PSObject item, string fallback) =>
         item.Properties["PSChildName"]?.Value as string ?? fallback;
 }
+
+/// <summary>A container's leaf items: how many, and the sum of their <c>Length</c> (where they have one).</summary>
+/// <param name="Items">How many.</param>
+/// <param name="Bytes">Their bytes.</param>
+public readonly record struct LeafTotals(long Items, long Bytes);
