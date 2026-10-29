@@ -293,11 +293,14 @@ public sealed class FileListModel : IDisposable
         return all;
     }
 
-    /// <summary>Lists nothing.</summary>
+    /// <summary>Lists nothing: no folder (a folder not logged), and the scope back to a folder.</summary>
     public void Clear()
     {
         _load?.Cancel();
+        _containers = null;
         Container = null;
+        Scope = FileScope.Folder;
+        TagsOnly = false;
         State = FileListState.None;
         Error = null;
         _unsorted = [];

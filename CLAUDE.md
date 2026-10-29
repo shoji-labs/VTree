@@ -3501,6 +3501,20 @@ MVC, like the tree:
   `0x09`); it only works in terminals that encode modified keys. Pick
   another default or wait for a keyboard protocol. In the tree (demo
   only), `T`/`U` tag the folder's files and move to the next folder.
+- **Only a logged folder lists its items** (user, 2026-10-28: "in the
+  original ztw, when an item container has not been loaded (it has the +)
+  then the file list does not load until the user hits the enter key or +
+  key ... If the user hits the - key then the files/items are unloaded").
+  `SessionMode.FollowFiles` is the one place that decides: the active
+  drive's cursor on a folder not logged shows "Not logged"; logging it
+  (Enter, `+`) lists its items (the model's `Changed` for the cursor's
+  node); releasing it (`-`) clears the list. The folder PwrZTree starts in
+  is logged at start, as ZTW's is.
+- **Fixed with it: the list lost its folder.** Every logged drive's
+  `CursorMoved` and live-tree `Refreshed` loaded *its* cursor's folder into
+  the one shared list, so another drive's cursor moving (a `cd` in its
+  console) or a job refreshing another drive's folder replaced what the
+  active drive showed. Now only the active drive's cursor counts.
 - Not built yet: filespec, sort keys (Alt-S), Branch/Showall/
   Global, Autoview, Megaview, Shift-Left/Right for the extension column,
   resizing the small window, live updates of the list from jobs (it is

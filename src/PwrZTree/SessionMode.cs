@@ -431,6 +431,7 @@ public sealed class SessionMode : IDisposable
         }
 
         var start = await model.RevealAsync(path, PathComparison);
+        await model.LogAsync(start); // the folder PwrZTree starts in is logged, as ZTW logs its own
         drive.View.MoveTo(start);
         Follow(drive); // $PWD follows the cursor from here on, not before (it would have gone to the root)
         await _files.LoadAsync(start.Item.Path);
@@ -861,8 +862,15 @@ public sealed class SessionMode : IDisposable
         controller.Activated += (s, e) => Expand(true);
         treeView.CursorMoved += (s, e) =>
         {
-            _ = _files.LoadAsync(treeView.Cursor.Item.Path);
+            FollowFiles(logged);
             logged.Live.Seen(treeView.Cursor);
+        };
+        model.Changed += (s, e) =>
+        {
+            if (e.Node == treeView.Cursor)
+            {
+                FollowFiles(logged); // the cursor's folder was logged (Enter, +) or released (-)
+            }
         };
         logged.Live.Refreshed += (s, e) =>
         {
@@ -870,9 +878,9 @@ public sealed class SessionMode : IDisposable
             {
                 _prompts.Invalidate(node);
                 _sections.Invalidate(node);
-                if (node == treeView.Cursor && _files.Scope == FileScope.Folder)
+                if (node == treeView.Cursor)
                 {
-                    _ = _files.LoadAsync(node.Item.Path); // a job changed the folder shown
+                    FollowFiles(logged, reread: true); // a job changed the folder shown
                 }
             }
         };
@@ -929,7 +937,7 @@ public sealed class SessionMode : IDisposable
         }
 
         _treeSlot.Add(drive.View, 0);
-        _ = _files.LoadAsync(drive.View.Cursor.Item.Path);
+        FollowFiles(drive);
         if (IsList(drive))
         {
             Expand(true); // its items, full height; no tree
@@ -968,7 +976,38 @@ public sealed class SessionMode : IDisposable
         _screen.Focus.Focus(on ? _fileView : View);
         if (!on && _files.Scope != FileScope.Folder)
         {
-            _ = _files.LoadAsync(View.Cursor.Item.Path); // back from Branch, Showall or Global: the folder again
+            _files.Clear(); // back from Branch, Showall or Global: the folder again
+            FollowFiles(_active!);
+        }
+    }
+
+    // What the file list shows follows the active drive's tree cursor, as in
+    // ZTW (user, 2026-10-28): a folder not logged (+) lists nothing until it
+    // is logged (Enter, +), and releasing it (-) empties the list again. Only
+    // the active drive's cursor counts: another drive's cursor moving (a cd
+    // in its console) or its live tree refreshing never takes the one list
+    // (both did, and the list lost its folder). `reread`: the folder changed.
+    private void FollowFiles(LoggedDrive drive, bool reread = false)
+    {
+        if (drive != _active || _files.Scope != FileScope.Folder)
+        {
+            return;
+        }
+
+        var node = drive.View.Cursor;
+        if (node.State == NodeState.Unlogged)
+        {
+            if (_files.State != FileListState.None || _files.Container is not null)
+            {
+                _files.Clear();
+            }
+
+            return;
+        }
+
+        if (reread || _files.Container != node.Item.Path || _files.State == FileListState.None)
+        {
+            _ = _files.LoadAsync(node.Item.Path);
         }
     }
 
@@ -2247,7 +2286,9 @@ public sealed class SessionMode : IDisposable
         Collect(node);
         async Task ReadAgainAsync()
         {
-            var files = _files.Scope == FileScope.Folder ? _files.LoadAsync(node.Item.Path) : _files.ReloadAsync();
+            var files = _files.Scope != FileScope.Folder ? _files.ReloadAsync()
+                : node.State == NodeState.Unlogged ? Task.CompletedTask // not logged: no items listed (ZTW)
+                : _files.LoadAsync(node.Item.Path);
             foreach (var each in nodes)
             {
                 await model.RefreshAsync(each); // one after the other: the global space reads one at a time anyway
