@@ -53,6 +53,29 @@ public sealed class SplitContainer : Element
 
     private Style? _dragStyle;
 
+    private readonly Dictionary<Element, string> _labels = [];
+
+    /// <summary>
+    /// A label on the border before <paramref name="child"/>, at its far end,
+    /// joined into the line as ZTW joins its sort label (<c>──┤n├─</c>); null
+    /// or empty takes it away. Rows only (a horizontal border).
+    /// </summary>
+    public void SetBorderLabel(Element child, string? label)
+    {
+        ArgumentNullException.ThrowIfNull(child);
+        if (string.IsNullOrEmpty(label))
+        {
+            _labels.Remove(child);
+        }
+        else
+        {
+            _labels[child] = label;
+        }
+    }
+
+    // The cells between a label's end and the border's end (ZTW: one rule cell after ├).
+    private const int LabelMargin = 1;
+
     /// <summary>
     /// Adds a child with a preferred size (rows or columns); 0 means "what is
     /// left". When the space differs, the sized children keep their sizes and
@@ -120,6 +143,15 @@ public sealed class SplitContainer : Element
             else
             {
                 canvas.HorizontalRule(position, 0, canvas.Width, style);
+                if (_labels.TryGetValue(_borders[i].After, out var label))
+                {
+                    var text = "┤" + label + "├";
+                    var at = canvas.Width - LabelMargin - TextCells.Width(text);
+                    if (at > 0)
+                    {
+                        canvas.Write(position, at, text, style);
+                    }
+                }
             }
         }
     }

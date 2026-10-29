@@ -70,6 +70,25 @@ public class WindowTests
     }
 
     [Fact]
+    public void A_border_carries_a_label_at_its_far_end_joined_into_the_line()
+    {
+        var (rows, columns, sort) = (7, 30, "n");
+        var split = new SplitContainer(SplitOrientation.Rows) { Bounds = new Rect(0, 0, rows, columns) };
+        split.Add(new Element(), 0);
+        var list = split.Add(new Element(), 3);
+        split.SetBorderLabel(list, sort);
+        var screen = new Screen(rows, columns, new UiThread());
+        screen.Add(split);
+        screen.UpdateLayout();
+        var surface = new Surface(rows, columns);
+
+        screen.Render(surface);
+
+        var border = list.Bounds.Row - 1;
+        Assert.EndsWith($"┤{sort}├─", surface.RowText(border), StringComparison.Ordinal); // ZTW's ──┤n W├─
+    }
+
+    [Fact]
     public void A_new_footer_replaces_the_old_one_and_takes_the_focus_at_once()
     {
         const int screenRows = 12, screenColumns = 30, footerRows = 3;

@@ -60,6 +60,7 @@ public sealed class SessionMode : IDisposable
     // its own: the window's title bar and the border beside it are its edges.
     private readonly InfoPanel _panel = new() { IsFocusable = true, Framed = false };
     private readonly SplitContainer _treeSlot = new(SplitOrientation.Rows); // holds the active drive's tree view
+    private readonly SplitContainer _directory = new(SplitOrientation.Rows); // the Directory window's content: the tree above the item list
     private readonly Window _treeWindow;
     private readonly SplitContainer _root = new(SplitOrientation.Rows); // holds _tiles
     private readonly SplitContainer _upper = new(SplitOrientation.Columns); // the Directory window and Info
@@ -221,10 +222,9 @@ public sealed class SessionMode : IDisposable
         // Info on its right), ZTW's command menu as its footer. Windows cannot
         // be moved; the borders between them can be dragged. The file window
         // is a control inside the Directory window, as in ZTW.
-        var directory = new SplitContainer(SplitOrientation.Rows);
-        directory.Add(_treeSlot, 0);
-        directory.Add(_itemView, Math.Max(4, (_size.Height - 6) * 2 / 5));
-        _treeWindow = new Window(directory, "Directory") { TaskTitle = "Directory" };
+        _directory.Add(_treeSlot, 0);
+        _directory.Add(_itemView, Math.Max(4, (_size.Height - 6) * 2 / 5));
+        _treeWindow = new Window(_directory, "Directory") { TaskTitle = "Directory" };
         var infoWindow = new Window(_panel, "Info") { TaskTitle = "Info" };
         _panel.Preview = _preview;
         _previewFeed = new ImageFeed(_preview, _ui, PreviewFps);
@@ -812,7 +812,7 @@ public sealed class SessionMode : IDisposable
 
             if (step.Select is { } name && !await _ui.InvokeAsync(() => SelectItem(name)))
             {
-                PlayFailure = $"play stopped: no item '{name}' in the file window";
+                PlayFailure = $"play stopped: no item '{name}' in the item list";
                 _ui.Post(_ui.Exit);
                 return;
             }
@@ -1330,7 +1330,7 @@ public sealed class SessionMode : IDisposable
             }
             else
             {
-                _status = "V: open the file window (Enter), then V views the file under the cursor";
+                _status = "V: open the item list (Enter), then V views the item under the cursor";
             }
 
             e.Handled = true;
@@ -1343,7 +1343,7 @@ public sealed class SessionMode : IDisposable
             }
             else
             {
-                _status = "E: open the file window (Enter), then E edits the file under the cursor";
+                _status = "E: open the item list (Enter), then E edits the item under the cursor";
             }
 
             e.Handled = true;
@@ -2050,7 +2050,7 @@ public sealed class SessionMode : IDisposable
         {
             if (_expanded)
             {
-                _status = "Alt+P prunes a folder's branch: go back to the tree (Esc) first";
+                _status = "Alt+P prunes a container's branch: go back to the tree (Esc) first";
             }
             else
             {
@@ -2106,7 +2106,7 @@ public sealed class SessionMode : IDisposable
                 AskMakeFolder(View.Cursor); // in the tree, ZTW's M is Make
                 return true;
             case 'c':
-                _status = "C copies an item: Enter opens the folder's items, then C (in the tree C is Compare: not built yet)";
+                _status = "C copies an item: Enter opens the container's items, then C (in the tree C is Compare: not built yet)";
                 return true;
             case 'r':
                 if (item is null && View.Cursor == _active!.Model.Root)
@@ -2288,9 +2288,9 @@ public sealed class SessionMode : IDisposable
         };
         Expand(true);
         var label = scope.ToString().ToUpperInvariant();
-        await Reading($"{label}: reading {containers.Count:N0} logged folder{(containers.Count == 1 ? "" : "s")}…", _itemList.LoadAsync(containers, scope, tagsOnly));
+        await Reading($"{label}: reading {containers.Count:N0} logged container{(containers.Count == 1 ? "" : "s")}…", _itemList.LoadAsync(containers, scope, tagsOnly));
         _status = tagsOnly && _itemList.Entries.Count == 0 ? $"{label}: no tagged items match {_itemList.Spec.Text}"
-            : $"{label}: {_itemList.Entries.Count:N0} items in {containers.Count:N0} folders{(tagsOnly ? ", tagged only" : "")}";
+            : $"{label}: {_itemList.Entries.Count:N0} items in {containers.Count:N0} containers{(tagsOnly ? ", tagged only" : "")}";
     }
 
     // F3 (spec LOG-05): read again what is shown, without waiting for the
@@ -2344,8 +2344,8 @@ public sealed class SessionMode : IDisposable
             await files;
         }
 
-        await Reading($"refreshing {node.Item.Name}: {nodes.Count:N0} folder{(nodes.Count == 1 ? "" : "s")}…", ReadAgainAsync());
-        _status = $"{(relog ? "re-logged" : "refreshed")} {node.Item.Name}: {nodes.Count:N0} folder{(nodes.Count == 1 ? "" : "s")}";
+        await Reading($"refreshing {node.Item.Name}: {nodes.Count:N0} container{(nodes.Count == 1 ? "" : "s")}…", ReadAgainAsync());
+        _status = $"{(relog ? "re-logged" : "refreshed")} {node.Item.Name}: {nodes.Count:N0} container{(nodes.Count == 1 ? "" : "s")}";
     }
 
     // The logged containers from `node` down (ZTW lists only what is logged; * logs a branch).
@@ -2391,7 +2391,7 @@ public sealed class SessionMode : IDisposable
             return found;
         }
 
-        var items = await Reading($"reading {containers.Count:N0} folders of {where} to tag…", ReadAsync());
+        var items = await Reading($"reading {containers.Count:N0} containers of {where} to tag…", ReadAsync());
 
         var tags = _itemList.Tags!;
         if (action == TagAction.Invert)
@@ -2404,7 +2404,7 @@ public sealed class SessionMode : IDisposable
         }
 
         var verb = action switch { TagAction.Tag => "tagged", TagAction.Untag => "untagged", _ => "inverted the tags of" };
-        _status = $"{verb} {items.Count:N0} items in {containers.Count:N0} folders of {where}";
+        _status = $"{verb} {items.Count:N0} items in {containers.Count:N0} containers of {where}";
     }
 
     // F1: the keys of the window in focus.
@@ -2426,15 +2426,15 @@ public sealed class SessionMode : IDisposable
             :
             [
                 ("Arrows, PgUp/PgDn, Home/End", "Move"), ("Tab / Shift+Tab", "Next, previous sibling"),
-                ("+ / * / -", "Log, log the branch, release"), ("Enter", "The folder's items"),
-                ("L", "Log a drive"), ("R / O / M", "Rename, open the folder, make a folder in it"),
-                ("D / Del, Alt+P", "Delete the folder (empty), prune the branch"), ("Alt+M", "Move the tagged items"),
-                ("N / Alt+A", "New date, attributes of the folder"), ("Ctrl+N / Ctrl+A", "Of the tagged items"),
-                ("T / U / I / Space", "Tag, untag, flip the folder's items"), ("Ctrl+T / Ctrl+U", "Tag, untag the drive"),
+                ("+ / * / -", "Log, log the branch, release"), ("Enter", "The container's items"),
+                ("L", "Log a drive"), ("R / O / M", "Rename, open the container, make a container in it"),
+                ("D / Del, Alt+P", "Delete the container (empty), prune the branch"), ("Alt+M", "Move the tagged items"),
+                ("N / Alt+A", "New date, attributes of the container"), ("Ctrl+N / Ctrl+A", "Of the tagged items"),
+                ("T / U / I / Space", "Tag, untag, flip the container's items"), ("Ctrl+T / Ctrl+U", "Tag, untag the drive"),
                 ("Ctrl+F7 / F8 / F9", "Tag, untag, flip the branch"), ("Ctrl+C", "Copy the tagged items"),
                 ("F / Ctrl+F", "Filespec / everything or the last one"), ("Alt+S", "Sort"),
                 ("B / S / G", "Branch, Showall, Global (Ctrl: tagged only)"), ("x / X", "eXecute: the drive's console / another"),
-                ("F3 / Shift+F3", "Read the branch / one level again"), ("Alt+F3", "Re-log: the folder's tags go"),
+                ("F3 / Shift+F3", "Read the branch / one level again"), ("Alt+F3", "Re-log: the container's tags go"),
                 ("F5 / F6", "Hide, show the grandchildren / children"),
                 ("Shift+F10", "The node's menu"), ("Q / Esc", "Quit"),
             ];
@@ -2821,7 +2821,7 @@ public sealed class SessionMode : IDisposable
         var items = _bookmarks.Items;
         if (items.Count == 0)
         {
-            _status = "no bookmarks yet: a folder is one once its items have been shown (Enter)";
+            _status = "no bookmarks yet: a container is one once its items have been shown (Enter)";
             return;
         }
 
@@ -2845,7 +2845,7 @@ public sealed class SessionMode : IDisposable
     {
         if (_bookmarks.Items.Count == 0)
         {
-            _status = "no bookmarks yet: a folder is one once its items have been shown (Enter)";
+            _status = "no bookmarks yet: a container is one once its items have been shown (Enter)";
             return null;
         }
 
@@ -4664,9 +4664,13 @@ public sealed class SessionMode : IDisposable
         var listed = _itemList.IsComplete ? $"{_itemList.Entries.Count:N0}"
             : _itemList is { Scope: PSItemScope.Container, Spec.IsAll: true, TagsOnly: false, Container: { } container } && _source.TotalsOf(container) is { } counted ? $"{counted.Items:N0}"
             : $"{_itemList.Entries.Count:N0}+";
-        var filesStatus = (filter.Length > 0 ? filter + " " : "") + scope
-            + (_itemList.Entries.Count > 0 ? $"{sort} {(taggedHere > 0 ? taggedHere + " " : "")}{_itemView.Cursor + 1:N0}/{listed}" : sort);
-        _treeWindow.Status = _expanded ? filesStatus : $"{treeView.CursorIndex + 1}/{active.Model.Rows.Count} · {filesStatus}";
+        // ZTW's sort label (n: by name, ascending) is on the border above the
+        // list (──┤n├─); with the tree hidden there is no such border, so it
+        // goes on the title bar with the ordinal, as on ZTW's window top.
+        _directory.SetBorderLabel(_itemView, sort);
+        var ordinal = _itemList.Entries.Count > 0 ? $"{(taggedHere > 0 ? taggedHere + " " : "")}{_itemView.Cursor + 1:N0}/{listed}" : string.Empty;
+        var filesStatus = string.Join(" ", new[] { filter, scope.Trim(), _expanded ? sort : string.Empty, ordinal }.Where(part => part.Length > 0));
+        _treeWindow.Status = _expanded ? filesStatus : $"{treeView.CursorIndex + 1}/{active.Model.Rows.Count}{(filesStatus.Length > 0 ? " · " + filesStatus : "")}";
         _desktop.TaskBar.Right = DateTime.Now.ToString("ddd h:mm tt", CultureInfo.InvariantCulture);
         foreach (var console in AllConsoles())
         {

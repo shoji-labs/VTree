@@ -3559,6 +3559,14 @@ MVC, like the tree:
   Tagged (`$Tagged`'s items and bytes), Current Container; and the list's
   ordinal shows the container's real total (`1/24,877`) while only a
   viewport of it is read. A logged container not counted yet adds a `+`.
+- **The sort label is on the border above the list** (user, 2026-10-28:
+  `---|n W|-`): `SplitContainer.SetBorderLabel` joins `┤n├` into the
+  border's far end, as ZTW's `┤n W├`; with the tree hidden (Enter) it is on
+  the title bar with the ordinal. The manual's second letter is `p` in Path
+  mode; ZTW's `W` is not described there, so nothing stands for it yet.
+  The ordinal shows the counted total at once (`1/30,000`, verified with
+  only the first viewport read). General messages say container and item
+  list; Delete, Prune and the clipboard keep the FileSystem's words.
 - **Details' extension column stands apart** (one cell after the longest
   name), and **the size column widens** to the widest size listed (ZTW's 13
   cells at least; 40,216,813,568 ran into the extension).
