@@ -111,6 +111,26 @@ public class ImageViewTests
     }
 
     [Fact]
+    public void O_opens_the_file_with_its_program_and_the_command_line_says_so()
+    {
+        var view = new ImageView { Bounds = new Rect(0, 0, Rows, Columns), IsFocusable = true };
+        var controller = new ImageController(view);
+        var opened = 0;
+        controller.OpenRequested += (s, e) => opened++;
+        var screen = new Screen(Rows, Columns, new UiThread());
+        screen.Add(view);
+        screen.Focus.Focus(view);
+
+        screen.Dispatch(new KeyInput(KeyCode.Character, 'o'));
+        screen.Dispatch(new KeyInput(KeyCode.Character, 'O'));
+
+        var presses = 2;
+        var open = "&Open";
+        Assert.Equal(presses, opened);
+        Assert.Contains(open, ImageView.Commands.Commands);
+    }
+
+    [Fact]
     public void Plus_and_minus_zoom_by_steps_and_the_arrows_move_only_inside_the_picture()
     {
         var view = new ImageView { Bounds = new Rect(0, 0, Rows, Columns), IsFocusable = true };

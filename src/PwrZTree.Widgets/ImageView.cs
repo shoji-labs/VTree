@@ -38,8 +38,8 @@ public sealed class ImageView : Element
     /// <summary>The rows under the picture with a <see cref="Caption"/>: a status line and the command line.</summary>
     public const int ViewerLines = 2;
 
-    /// <summary>The viewer's command line under the picture: its modes, the zoom, Quit.</summary>
-    public static CommandLine Commands { get; } = new("VIEW",["&Alpha", "&Dump", "&Hex", "&Wrap", "{+ - Wheel} Zoom", "{←↑↓→ Drag} Move", "{Home} Whole", "&Quit"]);
+    /// <summary>The viewer's command line under the picture: its modes, the zoom, Open, Quit.</summary>
+    public static CommandLine Commands { get; } = new("VIEW",["&Alpha", "&Dump", "&Hex", "&Wrap", "{+ - Wheel} Zoom", "{←↑↓→ Drag} Move", "{Home} Whole", "&Open", "&Quit"]);
 
     /// <summary>The steps of <see cref="ZoomIn"/> and <see cref="ZoomOut"/>: 1 is the whole picture fitted.</summary>
     public static IReadOnlyList<double> ZoomSteps { get; } = [1, 1.5, 2, 3, 4, 6, 8];
@@ -300,6 +300,9 @@ public sealed class ImageController
     /// <summary>Raised when the viewer is to close (Esc, Q).</summary>
     public event EventHandler? Closed;
 
+    /// <summary>Raised for <c>O</c>: the file opened with its program, as the file window's Open does.</summary>
+    public event EventHandler? OpenRequested;
+
     /// <summary>Raised for the viewer's mode letters (<c>A</c>, <c>W</c>, <c>H</c>, <c>D</c>): the file in that mode.</summary>
     public event EventHandler<ViewModeEventArgs>? RawRequested;
 
@@ -329,6 +332,10 @@ public sealed class ImageController
         else if (letter == 'q')
         {
             Closed?.Invoke(this, EventArgs.Empty);
+        }
+        else if (letter == 'o')
+        {
+            OpenRequested?.Invoke(this, EventArgs.Empty);
         }
         else if (ViewModeEventArgs.ModeOf(e.Key.Character) is { } mode)
         {

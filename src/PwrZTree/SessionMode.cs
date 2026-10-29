@@ -1624,6 +1624,7 @@ public sealed class SessionMode : IDisposable
         var controller = new ImageController(view);
         controller.Closed += (s, e) => CloseViewer();
         controller.RawRequested += (s, e) => SwitchViewer(e.Mode);
+        controller.OpenRequested += (s, e) => Guarded("Open", () => OpenAsync(entry.Name, entry.Data));
         // In the text view, the letter of the mode it is in goes back to the
         // picture, as a mode's letter again goes back to the mode before it.
         raw.PreviewKeyPressed += (s, e) =>

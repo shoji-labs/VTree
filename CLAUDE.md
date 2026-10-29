@@ -3251,7 +3251,9 @@ default when a plug-in takes the extension, not an option of its own (user:
 "there should not be Raw option, don't create a new option"). The viewer's
 own lines are always there (user: the hex and ASCII views, "those always
 present"): under the picture its status line (the file, the zoom) and its
-VIEW command line (Alpha, Dump, Hex, Wrap, the zoom keys, Quit); a mode's
+VIEW command line (Alpha, Dump, Hex, Wrap, the zoom keys, Open, Quit;
+`O` is the file window's Open, `Start-Process` on the file: user,
+2026-10-28, "the image viewer needs the &Open command"); a mode's
 letter shows the file in that mode, and in the text view the letter of the
 mode it is in goes back to the picture, as a mode's letter again goes back
 to the mode before it. A video plays in both: a frame a second in the
