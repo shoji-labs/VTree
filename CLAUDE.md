@@ -465,8 +465,8 @@ selection away (Shift+drag still gives it back), so the framework has one:
   surface and copy as blanks: inside a console, Shift+drag uses the
   terminal's own selection.
 - Verified through wmux with typed SGR reports (a plain and a Ctrl drag:
-  "copied 3 lines to the clipboard"); the clipboard itself not, since
-  wmux's conhost does not pass OSC 52.
+  "copied 3 lines to the clipboard"); the clipboard itself by the user in
+  Windows Terminal (wmux's conhost does not pass OSC 52).
 
 ### Commands: `RoutedCommand` and `CommandBinding` (built 2026-10-28)
 
