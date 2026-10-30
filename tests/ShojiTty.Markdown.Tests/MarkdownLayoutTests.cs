@@ -164,6 +164,10 @@ public sealed class MarkdownLayoutTests
     [InlineData("C#")]
     [InlineData("ps1")]
     [InlineData("json")]
+    [InlineData("cpp")]
+    [InlineData("c++")]
+    [InlineData("C++")]
+    [InlineData("hpp")]
     public void A_fence_finds_its_grammar_by_id_alias_or_extension(string name)
     {
         Assert.NotNull(new SyntaxCatalog().ForName(name));
