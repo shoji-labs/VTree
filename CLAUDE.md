@@ -3875,7 +3875,8 @@ viewer (spec §3.8), on any provider and any size.
     `ConvertFrom-Yaml -Ordered -AllDocuments`, each document, a list's
     elements; skipped by `Requires` where it is not installed; it reads
     the whole file), `.csv`,
-    `.tsv` (`Import-Csv`), in a runspace of its own that **pauses once it
+    `.tsv` (`Import-Csv`); `.md` is a document (see "Markdown in the
+    viewer"); each in a runspace of its own that **pauses once it
     has the records asked for** (`Demand`, 1,000 at first), so a file of any
     size is read only as far as it is looked at. The status line counts them
     ("500 records", "… so far (more as you go)", or the parse error after
@@ -4018,6 +4019,60 @@ Markdown and Mermaid come later).
   numbers coloured, `JSON` on the status line. Not yet run on Linux or
   macOS (the native library). Not built: the background pass that
   colours a jumped-to page correctly without scrolling, Kotlin.
+
+## Markdown in the viewer (built 2026-10-29)
+
+User: "the next phase for a mark down viewer" (phase 3 of the plan that
+started with "Syntax colours"; images in Markdown and Mermaid come next).
+
+- **`ShojiTty.Markdown`** (net8.0 + net10.0): **Markdig 1.5.1** (BSD-2)
+  parses CommonMark with pipe and grid tables, task lists, strikethrough,
+  autolinks, GitHub's heading anchors, footnotes and YAML front matter.
+  `MarkdownSource` (an `IDocumentSource`) parses off the UI thread, colouring
+  each code block then (a fence's language, front matter as YAML, raw HTML as
+  HTML, through any `Func<string, ILineColorizer?>`), and lays the document
+  out to a width (`MarkdownLayout`), kept for the last width. The whole file
+  is parsed at once (no paging, unlike the raw viewer).
+- **`ShojiTty.Controls`** has the model, with no parser: `DocumentLine`s of
+  `DocumentRun`s (text, `DocumentRole`, `DocumentEmphasis`, a code run's
+  `SyntaxRole`, a link target), `DocumentHeading`s, `DocumentLayout.LineOf`
+  for a `#anchor`.
+- **The layout:** paragraphs wrapped at words (a word too long is cut);
+  headings bold in the heading colour, `═` under level 1 and `─` under 2;
+  bullets `•` `◦` `-` by depth, numbers from the list's start, `☐`/`☒` in the
+  bullet's place for tasks, the text hanging under its mark; quotes behind
+  `┃`, blank rows too; code behind `│`, cut into the next row when too wide;
+  tables as the grid draws them (`│` between columns, every row underlined,
+  the header bold, columns aligned as the table says, the widest giving way
+  first and cut with `…`); `─` for a rule; footnotes as `[n]`;
+  images as `[image: alt]` for now. Control and format characters become `·`.
+- **`DocumentView` / `DocumentController`** (Controls, `Viewer/`): the
+  viewer's status line (the line, the section the top row is in, a notice)
+  and VIEW line. Keys as the raw viewer's where they mean the same: arrows,
+  PgUp/PgDn, Home/End, Space, the wheel; `F` `/` `S` `\` search the text as
+  shown (`N` `+` next, `-` previous, F2 case; PowerShell's history on the
+  prompt); `G` lists the headings (a `ContextMenu`) and goes to one; Tab and
+  Shift+Tab choose a link, Enter follows it; `T`, `R`, `A W H D` show the
+  raw text, `R` there comes back; `E` edits; `Q`/Esc close.
+- **Links are the terminal's** (OSC 8): web and mail addresses as they are,
+  a relative path as a `file:` link from the document's folder (as the rest
+  of PwrZTree, nothing is opened by PwrZTree itself); a `#heading` link
+  goes there in the view, by click or Tab and Enter.
+- **Module:** `Show = 'Markdown'` in `Viewers.psd1` (`.md`, `.markdown`,
+  `.mdown`, `.mkd`, `.mdx`); its `Records` writes the text
+  (`Get-Content -Raw`), read whole (`RecordReader.Demand(int.MaxValue)`). A
+  fence's grammar is found by `SyntaxCatalog.ForName` (an association's
+  name, a bundled language's id or alias, else an extension: `cs`, `C#`,
+  `ps1`, `sh`); one that fails to load is said once the document is read.
+- **Found with it:** `PromptHistory.Recent` called PSReadLine's
+  `GetHistoryItems`, which throws until PSReadLine has read a line (its
+  `_history` is made then): in a `pwsh -File` session the first search
+  prompt in any viewer ended PwrZTree. It now reads the history only when
+  `_singleton._history` is there.
+- Verified in Windows Terminal: `docs/design/viewer-markdown.png`,
+  `docs/design/viewer-markdown-contents.png` (the headings list).
+- Not built: images in the document (phase 4), Mermaid (phase 5), paging a
+  huge document while it parses, HTML beyond `<br>`.
 
 ## Thumbnails (measured and decided 2026-10-16)
 
@@ -4214,6 +4269,8 @@ so `Set-Location .\app.db\Customers` works and `$PWD` follows the UI there.
 | `tests/ShojiTty.Hosting.Tests/` | The host on a recorded output and typed input. |
 | `src/ShojiTty.Syntax/` | Source colours from TextMate grammars (TextMateSharp, net8.0 + net10.0): `SyntaxCatalog`, `TextMateColorizer`. No PowerShell. |
 | `tests/ShojiTty.Syntax.Tests/` | Real grammars on real lines: C#, PowerShell, MSBuild, Gradle, state across lines. |
+| `src/ShojiTty.Markdown/` | Markdown documents (Markdig, net8.0 + net10.0): `MarkdownSource`, laid out to a width as Controls' `DocumentLayout`. No PowerShell. |
+| `tests/ShojiTty.Markdown.Tests/` | Markdown laid out: headings, wrapping, lists, quotes, tables, coloured fences, links. |
 | `src/PwrZTree/` | The PowerShell module (net10.0, pwsh 7.6+): `PwrZTree.psd1`, provider-backed models (`ProviderTreeSource`), `$PWD` sync (`LocationSync`), later the session mode and cmdlet-running controllers. |
 | `tests/PwrZTree.Tests/` | Module tests against a real engine (`Microsoft.PowerShell.SDK`): FileSystem, PSDrives, Env:, Registry, `$PWD` and `LocationChangedAction`, thread-job operations and the live tree. |
 | `docs/spec/` | The functional spec, in our words. Source of truth for behaviour. |

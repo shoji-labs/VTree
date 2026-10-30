@@ -17,6 +17,9 @@ public enum ViewerShow
 
     /// <summary>Pictures (<see cref="ViewerEntry.Image"/>): one for a still, a stream of them for frames.</summary>
     Image,
+
+    /// <summary>A Markdown document (<see cref="ViewerEntry.Records"/> writes its text), laid out to the window.</summary>
+    Markdown,
 }
 
 /// <summary>One entry of <c>Viewers.psd1</c>: which files it opens, and how.</summary>

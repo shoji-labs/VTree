@@ -209,6 +209,25 @@ public sealed class DataViewerTests : IDisposable
     }
 
     [Theory]
+    [InlineData("README.md")]
+    [InlineData("notes.markdown")]
+    public async Task Markdown_is_a_document_its_text_read_whole_by_its_Records(string fileName)
+    {
+        // user, 2026-10-29: "the next phase for a mark down viewer".
+        const string markdown = "Markdown", title = "Usage", item = "first";
+        var text = $"# {title}\n\n- {item}\n";
+        var file = Write(fileName, text);
+        var viewer = ViewerFor(file)!;
+
+        using var records = RecordReader.Start(viewer.Records!, file.FullName, RecordKind.Document);
+        await records.Reading;
+
+        Assert.Equal((markdown, ViewerShow.Markdown), (viewer.Name, viewer.Show));
+        var read = Assert.Single(Enumerable.Range(0, records.Count).Select(i => records[i].BaseObject));
+        Assert.Equal(text.ReplaceLineEndings(), ((string)read).ReplaceLineEndings());
+    }
+
+    [Theory]
     [InlineData("ci.yaml")]
     [InlineData("compose.yml")]
     public void YAML_is_read_by_powershell_yaml_when_installed(string fileName)

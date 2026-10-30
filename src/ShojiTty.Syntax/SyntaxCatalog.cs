@@ -81,6 +81,31 @@ public sealed class SyntaxCatalog
         return Colorizer(grammar, language is null ? Path.GetFileNameWithoutExtension(grammar) : NameOf(language));
     }
 
+    /// <summary>
+    /// A colorizer for a language as a code block names it (a Markdown
+    /// fence's <c>powershell</c>, <c>C#</c>, <c>ps1</c>, <c>sh</c>): an
+    /// association's name, a bundled language's id or alias, else the
+    /// extension a file of it would have. Null when none takes it.
+    /// </summary>
+    public ILineColorizer? ForName(string name)
+    {
+        ArgumentNullException.ThrowIfNull(name);
+        var wanted = name.Trim();
+        if (wanted.Length == 0 || wanted.IndexOfAny(Path.GetInvalidFileNameChars()) >= 0)
+        {
+            return null;
+        }
+
+        if (_associations.FirstOrDefault(a => a.Name.Equals(wanted, StringComparison.OrdinalIgnoreCase)) is { } association)
+        {
+            return Colorizer(association.Grammar, association.Name);
+        }
+
+        var language = _options.GetAvailableLanguages().FirstOrDefault(l =>
+            l.Id.Equals(wanted, StringComparison.OrdinalIgnoreCase) || l.Aliases?.Any(a => a.Equals(wanted, StringComparison.OrdinalIgnoreCase)) == true);
+        return language is not null ? Colorizer(language.Id, NameOf(language)) : ForFile("code." + wanted);
+    }
+
     private TextMateColorizer? Colorizer(string grammar, string name) =>
         Grammar(grammar) is { } loaded ? new TextMateColorizer(loaded, name) : null;
 

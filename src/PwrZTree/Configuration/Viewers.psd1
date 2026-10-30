@@ -16,6 +16,8 @@
 #               Drive   mounted as a drive (Mount), its items a tree
 #               Image   pictures (Image): the thumbnail at the Info panel's
 #                       foot when the file has the cursor, full screen on V
+#               Markdown  a document laid out to the window (Records writes
+#                       its text), code blocks in their colours
 #   Records     PowerShell writing the records of $Path, streamed
 #   Mount       PowerShell mounting $Path as the drive $Name, writing the drive
 #   Image       PowerShell writing the pictures of $Path at $Width x $Height
@@ -56,6 +58,13 @@
             Requires   = 'ConvertFrom-Yaml'
             Show       = 'Tree'
             Records    = 'Get-Content -Raw -LiteralPath $Path | ConvertFrom-Yaml -Ordered -AllDocuments | ForEach-Object { $_ }'
+        }
+        @{
+            # Headings, lists, tables and links as a document; T shows the text.
+            Name       = 'Markdown'
+            Extensions = '.md', '.markdown', '.mdown', '.mkd', '.mdx'
+            Show       = 'Markdown'
+            Records    = 'Get-Content -Raw -LiteralPath $Path'
         }
         @{
             Name       = 'Csv'

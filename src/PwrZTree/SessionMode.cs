@@ -3,6 +3,7 @@ using System.Globalization;
 using System.Management.Automation;
 using System.Management.Automation.Language;
 using ShojiTty.Hosting;
+using ShojiTty.Markdown;
 using ShojiTty.Pty;
 using ShojiTty.Syntax;
 using ShojiTty.Terminal;
@@ -1752,6 +1753,13 @@ public sealed class SessionMode : IDisposable
         }
 
         raw.CanSwitch = true;
+        if (viewer.Show == ViewerShow.Markdown)
+        {
+            ShowViewer(NewDocument(file!, read), entry, other: raw);
+            await raw.Model.OpenAsync();
+            return;
+        }
+
         var records = RecordReader.Start(read, file!.FullName, viewer.Show == ViewerShow.Grid ? RecordKind.Table : RecordKind.Document);
         if (records.Kind == RecordKind.Table)
         {
@@ -2076,6 +2084,45 @@ public sealed class SessionMode : IDisposable
         });
     }
 
+    // A Markdown document (CLAUDE.md, "Markdown in the viewer"): its text as
+    // the viewer's Records write it (read in a runspace of its own), parsed
+    // off the UI thread with its code blocks coloured, laid out to the window.
+    private DocumentView NewDocument(FileInfo file, string read)
+    {
+        var records = RecordReader.Start(read, file.FullName, RecordKind.Document);
+        records.Demand(int.MaxValue); // a document is read whole: its layout needs all of it
+        _viewed.Add(records);
+        var catalog = Catalog();
+        NativeLibraries.Register(); // the grammars' regular expressions are Oniguruma's
+        string? failed = null;
+        var source = new MarkdownSource(TextOf(records), name =>
+        {
+            try
+            {
+                return catalog.ForName(name);
+            }
+            catch (Exception ex) when (ex is IOException or InvalidOperationException or DllNotFoundException or ArgumentException)
+            {
+                failed ??= $"no source colours for {name} code in {file.Name}: {ex.GetBaseException().Message}"; // said once it is read, the code shown plain
+                return null;
+            }
+        });
+        _ = source.Reading.ContinueWith(_ => _ui.Post(() => { if (failed is { } said) { Say(said); } }), TaskScheduler.Default);
+        var view = new DocumentView(source) { CanSwitch = true, BaseFolder = file.DirectoryName };
+        var controller = new DocumentController(view) { History = () => PromptHistory.Recent(_session), Remember = RememberPrompt };
+        controller.Closed += (s, e) => CloseViewer();
+        controller.SwitchRequested += (s, e) => SwitchViewer();
+        controller.TextRequested += (s, e) => SwitchViewer(TextMode());
+        controller.RawRequested += (s, e) => SwitchViewer(e.Mode);
+        return view;
+
+        static async Task<string> TextOf(RecordReader records)
+        {
+            await records.Reading.ConfigureAwait(false);
+            return string.Join("\n", Enumerable.Range(0, records.Count).Select(i => records[i].BaseObject?.ToString()));
+        }
+    }
+
     private GridView NewGrid(IGridSource source)
     {
         var view = new GridView(source) { CanSwitch = true };
@@ -2094,6 +2141,23 @@ public sealed class SessionMode : IDisposable
     // off the UI thread, the first time its language is shown.
     private async Task<ILineColorizer?> ColorizerForAsync(string name)
     {
+        var catalog = Catalog();
+        try
+        {
+            NativeLibraries.Register(); // the grammars' regular expressions are Oniguruma's
+            return await Task.Run(() => catalog.ForFile(name)); // reading a grammar loads the native library: a failure is said here, not in a frame
+        }
+        catch (Exception ex) when (ex is IOException or InvalidOperationException or DllNotFoundException or ArgumentException)
+        {
+            Say($"no source colours for {name}: {ex.GetBaseException().Message}"); // a grammar that fails is said, the text shown plain
+            return null;
+        }
+    }
+
+    // The languages of Languages.psd1 and the bundled grammars, read again
+    // each time (a file edited meanwhile counts), the grammars kept while it stays the same.
+    private SyntaxCatalog Catalog()
+    {
         _languages ??= new LanguageConfiguration(_session);
         var associations = _languages.Load();
         if (_languages.Problems.Count > 0)
@@ -2108,15 +2172,15 @@ public sealed class SessionMode : IDisposable
             _syntax = syntax;
         }
 
-        try
+        return syntax.Catalog;
+    }
+
+    // A search or go-to line accepted in a viewer: into PowerShell's history (rule 5).
+    private void RememberPrompt(string line)
+    {
+        if (PromptHistory.Add(_session, line) is { } failed)
         {
-            NativeLibraries.Register(); // the grammars' regular expressions are Oniguruma's
-            return await Task.Run(() => syntax.Catalog.ForFile(name)); // reading a grammar loads the native library: a failure is said here, not in a frame
-        }
-        catch (Exception ex) when (ex is IOException or InvalidOperationException or DllNotFoundException or ArgumentException)
-        {
-            Say($"no source colours for {name}: {ex.GetBaseException().Message}"); // a grammar that fails is said, the text shown plain
-            return null;
+            _status = "could not add to the history: " + failed;
         }
     }
 
@@ -2128,13 +2192,7 @@ public sealed class SessionMode : IDisposable
         var controller = new ViewerController(view)
         {
             History = () => PromptHistory.Recent(_session),
-            Remember = line =>
-            {
-                if (PromptHistory.Add(_session, line) is { } failed)
-                {
-                    _status = "could not add to the history: " + failed;
-                }
-            },
+            Remember = RememberPrompt,
         };
         controller.Closed += (s, e) => CloseViewer();
         controller.SwitchRequested += (s, e) => SwitchViewer();
