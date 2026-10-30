@@ -105,6 +105,13 @@ public sealed class TreeController
     /// <summary>Key → command. Arrows are not here: they arrive as navigation (but can be bound here to override).</summary>
     public Dictionary<KeyInput, TreeCommand> Keymap { get; } = DefaultKeymap();
 
+    /// <summary>
+    /// Shift with a letter, or a digit, goes to the next container starting
+    /// with it (<see cref="SpellSearch"/>); false leaves those keys to the
+    /// tree's host (the viewer's tree, whose letters are commands in either case).
+    /// </summary>
+    public bool JumpsByName { get; set; } = true;
+
     /// <summary>Rows per wheel notch.</summary>
     public int WheelRows { get; set; } = 3;
 
@@ -300,6 +307,16 @@ public sealed class TreeController
         if (Keymap.TryGetValue(e.Key, out var command))
         {
             e.Handled = Execute(command);
+        }
+        else if (JumpsByName && SpellSearch.CharacterOf(e.Key) is { } first)
+        {
+            var rows = View.Model.Rows;
+            if (SpellSearch.Next(rows.Count, i => rows[i].Item.Name, View.CursorIndex, first) is >= 0 and var index)
+            {
+                View.MoveTo(rows[index]);
+            }
+
+            e.Handled = true;
         }
     }
 

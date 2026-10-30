@@ -181,7 +181,7 @@ wait 1.5
 
 # Any PowerShell drive: the registry, the environment.
 say L logs any PowerShell drive (Get-PSDrive): here a registry key, as Reg:
-L
+l
 expect Registry
 wait 2
 r
@@ -197,7 +197,7 @@ Enter
 wait 3
 Escape
 say ... and Env:, the environment, as a list
-L
+l
 expect Registry
 wait 1
 e

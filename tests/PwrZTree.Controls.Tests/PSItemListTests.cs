@@ -318,6 +318,38 @@ public class PSItemListTests
         Assert.Equal(555, model.Bytes);
     }
 
+    [Fact]
+    public void Shift_and_a_letter_or_a_digit_go_to_the_next_item_starting_with_it_round_to_the_top_and_tag_nothing()
+    {
+        var first = "build.log";
+        var second = "Backup.zip";
+        var other = "notes.txt";
+        var numbered = "2026.csv";
+        var (model, view, _, screen) = Tagging(Item(first), Item(other), Item(second), Item(numbered));
+        var letter = new KeyInput(KeyCode.Character, 'B');
+        var digit = new KeyInput(KeyCode.Character, '2');
+        var missing = new KeyInput(KeyCode.Character, 'Q');
+
+        var names = model.Entries.Select(e => e.Name).ToList();
+        var startingWithLetter = names.Where(n => n.StartsWith(letter.Character.ToString(), StringComparison.OrdinalIgnoreCase)).ToList();
+        view.MoveTo(names.IndexOf(other)); // the last by name: the letter goes round to the top
+
+        screen.Dispatch(letter);
+        var afterFirst = view.Current?.Name;
+        screen.Dispatch(letter);
+        var afterSecond = view.Current?.Name;
+        screen.Dispatch(digit);
+        var afterDigit = view.Current?.Name;
+        screen.Dispatch(missing);
+
+        Assert.Equal([first, second], startingWithLetter.Order(StringComparer.Ordinal).Reverse()); // both, in either case
+        Assert.Equal(startingWithLetter[0], afterFirst);
+        Assert.Equal(startingWithLetter[1], afterSecond);
+        Assert.Equal(numbered, afterDigit);
+        Assert.Equal(numbered, view.Current?.Name); // nothing starts with the missing letter: it stays
+        Assert.Empty(TaggedNames(model));
+    }
+
     private static (PSItemListModel Model, PSItemListView View, PSItemTags Tags, Screen Screen) Tagging(params PSItemEntry[] entries)
     {
         var (model, view, _, screen) = Make(4, 40, entries);
@@ -336,7 +368,7 @@ public class PSItemListTests
         var (model, view, _, screen) = Tagging(Item("a.txt"), Item("b.txt"), Item("c.txt"));
 
         screen.Dispatch(new KeyInput(KeyCode.Character, 't'));
-        screen.Dispatch(new KeyInput(KeyCode.Character, 'T'));
+        screen.Dispatch(new KeyInput(KeyCode.Character, 't'));
         Assert.Equal(["a.txt", "b.txt"], TaggedNames(model));
         Assert.Equal(2, view.Cursor);
 

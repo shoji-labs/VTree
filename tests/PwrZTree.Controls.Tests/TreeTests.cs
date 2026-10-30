@@ -555,6 +555,29 @@ public class TreeControllerTests
     private static KeyInput Char(char c) => new(KeyCode.Character, c);
 
     [Fact]
+    public async Task Shift_and_a_letter_or_a_digit_go_to_the_next_container_starting_with_it_round_to_the_top()
+    {
+        var (screen, view, _, _) = await Setup();
+        var build = "build";
+        var year = "2024";
+        var archive = "archive";
+        var nothing = 'Q';
+
+        screen.Dispatch(Char(char.ToUpperInvariant(build[0])));
+        var afterLetter = view.Cursor.Item.Name;
+        screen.Dispatch(Char(year[0]));
+        var afterDigit = view.Cursor.Item.Name; // past src and the root, round to the top
+        screen.Dispatch(Char(char.ToUpperInvariant(archive[0])));
+        var afterRound = view.Cursor.Item.Name;
+        screen.Dispatch(Char(nothing));
+
+        Assert.Equal(build, afterLetter);
+        Assert.Equal(year, afterDigit);
+        Assert.Equal(archive, afterRound);
+        Assert.Equal(archive, view.Cursor.Item.Name);
+    }
+
+    [Fact]
     public async Task F6_hides_and_shows_the_children_and_F5_the_grandchildren_without_releasing()
     {
         var (screen, view, _, _) = await Setup();

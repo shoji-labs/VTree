@@ -136,7 +136,7 @@ public sealed class DataTreeController
     public DataTreeController(DataTreeView view)
     {
         View = view ?? throw new ArgumentNullException(nameof(view));
-        Tree = new TreeController(view.Tree);
+        Tree = new TreeController(view.Tree) { JumpsByName = false };
         view.KeyPressed += OnKey;
         view.PreviewNavigate += OnPreviewNavigate;
         view.Navigate += OnNavigate;

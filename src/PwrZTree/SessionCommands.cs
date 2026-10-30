@@ -46,7 +46,7 @@ public static class SessionCommands
     /// <summary>G: every logged container of every logged drive.</summary>
     public static RoutedCommand Global { get; } = new("&Global", "List the items of every logged container of every logged drive");
 
-    /// <summary>x: the drive's console (X is another one).</summary>
+    /// <summary>x: the drive's console (Alt+X another one).</summary>
     public static RoutedCommand Execute { get; } = new("e&Xecute", "eXecute: the drive's console") { EitherCase = false };
 
     // Letters, the tree's or the item list's.
@@ -117,8 +117,8 @@ public static class SessionCommands
 
     // F1's list only: Ctrl and Alt variants, and keys with no room on the menu.
 
-    /// <summary>X: another console on the drive.</summary>
-    public static RoutedCommand AnotherConsole { get; } = new("Another console", "Another console on the drive", new KeyInput(KeyCode.Character, 'X'));
+    /// <summary>Alt+X: another console on the drive (X is the spell search's, in the tree and the item list).</summary>
+    public static RoutedCommand AnotherConsole { get; } = new("Another console", "Another console on the drive", Alt('x'));
 
     /// <summary>Shift+F3: one level again.</summary>
     public static RoutedCommand RefreshOneLevel { get; } = new("Refresh one level", "Read one level again", Key(KeyCode.F3, KeyModifiers.Shift));

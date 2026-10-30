@@ -565,6 +565,16 @@ public sealed class PSItemListController
             action(View);
             e.Handled = true;
         }
+        else if (SpellSearch.CharacterOf(e.Key) is { } first)
+        {
+            var entries = View.Model.Entries;
+            if (SpellSearch.Next(entries.Count, i => entries[i].Name, View.Cursor, first) is >= 0 and var index)
+            {
+                View.MoveTo(index);
+            }
+
+            e.Handled = true;
+        }
     }
 
     private void OnNavigate(object? sender, NavigateEventArgs e)

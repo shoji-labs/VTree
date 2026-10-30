@@ -2519,13 +2519,15 @@ public sealed class SessionMode : IDisposable
     // F1: the keys of the window in focus: moving (its controller's own keys),
     // then every command within reach, from its bindings, so the list is
     // always what works here.
+    private const string SpellKeys = "Shift+letter, 0-9";
+
     private void ShowHelp()
     {
         (string Key, string What)[] moving = _expanded
-            ? [("Arrows, PgUp/PgDn, Home/End", "Move"), ("Enter / Esc", "Back to the tree")]
+            ? [("Arrows, PgUp/PgDn, Home/End", "Move"), (SpellKeys, "The next item starting with it"), ("Enter / Esc", "Back to the tree")]
             :
             [
-                ("Arrows, PgUp/PgDn, Home/End", "Move"), ("Tab / Shift+Tab", "Next, previous sibling"),
+                ("Arrows, PgUp/PgDn, Home/End", "Move"), (SpellKeys, "The next container starting with it"), ("Tab / Shift+Tab", "Next, previous sibling"),
                 ("+ / * / -", "Log, log the branch, release"), ("Enter", "The container's items"),
                 ("F5 / F6", "Hide, show the grandchildren / children"), ("Shift+F10", "The node's menu"), ("Esc", "Quit"),
             ];

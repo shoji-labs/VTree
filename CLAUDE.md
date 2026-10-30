@@ -449,8 +449,16 @@ User: "build the RoutedCommand concept, key binding are automatic using
 &Rename, but optionally we can add more at construction". As WPF's:
 - **`RoutedCommand`** (Widgets, `Commands/`) is a label, a description and
   keys, nothing of what it does. `&Rename` runs on `r` and `R`
-  (`EitherCase = false`: only `x`, so `X` can be another command); more keys
-  are given at construction (`Ctrl+R`, `Del`). A `{F1} Help` label goes on
+  (`EitherCase = false`: only `x`); more keys
+  are given at construction (`Ctrl+R`, `Del`). **In the tree and the item
+  list the upper case never reaches a command** (user, 2026-10-30, a bug:
+  "Shift+<Letter> should move the focus to the next item that starts with
+  that letter", ZTW's spell search, spec 01 §1.3.4): their controllers take
+  Shift with a letter, and the digits, first (`SpellSearch`: the next name
+  starting with it, round to the top, in either case), so a command's
+  letter runs on its lower case there; the viewer's tree keeps its letters
+  in either case (`TreeController.JumpsByName = false`). Play files type
+  commands in lower case. A `{F1} Help` label goes on
   the menu's key line; a label with neither mark is F1's list only (Ctrl and
   Alt variants). `Last` keeps Quit at the end.
 - **`CommandBinding(command, execute, canExecute)`** on
@@ -1350,7 +1358,8 @@ all of them share the same space?", then chose a console per drive.
   a `ConsoleSpace`, and its window once `x` opened it), like terminal tabs:
   a build on `C:` and a command on `HKCU:` run side by side, each with its
   own variables and location. `$Tagged` is one set for all of them.
-- `x`: the drive's console last used (a new one the first time). `X`:
+- `x`: the drive's console last used (a new one the first time). Alt+X
+  (was `X`, now the spell search's):
   another console on the same drive (`eXecute C: 2`). `E`: a console of
   the drive with nothing running, else a new one, so an edit never waits
   behind a build.
