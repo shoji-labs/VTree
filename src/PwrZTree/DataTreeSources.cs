@@ -243,7 +243,9 @@ public sealed class RecordTreeSource(RecordReader records, string fileName) : IP
         var shown = _shown;
         await Records.WaitForAsync(shown, cancellationToken).ConfigureAwait(false);
         var count = Records.Count;
-        if (Records.IsComplete && count == 1 && DataValues.Members(Records[0]) is { } members)
+        // A file of one object is that object; one XML element keeps its name
+        // (a project of one PropertyGroup shows the group, not only its properties).
+        if (Records.IsComplete && count == 1 && Records[0].BaseObject is not XmlElement && DataValues.Members(Records[0]) is { } members)
         {
             return members.Select((m, i) => DataValues.Item(m.Name, $"{RootPath}/{i}", m.Value)).ToList();
         }

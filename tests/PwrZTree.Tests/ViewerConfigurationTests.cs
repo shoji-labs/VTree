@@ -41,7 +41,7 @@ public sealed class ViewerConfigurationTests : IDisposable
     {
         var viewers = new ViewerConfiguration(_engine.Session).Load();
 
-        string[] shipped = [Json, "Xml", Csv, "Tsv", Sqlite, Image, Svg, Video];
+        string[] shipped = [Json, "Xml", "MSBuild", Csv, "Tsv", Sqlite, Image, Svg, Video];
         Assert.Equal(shipped, viewers.Select(v => v.Name));
         Assert.All(viewers, v => Assert.Equal(ModuleLevel, v.Level));
         var sqlite = viewers.Single(v => v.Name == Sqlite);
@@ -86,7 +86,7 @@ public sealed class ViewerConfigurationTests : IDisposable
         Assert.Equal(userFile, csv.Path);
         Assert.DoesNotContain(viewers, v => v.Name == Sqlite);
         Assert.Equal(Mine, viewers[^1].Name);                                  // a new name comes last
-        var csvPlace = 2;
+        var csvPlace = 3;
         Assert.Equal(csv, viewers[csvPlace]);                                  // a replaced one keeps its place
     }
 

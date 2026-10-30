@@ -23,7 +23,7 @@ public enum ViewerShow
 /// <param name="Name">Identity across levels: a later level's entry of the same name replaces it.</param>
 public sealed record ViewerEntry(string Name)
 {
-    /// <summary>The extensions it opens (with their dot); empty: any file.</summary>
+    /// <summary>The extensions it opens (with their dot), wildcards allowed (<c>.*proj</c>); empty: any file.</summary>
     public IReadOnlyList<string> Extensions { get; init; } = [];
 
     /// <summary>Commands that must exist (they may autoload), else the entry is skipped.</summary>
@@ -64,7 +64,9 @@ public sealed record ViewerEntry(string Name)
 
     /// <summary>Whether it opens files with this extension (before <see cref="Requires"/> and <see cref="Test"/>).</summary>
     public bool Takes(string extension) =>
-        Extensions.Count == 0 || Extensions.Contains(extension, StringComparer.OrdinalIgnoreCase);
+        Extensions.Count == 0 || Extensions.Any(e => WildcardPattern.ContainsWildcardCharacters(e)
+            ? new WildcardPattern(e, WildcardOptions.IgnoreCase).IsMatch(extension)
+            : string.Equals(e, extension, StringComparison.OrdinalIgnoreCase));
 }
 
 /// <summary>

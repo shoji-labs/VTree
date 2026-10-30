@@ -36,7 +36,7 @@ public sealed class DataViewerTests : IDisposable
 
     // The shipped configuration's viewer for a file's extension, or null.
     private ViewerEntry? ViewerFor(FileInfo file) =>
-        _viewers.FirstOrDefault(v => v.Extensions.Contains(file.Extension, StringComparer.OrdinalIgnoreCase));
+        _viewers.FirstOrDefault(v => v.Extensions.Count > 0 && v.Takes(file.Extension));
 
     private RecordReader Reader(FileInfo file)
     {
@@ -175,6 +175,23 @@ public sealed class DataViewerTests : IDisposable
         Assert.Equal(blue, grid.Cell(secondRow, colourIndex));
         Assert.Equal(string.Empty, grid.Cell(rows, colourIndex)); // past the end: nothing
         Assert.Null(ViewerFor(Write("a.txt", "text"))); // text has no viewer of its own: the raw one
+    }
+
+    [Theory]
+    [InlineData("Viewer.csproj")]
+    [InlineData("Native.vcxproj")]
+    [InlineData("Build.proj")]
+    [InlineData("Directory.Build.props")]
+    [InlineData("Directory.Build.targets")]
+    public async Task MSBuild_files_are_xml_and_open_as_a_tree_of_their_elements(string fileName)
+    {
+        // user, 2026-10-29: "*.*proj, *.targets, *.props are all msbuild files, but also xml files".
+        const string msbuild = "MSBuild", group = "PropertyGroup", property = "TargetFramework", framework = "net10.0";
+        var file = Write(fileName, $"<Project><{group}><{property}>{framework}</{property}></{group}></Project>");
+
+        Assert.Equal(msbuild, ViewerFor(file)?.Name);
+        var model = await TreeAsync(file);
+        Assert.Contains(model.Root.Children, c => c.Item.Name.StartsWith(group, StringComparison.Ordinal));
     }
 
     [Fact]

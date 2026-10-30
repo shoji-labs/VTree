@@ -3867,7 +3867,10 @@ viewer (spec §3.8), on any provider and any size.
   the text, use underline". The first version (2026-10-24) showed records
   as `Out-String` text (PowerShell's table or list format); it is gone.
   - **Records are objects** (`RecordReader`): `.json`, `.jsonl`, `.ndjson`,
-    `.geojson` (`Convert-FromJson`), `.xml` (`Convert-FromXml`), `.csv`,
+    `.geojson` (`Convert-FromJson`), `.xml` and MSBuild's `.*proj`,
+    `.props`, `.targets` (`Convert-FromXml`; user, 2026-10-29: "msbuild
+    files, but also xml files"; an entry's `Extensions` take wildcards,
+    `ViewerEntry.Takes`), `.csv`,
     `.tsv` (`Import-Csv`), in a runspace of its own that **pauses once it
     has the records asked for** (`Demand`, 1,000 at first), so a file of any
     size is read only as far as it is looked at. The status line counts them
@@ -3882,7 +3885,8 @@ viewer (spec §3.8), on any provider and any size.
     writes them (strings quoted, controls escaped), containers by their first
     members (`{ Id: 1, Name: "Ada", Tags: [2] }`). Values are leaves
     (`TreeItem.IsLeaf`: no marker, never read). A file of one object shows
-    its members under the file; XML records are named by their element
+    its members under the file, but one XML element keeps its node (a
+    project of one `PropertyGroup` shows the group); XML records are named by their element
     (`book[0]`). Right expands then goes in, Left collapses then goes out;
     the status line has the place as PowerShell reaches it (`[0].Tags[1]`).
   - **Paging:** a container with more children than shown ends in a `…`

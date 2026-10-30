@@ -4,7 +4,8 @@
 # entry (by Name; Remove = $true takes one away).
 #
 # An entry is tried in order, and the first that matches opens the file:
-#   Extensions  the file's extension is one of these (none: any file)
+#   Extensions  the file's extension is one of these, wildcards allowed
+#               ('.*proj'; none: any file)
 #   Requires    commands that must exist (they may autoload); else skipped
 #   Test        PowerShell run with $Path: true when the file is this kind
 #   Module      the plug-in: a module imported before the entry's PowerShell
@@ -33,6 +34,14 @@
         @{
             Name       = 'Xml'
             Extensions = '.xml'
+            Show       = 'Tree'
+            Records    = 'Convert-FromXml -LiteralPath $Path'
+        }
+        @{
+            # MSBuild's projects (.csproj, .vcxproj, .proj...), props and
+            # targets are XML: their elements as a tree, the coloured text on T.
+            Name       = 'MSBuild'
+            Extensions = '.*proj', '.props', '.targets'
             Show       = 'Tree'
             Records    = 'Convert-FromXml -LiteralPath $Path'
         }
