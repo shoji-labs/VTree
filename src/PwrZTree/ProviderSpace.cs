@@ -84,22 +84,34 @@ public sealed class ProviderSpace : IDisposable
     /// errors written with <c>-ErrorAction Stop</c> fault the task; cancelling
     /// stops the pipeline.
     /// </summary>
-    public async Task<IReadOnlyList<PSObject>> InvokeAsync(
+    public Task<IReadOnlyList<PSObject>> InvokeAsync(
         string script,
         IDictionary<string, object?>? parameters,
         DriveSpec? drive,
+        CancellationToken cancellationToken) =>
+        InvokeOnDrivesAsync(script, parameters, drive is null ? [] : [drive], cancellationToken);
+
+    /// <summary>As the other <c>InvokeAsync</c>, after making sure every one of <paramref name="drives"/> exists.</summary>
+    public async Task<IReadOnlyList<PSObject>> InvokeOnDrivesAsync(
+        string script,
+        IDictionary<string, object?>? parameters,
+        IReadOnlyList<DriveSpec> drives,
         CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(script);
+        ArgumentNullException.ThrowIfNull(drives);
         ObjectDisposedException.ThrowIf(_disposed, this);
         await _turn.WaitAsync(cancellationToken).ConfigureAwait(false);
         var lane = Take();
         try
         {
-            if (drive is not null && !(lane.Mirrored.TryGetValue(drive.Name, out var known) && known == drive))
+            foreach (var drive in drives)
             {
-                await RunAsync(lane, MirrorScript, drive.Parameters(), cancellationToken).ConfigureAwait(false);
-                lane.Mirrored[drive.Name] = drive;
+                if (!(lane.Mirrored.TryGetValue(drive.Name, out var known) && known == drive))
+                {
+                    await RunAsync(lane, MirrorScript, drive.Parameters(), cancellationToken).ConfigureAwait(false);
+                    lane.Mirrored[drive.Name] = drive;
+                }
             }
 
             return await RunAsync(lane, script, parameters, cancellationToken).ConfigureAwait(false);

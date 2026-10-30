@@ -345,44 +345,56 @@ public sealed class Operations
             throw new ArgumentException("No items to act on.", nameof(operation));
         }
 
-        // On the user's thread: what the job needs from the user's session.
+        // On the user's thread: what the job needs from the user's session (no reading: drives are names and roots).
         var destination = operation.Destination;
         var drives = paths.Append(destination).OfType<string>()
             .Select(p => DriveSpec.Of(_session, p)).OfType<DriveSpec>()
             .DistinctBy(d => d.Name, StringComparer.OrdinalIgnoreCase)
             .ToList();
-        // Busy from the start, refreshed at the end: where it writes, and where it takes from.
-        var busy = operation.TouchesSources ? ParentsOf(paths) : [];
-        if (destination is not null && ContainerOf(destination) is { } target)
-        {
-            busy.Add(target);
-        }
 
+        // Busy from the start, refreshed at the end: where it writes, and where
+        // it takes from. Finding them reads the items: in the pool, never here.
         // No ConfigureAwait(false): registering needs the user's thread again.
+        var busy = await BusyAsync(paths, destination, operation.TouchesSources, drives, cancellationToken);
         var job = await _jobs.StartAsync(operation.JobLabel, operation.Script, operation.JobArguments, drives, cancellationToken);
         ThreadJobs.Register(_session, job);
         _live?.Follow(job, busy);
         return job;
     }
 
-    // The destination itself when it is an existing container, else the container it will be created in.
-    private string? ContainerOf(string destination)
-    {
-        var path = _session.InvokeProvider.Item.Exists(destination, force: true, literalPath: true)
-            ? destination
-            : _session.Path.ParseParent(destination, string.Empty);
-        return path.Length == 0
-            ? null
-            : _session.InvokeProvider.Item.Get([path], force: true, literalPath: true)
-                .Where(item => item.Properties["PSIsContainer"]?.Value is true)
-                .Select(item => item.Properties["PSPath"]?.Value as string)
-                .FirstOrDefault();
-    }
+    // The containers a job changes, as PSPaths: the items' own containers
+    // (when it takes from them), and the destination itself when it is an
+    // existing container, else the container it will be made in.
+    private const string BusyScript = """
+        param([string[]] $Path, [string] $Destination, [bool] $Sources)
+        if ($Sources) {
+            foreach ($p in $Path) { (Get-Item -LiteralPath $p -Force -ErrorAction Ignore).PSParentPath }
+        }
+        if ($Destination) {
+            $target = if (Test-Path -LiteralPath $Destination) { $Destination } else { Split-Path -Path $Destination -Parent }
+            if ($target) {
+                $item = Get-Item -LiteralPath $target -Force -ErrorAction Ignore
+                if ($item.PSIsContainer) { $item.PSPath }
+            }
+        }
+        """;
 
-    private List<string> ParentsOf(IEnumerable<string> paths) =>
-        paths.SelectMany(p => _session.InvokeProvider.Item.Get([p], force: true, literalPath: true))
-            .Select(item => item.Properties["PSParentPath"]?.Value as string)
-            .OfType<string>()
-            .Distinct(LiveTree.PathComparer)
-            .ToList();
+    private async Task<List<string>> BusyAsync(IReadOnlyList<string> paths, string? destination, bool sources, IReadOnlyList<DriveSpec> drives, CancellationToken cancellationToken)
+    {
+        var found = await _jobs.Space.InvokeOnDrivesAsync(
+            BusyScript,
+            new Dictionary<string, object?> { ["Path"] = paths.ToArray(), ["Destination"] = destination, ["Sources"] = sources },
+            drives,
+            cancellationToken);
+        var busy = new List<string>();
+        foreach (var container in found)
+        {
+            if (container?.BaseObject is string path && path.Length > 0 && !busy.Contains(path, LiveTree.PathComparer))
+            {
+                busy.Add(path);
+            }
+        }
+
+        return busy;
+    }
 }

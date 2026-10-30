@@ -1389,27 +1389,55 @@ file needs to download. Our ring thing is our friend."
   configuration (the user's level is under Documents, on OneDrive).
 - Only what `Get-ChildItem` already filled in may be read on the UI thread
   (the entry's name, length, dates, attributes, as the list shows them).
-- **Audit, 2026-10-30.** Moved off the UI thread:
+- **Audit, 2026-10-30; everything it found is moved** (user: "move all of
+  them, and use a small pool for reads"):
   - the Info panel's item and free space (`InfoSections`: a profile space,
     the ring on the item's line, only the latest item waiting);
-  - choosing a viewer (`ViewerForAsync`), for the preview and for V;
-  - opening a file for the viewer;
-  - L's free space per drive.
+  - choosing a viewer (`ViewerForAsync`, for the preview and V) and the
+    language associations (`CatalogAsync`), in the viewer space;
+  - opening a file for the viewer; L's free space per drive ("…" until read);
+  - the prompts' history (`ZtwHistoryStore`: loaded when the prompt opens,
+    Up finds it once read; changed in memory, written by one writer in
+    order; seeding from ZTreeWin's file through the pool). F4 in the history
+    window shows the lists as loaded when the prompt opened;
+  - `Theme.psd1`, `Settings.psd1` and `Menu.psd1` in a configuration space
+    (`ConfigSpace`: `$PROFILE` set, no profile loaded, so it opens at
+    once). **The first frames have the built-in theme** until the files
+    are read;
+  - what a job changes (`Operations.BusyAsync`, in the pool, every drive
+    it touches mirrored: `ProviderSpace.InvokeOnDrivesAsync`); Graft's
+    destination (`GraftCheck.DestinationAsync`);
+  - Delete's and Prune's link checks, and Alt+A's (`ItemLinks`);
+  - Tab at a prompt (`TypedPath.CompleteAsync`, in the profile space at
+    the user's `$PWD`, its drive mirrored; `PromptBar.Complete` is a task,
+    a ring turns on the keys row, an answer for a changed line is dropped);
+  - a logged drive's root object (`ProviderTreeSource.UnreadItemFor`, then
+    `ReadDataAsync` and `TreeModel.Describe`);
+  - the clipboard command (`FileClipboard.PutAsync` on a pool thread).
+- **What stays on the UI thread, and why:**
+  - `LocationSync`'s `SetLocation`: it is the user's runspace, which only
+    its pipeline thread may touch (rule 4); it reads only the folder's own
+    metadata;
+  - Mount (V on a database) makes a drive in the user's session, and the
+    provider opens the file there: the file is read off the UI thread
+    first (`ItemContent.WarmAsync`; a OneDrive placeholder downloads then),
+    so the mount touches only a local file.
 
-  Still on it, to move:
-  - `ZtwHistory` (reading and writing the prompts' history file);
-  - `Viewers`/`Languages`/`Theme`/`Menu`/`Settings` `.psd1` loads (V's
-    language, Alt+F6, F9, start);
-  - `Operations`' `ContainerOf`/`ParentsOf` (`Get-Item` when a job starts),
-    `GraftCheck` and Graft's `Exists`;
-  - Delete's and Prune's `LinkTarget` checks;
-  - `TypedPath.Complete` (Tab at a prompt: `TabExpansion2` lists folders);
-  - `ProviderTreeSource.ItemFor` when a drive is logged;
-  - Mount (V on a database);
-  - `FileClipboard`'s search of `PATH`.
-- `LocationSync`'s `SetLocation` stays on the UI thread: it is the user's
-  runspace, which only its pipeline thread may touch (rule 4). It reads only
-  the folder's own metadata.
+### Threads (2026-10-30)
+
+User: "are we using a thread pool? if so, how big is it?" At rest about
+eight threads:
+- the UI thread (pwsh's pipeline thread) and the input thread (two with the
+  Windows console takeover);
+- **the read pool** (`ProviderSpace`, `DefaultSize` 4): every tree and item
+  list read, viewer content, operations' look-ups; a runspace (lane) each,
+  on its own thread, opened when a read finds none free, each with its own
+  mirrored drives;
+- profile spaces (the user's profiles loaded): folder prompts, the Info
+  panel, viewer choice and Tab completion; and the configuration space;
+- one per eXecute console, and per open viewer (records or pictures);
+- operations are PowerShell thread jobs (ThreadJob's own process-wide
+  throttle; PwrZTree sets none); short tasks use .NET's thread pool.
 
 ### One console per drive (decided 2026-10-17)
 

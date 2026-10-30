@@ -55,7 +55,7 @@ public sealed class SessionMode : IDisposable
     private readonly ProviderSpace _space = new();
     private readonly ProviderTreeSource _source;
     private readonly InfoSections _sections;
-    private readonly ThemeConfiguration _themeConfiguration;
+    private ConsoleSpace? _configSpace; // where configuration files are read (themes, settings, the menu), off the UI thread
     private IReadOnlyList<Theme> _themes = [];
     private readonly PSItemListModel _itemList;
     private readonly PSItemListView _itemView;
@@ -92,7 +92,6 @@ public sealed class SessionMode : IDisposable
     private Action? _endEdit; // ends an edit made in the viewer's place (its own console, or its program)
     private bool _lineNumbers; // the text viewer shows line numbers (L), kept for the next file
     private bool _syntaxColors = true; // the text viewer colours source code (U), kept for the next file
-    private LanguageConfiguration? _languages; // which language colours which file: Languages.psd1 at every level
     private (string Key, SyntaxCatalog Catalog)? _syntax; // the grammars, for the associations they were made with
     private DriveConsole? _current; // the console whose prompt is open, or was last
     private volatile bool _reading; // a console's prompt is reading (PSReadLine owns the cursor)
@@ -215,7 +214,6 @@ public sealed class SessionMode : IDisposable
             LeafTotalsOf = path => _source.TotalsOf(path), // ZTW's statistics, as the tree counted them
             TaggedTotals = TaggedTotals,
         };
-        _themeConfiguration = new ThemeConfiguration(session);
 
         // The file window: the cursor folder's items, read through the provider.
         _itemSource = new ProviderPSItemSource(session, _space);
@@ -269,7 +267,7 @@ public sealed class SessionMode : IDisposable
         _screen.Navigate += OnNavigate;
         _screen.SelectionCopied += SayCopied;
         BindCommands();
-        LoadTheme();
+        _ui.Post(LoadThemeSoon); // read off the UI thread once it runs; the first frames have the built-in theme
         _threadJobs = new ThreadJobs(_space);
         _indicator = new OperationIndicator(_term);
 
@@ -366,6 +364,7 @@ public sealed class SessionMode : IDisposable
         _prompts.Dispose();
         _sections.Dispose();
         _viewerSpace?.Dispose();
+        _configSpace?.Dispose();
         DisposeViewed();
         foreach (var drive in _drives)
         {
@@ -855,7 +854,8 @@ public sealed class SessionMode : IDisposable
             return known;
         }
 
-        var model = new TreeModel(_source, _source.ItemFor(rootPath));
+        var model = new TreeModel(_source, _source.UnreadItemFor(rootPath)); // its object is read off the UI thread
+        _ui.Post(new RootRead(this, model).Start); // posted: Log may run before the UI does
         var treeView = new TreeView(model) { Decorations = _prompts.DecorationFor, Links = node => ItemInfo.LinkFor(node.Item.Data) };
         var controller = new TreeController(treeView);
         controller.Keymap.Remove(new KeyInput(KeyCode.Character, ' ')); // Space tags here, not ZTW's Down
@@ -1761,6 +1761,15 @@ public sealed class SessionMode : IDisposable
             return;
         }
 
+        // Mounting makes a drive in the user's session, which only this thread
+        // may touch, and the provider opens the file there: it is read off the
+        // UI thread first (a OneDrive placeholder is downloaded then), so the
+        // mount itself only touches a local file.
+        if (viewer?.Show == ViewerShow.Drive)
+        {
+            await Reading($"opening {entry.Name}", ItemContent.WarmAsync(file!.FullName));
+        }
+
         if (viewer?.Show == ViewerShow.Drive && Mount(file!, viewer) is { } drive)
         {
             var database = NewDataTree(new ItemTreeSource(_session, _space), ItemTreeSource.RootFor(DriveRoot(drive), file!.Name), status: null);
@@ -1781,7 +1790,7 @@ public sealed class SessionMode : IDisposable
         raw.CanSwitch = true;
         if (viewer.Show == ViewerShow.Markdown)
         {
-            ShowViewer(NewDocument(file!, read), entry, other: raw);
+            ShowViewer(NewDocument(file!, read, await CatalogAsync()), entry, other: raw);
             await raw.Model.OpenAsync();
             return;
         }
@@ -2134,12 +2143,11 @@ public sealed class SessionMode : IDisposable
     // A Markdown document (CLAUDE.md, "Markdown in the viewer"): its text as
     // the viewer's Records write it (read in a runspace of its own), parsed
     // off the UI thread with its code blocks coloured, laid out to the window.
-    private DocumentView NewDocument(FileInfo file, string read)
+    private DocumentView NewDocument(FileInfo file, string read, SyntaxCatalog catalog)
     {
         var records = RecordReader.Start(read, file.FullName, RecordKind.Document);
         records.Demand(int.MaxValue); // a document is read whole: its layout needs all of it
         _viewed.Add(records);
-        var catalog = Catalog();
         NativeLibraries.Register(); // the grammars' regular expressions are Oniguruma's
         string? failed = null;
         var source = new MarkdownSource(TextOf(records), name =>
@@ -2188,7 +2196,7 @@ public sealed class SessionMode : IDisposable
     // off the UI thread, the first time its language is shown.
     private async Task<ILineColorizer?> ColorizerForAsync(string name)
     {
-        var catalog = Catalog();
+        var catalog = await CatalogAsync();
         try
         {
             NativeLibraries.Register(); // the grammars' regular expressions are Oniguruma's
@@ -2202,16 +2210,20 @@ public sealed class SessionMode : IDisposable
     }
 
     // The languages of Languages.psd1 and the bundled grammars, read again
-    // each time (a file edited meanwhile counts), the grammars kept while it stays the same.
-    private SyntaxCatalog Catalog()
+    // each time (a file edited meanwhile counts), the grammars kept while it
+    // stays the same. The files are read off the UI thread, in the space
+    // viewers are chosen in.
+    private async Task<SyntaxCatalog> CatalogAsync()
     {
-        _languages ??= new LanguageConfiguration(_session);
-        var associations = _languages.Load();
-        if (_languages.Problems.Count > 0)
+        _viewerSpace ??= StartProfileSpace();
+        var load = new LanguageLoad();
+        await _viewerSpace.InvokeAsync(load.Read);
+        if (load.Problems.Count > 0)
         {
-            Say("Languages.psd1: " + string.Join(" · ", _languages.Problems));
+            Say("Languages.psd1: " + string.Join(" · ", load.Problems));
         }
 
+        var associations = load.Associations;
         var key = string.Join("\n", associations.Select(a => $"{a.Name}|{a.Grammar}|{string.Join(',', a.Extensions)}|{string.Join(',', a.FileNames ?? [])}"));
         if (_syntax is not { } syntax || syntax.Key != key)
         {
@@ -2220,6 +2232,21 @@ public sealed class SessionMode : IDisposable
         }
 
         return syntax.Catalog;
+    }
+
+    // Languages.psd1 at every level, read on a space's thread.
+    private sealed class LanguageLoad
+    {
+        public IReadOnlyList<SyntaxAssociation> Associations { get; private set; } = [];
+
+        public IReadOnlyList<string> Problems { get; private set; } = [];
+
+        public void Read(SessionState space)
+        {
+            var languages = new LanguageConfiguration(space);
+            Associations = languages.Load();
+            Problems = [.. languages.Problems];
+        }
     }
 
     // A search or go-to line accepted in a viewer: into PowerShell's history (rule 5).
@@ -2632,17 +2659,86 @@ public sealed class SessionMode : IDisposable
     }
 
     // The themes of every configuration level, and the one $PwrZTreeTheme names
-    // (else XTreeGold), with $PwrZTreeWindowStyle's title bars if it asks.
-    private void LoadTheme()
+    // (else the one kept, else XTreeGold), with $PwrZTreeWindowStyle's title
+    // bars if it asks. The variables are the user's, read here; the files
+    // are read off the UI thread (until then the screen keeps its theme).
+    private void LoadThemeSoon() => Guarded("Theme", LoadThemeAsync);
+
+    private async Task LoadThemeAsync()
     {
-        var problems = new List<string>();
-        _themes = _themeConfiguration.Load();
-        problems.AddRange(_themeConfiguration.Problems);
-        SetTheme(_themeConfiguration.WithWindowStyle(_themeConfiguration.Chosen(_themes, problems), problems));
-        if (problems.Count > 0)
+        var read = new ThemeRead(ThemeConfiguration.UserVariablesOf(_session));
+        await ConfigSpace().InvokeAsync(read.Read);
+        _themes = read.Themes;
+        SetTheme(read.Chosen);
+        if (read.Problems.Count > 0)
         {
-            Say("Theme.psd1: " + string.Join(" · ", problems));
+            Say("Theme.psd1: " + string.Join(" · ", read.Problems));
         }
+    }
+
+    // A space for reading configuration files (every level: $PROFILE is set
+    // there), without the user's profile, so it opens at once.
+    private ConsoleSpace ConfigSpace() => _configSpace ??= ConsoleSpace.Start(_session, tags: null, loadProfile: false);
+
+    // Theme.psd1 at every level and the kept choice, read on a space's thread.
+    private sealed class ThemeRead((string? Theme, string? WindowStyle) variables)
+    {
+        public IReadOnlyList<Theme> Themes { get; private set; } = [Theme.Ansi];
+
+        public Theme Chosen { get; private set; } = Theme.Ansi;
+
+        public List<string> Problems { get; } = [];
+
+        public void Read(SessionState space)
+        {
+            var configuration = new ThemeConfiguration(space) { UserVariables = variables };
+            Themes = configuration.Load();
+            Problems.AddRange(configuration.Problems);
+            Chosen = configuration.WithWindowStyle(configuration.Chosen(Themes, Problems), Problems);
+        }
+    }
+
+    // Menu.psd1 at every level, read on a space's thread.
+    private sealed class MenuRead
+    {
+        public IReadOnlyList<ApplicationMenuItem> Items { get; private set; } = [];
+
+        public List<string> Problems { get; } = [];
+
+        public void Read(SessionState space) => Items = ApplicationMenu.Load(space, Problems);
+    }
+
+    // A choice kept: in the user's session ($PwrZTreeTheme...), here, and in
+    // their Settings.psd1, written off the UI thread; the status line says where.
+    private async Task KeepAsync(string chosen, string variable, string setting, string value)
+    {
+        _session.PSVariable.Set("global:" + variable, value); // the user's, not a script's scope
+        var keep = new SettingWrite(setting, value);
+        await ConfigSpace().InvokeAsync(keep.Write);
+        _status = keep.Said(chosen);
+    }
+
+    private sealed class SettingWrite(string setting, string value)
+    {
+        private string? _path;
+        private string? _error;
+
+        public void Write(SessionState space)
+        {
+            try
+            {
+                _path = UserSettings.Set(space, setting, value);
+            }
+            catch (RuntimeException ex)
+            {
+                _error = ex.Message;
+            }
+        }
+
+        public string Said(string chosen) =>
+            _error is not null ? $"{chosen}, for this session: it could not be kept ({_error})"
+            : _path is not null ? $"{chosen}, kept in {_path}"
+            : $"{chosen}, for this session (no profile folder to keep it in)";
     }
 
     private void SetTheme(Theme theme)
@@ -2654,9 +2750,11 @@ public sealed class SessionMode : IDisposable
 
     // Alt+F6 (ZTW's colour toggle): the themes, each shown as the cursor
     // reaches it; Enter keeps it, Esc goes back. Then the windows' title bars.
-    private void ShowThemes()
+    private void ShowThemes() => Guarded("Theme", ShowThemesAsync);
+
+    private async Task ShowThemesAsync()
     {
-        LoadTheme(); // a Theme.psd1 edited meanwhile counts
+        await Reading("reading the themes", LoadThemeAsync()); // a Theme.psd1 edited meanwhile counts
         var original = _screen.Theme;
         var keep = original;
         var items = new List<MenuItem>();
@@ -2666,7 +2764,7 @@ public sealed class SessionMode : IDisposable
             items.Add(new MenuItem(theme.Name, () =>
             {
                 keep = themed;
-                _status = Kept($"theme: {theme.Name}", () => _themeConfiguration.Remember(theme));
+                Guarded("Theme", () => KeepAsync($"theme: {theme.Name}", ThemeConfiguration.Variable, ThemeConfiguration.ThemeSetting, theme.Name));
             }) { Detail = theme.Description });
         }
 
@@ -2676,7 +2774,7 @@ public sealed class SessionMode : IDisposable
             items.Add(new MenuItem(chrome == WindowChrome.MacOS ? "macOS windows" : "Windows windows", () =>
             {
                 keep = original with { Chrome = chrome };
-                _status = Kept($"windows: {chrome} style", () => _themeConfiguration.Remember(chrome));
+                Guarded("Theme", () => KeepAsync($"windows: {chrome} style", ThemeConfiguration.WindowStyleVariable, ThemeConfiguration.WindowStyleSetting, chrome.ToString()));
             }) { Detail = chrome == WindowChrome.MacOS ? "lights on the left, the title centred" : "the title on the left, ─ □ × on the right" });
         }
 
@@ -2686,20 +2784,6 @@ public sealed class SessionMode : IDisposable
         menu.Closed += (s, e) => _ui.Post(() => SetTheme(keep)); // after the item ran, if one was chosen
         var at = _treeWindow.ScreenBounds;
         menu.Show(_screen, at.Row + 1, at.Column + 2);
-    }
-
-    // A choice kept in Settings.psd1: says where, or that it lasts only this
-    // session (no profile folder, or the file could not be written).
-    private static string Kept(string chosen, Func<string?> keep)
-    {
-        try
-        {
-            return keep() is { } path ? $"{chosen}, kept in {path}" : $"{chosen}, for this session (no profile folder to keep it in)";
-        }
-        catch (RuntimeException ex)
-        {
-            return $"{chosen}, for this session: it could not be kept ({ex.Message})";
-        }
     }
 
     // N's and A's items: Ctrl the tagged ones; in the file window the item;
@@ -2810,6 +2894,34 @@ public sealed class SessionMode : IDisposable
     // PwrZTree's own file ($PwrZTreeHistoryPath, ZTW.HST: user, 2026-10-26),
     // or PowerShell's (eXecute-like lines). The prompt bar, or null when one
     // is already open.
+    // A logged tree's root object (the drive's root folder, the start
+    // folder), read in the pool; the Info panel reads it again once it came.
+    private sealed class RootRead(SessionMode owner, TreeModel model)
+    {
+        public void Start() => owner.Guarded("Log", ReadAsync);
+
+        private async Task ReadAsync()
+        {
+            var root = model.Root;
+            var data = await owner._source.ReadDataAsync(root.Item.Path);
+            model.Describe(root, data);
+            owner._sections.Invalidate(root);
+        }
+    }
+
+    // Tab at a prompt: PowerShell's completion of the line as the command's
+    // argument, found in the profile space at the user's $PWD (read here,
+    // with its drive), off the UI thread.
+    private sealed class Completer(SessionMode owner, string command)
+    {
+        public Task<PromptCompletion?> CompleteAsync(string line, int cursor)
+        {
+            var location = owner._session.Path.CurrentLocation.Path;
+            owner._viewerSpace ??= owner.StartProfileSpace();
+            return TypedPath.CompleteAsync(owner._viewerSpace, DriveSpec.Of(owner._session, location), location, command, line, cursor);
+        }
+    }
+
     // A prompt's history lists (its own, and a rename's other one), from the
     // file $PwrZTreeHistoryPath names, read and written off the UI thread.
     private ZtwHistoryStore HistoryOf(string list)
@@ -2868,7 +2980,7 @@ public sealed class SessionMode : IDisposable
             History = history is not null ? history.Recent(list!) : list is null ? PromptHistory.Recent(_session) : [],
             ReplaceOnType = historyPath is not null, // ZTW's prompts: what is proposed goes when typing starts
         };
-        var prompt = new PromptBar(title + ":", subject, editor) { Complete = command is null ? null : (line, cursor) => TypedPath.Complete(_session, command, line, cursor) };
+        var prompt = new PromptBar(title + ":", subject, editor) { Complete = command is null ? null : new Completer(this, command).CompleteAsync };
         if (history is not null)
         {
             _ = FillHistoryAsync(history, editor, list!);
@@ -3120,8 +3232,9 @@ public sealed class SessionMode : IDisposable
     // $Directory set there for the item under the cursor.
     private async Task ShowMenuAsync()
     {
-        var problems = new List<string>();
-        var items = ApplicationMenu.Load(_session, problems);
+        var read = new MenuRead();
+        await Reading("reading the menu", ConfigSpace().InvokeAsync(read.Read)); // Menu.psd1 at every level, off the UI thread
+        var (items, problems) = (read.Items, read.Problems);
         if (problems.Count > 0)
         {
             Say("Menu.psd1: " + string.Join(" · ", problems));
@@ -3368,9 +3481,9 @@ public sealed class SessionMode : IDisposable
             return;
         }
 
-        if (info.LinkTarget is not null)
+        if (await Reading($"delete: looking at {name}", ItemLinks.TargetAsync(info)) is { } target)
         {
-            _status = $"{name} is a link (to {info.LinkTarget}): not deleted";
+            _status = $"{name} is a link (to {target}): not deleted";
             return;
         }
 
@@ -3411,9 +3524,9 @@ public sealed class SessionMode : IDisposable
             return;
         }
 
-        if (folder.LinkTarget is not null)
+        if (await Reading($"delete: looking at {name}", ItemLinks.TargetAsync(folder)) is { } target)
         {
-            _status = $"{name} is a link (to {folder.LinkTarget}): not deleted";
+            _status = $"{name} is a link (to {target}): not deleted";
             return;
         }
 
@@ -3552,6 +3665,28 @@ public sealed class SessionMode : IDisposable
         Track(new ItemOperation(job, "Delete", subject, string.Empty, paths.Count), drive, destination: null);
     }
 
+    // The folders of a branch's logged part (the node's children, theirs...), as the tree read them.
+    private static List<FileSystemInfo> FoldersBelow(TreeNode node)
+    {
+        var folders = new List<FileSystemInfo>();
+        var pending = new Stack<TreeNode>();
+        pending.Push(node);
+        while (pending.TryPop(out var at))
+        {
+            foreach (var child in at.State == NodeState.Logged ? at.Children : [])
+            {
+                if ((child.Item.Data as PSObject)?.BaseObject is DirectoryInfo folder)
+                {
+                    folders.Add(folder);
+                }
+
+                pending.Push(child);
+            }
+        }
+
+        return folders;
+    }
+
     // Alt+P (spec DA-11): the cursor's folder's branch, through what is
     // logged: a warning when part of it was never read (that part, and the
     // folders above it, stay), then options (F2 force, F5 keep the folder
@@ -3571,9 +3706,9 @@ public sealed class SessionMode : IDisposable
             return;
         }
 
-        if (folder.LinkTarget is not null)
+        if (await Reading($"prune: looking at {name}", ItemLinks.TargetAsync(folder)) is { } target)
         {
-            _status = $"{name} is a link (to {folder.LinkTarget}): not pruned";
+            _status = $"{name} is a link (to {target}): not pruned";
             return;
         }
 
@@ -3583,6 +3718,9 @@ public sealed class SessionMode : IDisposable
             return;
         }
 
+        // Which of the branch's folders are links, read off the UI thread.
+        var linked = await Reading($"prune: looking for links in {name}", ItemLinks.AmongAsync(FoldersBelow(node)));
+
         // The logged folders of the branch only: a link, or a folder never
         // read, is left out whole (nothing in it is touched, so it and the
         // folders above it stay).
@@ -3591,7 +3729,7 @@ public sealed class SessionMode : IDisposable
         var links = 0;
         void Walk(TreeNode at)
         {
-            if (at != node && (at.Item.Data as PSObject)?.BaseObject is DirectoryInfo { LinkTarget: not null })
+            if (at != node && (at.Item.Data as PSObject)?.BaseObject is DirectoryInfo sub && linked.Contains(sub))
             {
                 links++;
                 return;
@@ -3803,11 +3941,12 @@ public sealed class SessionMode : IDisposable
         // Alt+A with F4: the folder's logged subfolders too (links left out, and what is below them).
         if (withSubfolders is not null)
         {
+            var linked = await Reading("attributes: looking for links", ItemLinks.AmongAsync(FoldersBelow(withSubfolders))); // read off the UI thread
             void Walk(TreeNode at)
             {
                 foreach (var child in at.State == NodeState.Logged ? at.Children : [])
                 {
-                    if ((child.Item.Data as PSObject)?.BaseObject is DirectoryInfo { LinkTarget: null } sub)
+                    if ((child.Item.Data as PSObject)?.BaseObject is DirectoryInfo sub && !linked.Contains(sub))
                     {
                         items.Add((child.Item.Path, sub));
                         Walk(child);
@@ -3929,7 +4068,14 @@ public sealed class SessionMode : IDisposable
             return;
         }
 
-        var make = !_session.InvokeProvider.Item.Exists(destination, force: true, literalPath: true);
+        var what = await Reading($"graft: looking at {typed}", GraftCheck.DestinationAsync(_space, DriveSpec.Of(_session, destination), destination));
+        if (what == GraftDestination.NotContainer)
+        {
+            _status = $"graft: {destination} is not a container: nothing moved";
+            return;
+        }
+
+        var make = what == GraftDestination.Missing;
         if (make && await ConfirmAsync("GRAFT:", name, "to:", destination, "It does not exist: make it?", offerAll: false) != ConfirmChoice.Yes)
         {
             _status = "graft: nothing moved";

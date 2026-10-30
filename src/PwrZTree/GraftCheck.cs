@@ -2,13 +2,26 @@ using System.Management.Automation;
 
 namespace PwrZTree;
 
+/// <summary>What is at a graft's destination.</summary>
+public enum GraftDestination
+{
+    /// <summary>Nothing: it is made, after asking.</summary>
+    Missing,
+
+    /// <summary>A container: the branch goes into it.</summary>
+    Container,
+
+    /// <summary>An item that is not a container: refused.</summary>
+    NotContainer,
+}
+
 /// <summary>
 /// What stops a graft (Alt+G, spec DA-05, §3.2.2) before anything is asked:
 /// a branch cannot go into itself, nor where it already is; it stays on its
 /// provider; off the FileSystem it stays on its drive (a cross-drive move
-/// there is refused, as the spec says); and the destination, if it exists,
-/// is a container. Read on the user's thread, as <see cref="Operations"/>
-/// reads its destination.
+/// there is refused, as the spec says). These read nothing, so they run on
+/// the user's thread; what is at the destination is read off it
+/// (<see cref="DestinationAsync"/>).
 /// </summary>
 public static class GraftCheck
 {
@@ -41,13 +54,25 @@ public static class GraftCheck
             return $"{destination} is where it is already: nothing moved";
         }
 
-        if (session.InvokeProvider.Item.Exists(destination, force: true, literalPath: true)
-            && !session.InvokeProvider.Item.IsContainer(destination))
-        {
-            return $"{destination} is not a container: nothing moved";
-        }
-
         return null;
+    }
+
+    /// <summary>
+    /// What is at <paramref name="destination"/>: read in <paramref name="space"/>
+    /// (it reads the drive, so never on the UI thread), with
+    /// <paramref name="drive"/> mirrored there.
+    /// </summary>
+    public static async Task<GraftDestination> DestinationAsync(ProviderSpace space, DriveSpec? drive, string destination)
+    {
+        ArgumentNullException.ThrowIfNull(space);
+        const string What = """
+            param([string] $Path)
+            if (-not (Test-Path -LiteralPath $Path)) { 'Missing' }
+            elseif (Test-Path -LiteralPath $Path -PathType Container) { 'Container' }
+            else { 'NotContainer' }
+            """;
+        var found = await space.InvokeAsync(What, new Dictionary<string, object?> { ["Path"] = destination }, drive, CancellationToken.None).ConfigureAwait(false);
+        return found.Count > 0 && Enum.TryParse<GraftDestination>(found[0]?.BaseObject as string, out var what) ? what : GraftDestination.Missing;
     }
 
     private static string ProviderPath(SessionState session, string path, out ProviderInfo provider, out PSDriveInfo? drive)

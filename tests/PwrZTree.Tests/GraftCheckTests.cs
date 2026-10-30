@@ -49,13 +49,15 @@ public sealed class GraftCheckTests : IDisposable
         Assert.Contains("already", Refusal(container, parent), StringComparison.Ordinal);
     }
 
-    [Fact]
-    public void An_item_that_is_not_a_container_is_no_destination()
+    [Theory]
+    [InlineData("dst", GraftDestination.Container)]
+    [InlineData("src/note.txt", GraftDestination.NotContainer)]
+    [InlineData("dst/not-yet", GraftDestination.Missing)]
+    public async Task What_is_at_the_destination_is_read_off_the_UI_thread(string destination, GraftDestination expected)
     {
-        var container = "src/a";
-        var item = "src/note.txt";
+        using var space = new ProviderSpace();
 
-        Assert.Contains("not a container", Refusal(container, item), StringComparison.Ordinal);
+        Assert.Equal(expected, await GraftCheck.DestinationAsync(space, null, At(destination)));
     }
 
     [Fact]

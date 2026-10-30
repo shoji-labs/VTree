@@ -69,7 +69,41 @@ public sealed class ProviderTreeSource : ITreeSource
         _space = space ?? ProviderSpace.Global;
     }
 
-    /// <summary>The tree item for a path (drive-qualified, as the user types it); a drive root is named by its path.</summary>
+    /// <summary>
+    /// The tree item for a path (drive-qualified), made without reading
+    /// anything, so on the UI thread: a drive root is named by its path,
+    /// any other item by its last part; its object comes from
+    /// <see cref="ReadDataAsync"/> (<see cref="TreeModel.Describe"/>).
+    /// </summary>
+    public TreeItem UnreadItemFor(string path)
+    {
+        ArgumentNullException.ThrowIfNull(path);
+        _session.Path.GetUnresolvedProviderPathFromPSPath(path, out var provider, out var drive);
+        var isRoot = !IsNavigable(provider) || IsDriveRoot(drive, path);
+        return new TreeItem(isRoot ? path : _session.Path.ParseChildName(path), path);
+    }
+
+    /// <summary>The provider's object for <paramref name="path"/>, read in the space (null for a flat drive's root, which has none).</summary>
+    public async Task<object?> ReadDataAsync(string path)
+    {
+        ArgumentNullException.ThrowIfNull(path);
+        _session.Path.GetUnresolvedProviderPathFromPSPath(path, out var provider, out _);
+        if (!IsNavigable(provider))
+        {
+            return null;
+        }
+
+        var drive = DriveSpec.Of(_session, path); // on the caller's thread, before the first await
+        var found = await _space.InvokeAsync("param([string] $Path) Get-Item -LiteralPath $Path -Force -ErrorAction Stop",
+            new Dictionary<string, object?> { ["Path"] = path }, drive, CancellationToken.None).ConfigureAwait(false);
+        return found.Count > 0 ? found[0] : null;
+    }
+
+    /// <summary>
+    /// The tree item for a path (drive-qualified, as the user types it); a
+    /// drive root is named by its path. It reads the item: never on the UI
+    /// thread (<see cref="UnreadItemFor"/> there).
+    /// </summary>
     public TreeItem ItemFor(string path)
     {
         ArgumentNullException.ThrowIfNull(path);

@@ -58,8 +58,20 @@ public sealed class PromptBar : Element
     /// <summary>The line being read.</summary>
     public LineEditor Editor { get; }
 
-    /// <summary>Completion for Tab, given the line and the cursor; null: none.</summary>
-    public Func<string, int, PromptCompletion?>? Complete { get; set; }
+    /// <summary>
+    /// Completion for Tab, given the line and the cursor; null: none. It
+    /// reads the drive (paths), so the host finds it off the UI thread: a
+    /// ring turns meanwhile, and what comes after the line changed is dropped.
+    /// </summary>
+    public Func<string, int, Task<PromptCompletion?>>? Complete { get; set; }
+
+    /// <summary>The completion being found, or null: what the ring follows.</summary>
+    public Task? Completing { get; private set; }
+
+    /// <summary>The ring turning while <see cref="Completing"/> runs.</summary>
+    public BusyRing Ring => _ring ??= new BusyRing(this);
+
+    private BusyRing? _ring;
 
     /// <summary>Words.</summary>
     public Style Text { get => _text ?? Theme.Frame; set => _text = value; }
@@ -150,7 +162,11 @@ public sealed class PromptBar : Element
             Editor.Render(canvas, lineRow, Text, Value, Cursor);
         }
 
-        if (canvas.Height > keysRow && Note is { Length: > 0 } note)
+        if (canvas.Height > keysRow && BusyRing.IsRunning(Completing))
+        {
+            Ring.DrawAt(canvas, keysRow, CommandMenu.TitleWidth, Completing, "completing…");
+        }
+        else if (canvas.Height > keysRow && Note is { Length: > 0 } note)
         {
             var room = Math.Max(0, canvas.Width - CommandMenu.TitleWidth);
             canvas.Write(keysRow, CommandMenu.TitleWidth, TextCells.Truncate(note.ReplaceLineEndings(" "), room), NoteIsError ? Error : Value);
@@ -324,27 +340,54 @@ public sealed class PromptBar : Element
         }
     }
 
-    // Tab: ask for completions the first time, then step through them.
+    // Tab: ask for completions the first time (off the UI thread), then step through them.
     private void Step(int direction)
     {
-        if (_completion is null)
-        {
-            if (Complete?.Invoke(Editor.Text, Editor.Cursor) is not { Choices.Count: > 0 } offered)
-            {
-                return;
-            }
-
-            _completion = offered;
-            _choice = direction > 0 ? 0 : offered.Choices.Count - 1;
-            _replaced = offered.Length;
-        }
-        else
+        if (_completion is not null)
         {
             var count = _completion.Choices.Count;
             _choice = (((_choice + direction) % count) + count) % count;
+            Choose();
+            return;
         }
 
-        var choice = _completion.Choices[_choice];
+        if (Complete is { } complete && !BusyRing.IsRunning(Completing))
+        {
+            var asking = complete(Editor.Text, Editor.Cursor);
+            Completing = asking;
+            _ = OfferAsync(asking, Editor.Text, Editor.Cursor, direction);
+        }
+    }
+
+    // The choices, when they come, if the line is still the one they were asked for.
+    private async Task OfferAsync(Task<PromptCompletion?> asking, string text, int cursor, int direction)
+    {
+        PromptCompletion? offered;
+        try
+        {
+            offered = await asking;
+        }
+        catch (Exception ex) when (ex is InvalidOperationException or OperationCanceledException)
+        {
+            return; // nothing to offer: the line stays as typed
+        }
+
+        if (offered is not { Choices.Count: > 0 } || Editor.Text != text || Editor.Cursor != cursor)
+        {
+            return;
+        }
+
+        var before = Editor.Text;
+        _completion = offered;
+        _choice = direction > 0 ? 0 : offered.Choices.Count - 1;
+        _replaced = offered.Length;
+        Choose();
+        RaiseEdited(before);
+    }
+
+    private void Choose()
+    {
+        var choice = _completion!.Choices[_choice];
         Editor.Replace(_completion.Start, _replaced, choice);
         _replaced = choice.Length;
     }

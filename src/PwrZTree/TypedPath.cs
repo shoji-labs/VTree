@@ -40,10 +40,34 @@ public static class TypedPath
         path.Length == root.Length || root[^1] is '\\' or '/' || path[root.Length] is '\\' or '/';
 
     /// <summary>
+    /// <see cref="Complete"/> off the UI thread (completing a path reads the
+    /// drive): in <paramref name="space"/> (the user's profiles loaded, so
+    /// their argument completers count), at <paramref name="location"/>, the
+    /// user's <c>$PWD</c> (with <paramref name="drive"/> mirrored there).
+    /// </summary>
+    public static async Task<PromptCompletion?> CompleteAsync(ConsoleSpace space, DriveSpec? drive, string location, string command, string line, int cursor)
+    {
+        ArgumentNullException.ThrowIfNull(space);
+        var request = new CompletionRequest(drive, location, command, line, cursor);
+        return await space.InvokeAsync(request.Complete).ConfigureAwait(false);
+    }
+
+    private sealed record CompletionRequest(DriveSpec? Drive, string Location, string Command, string Line, int Cursor)
+    {
+        public PromptCompletion? Complete(SessionState space)
+        {
+            ConsoleSpace.Mirror(space, Drive);
+            space.Path.SetLocation(Location);
+            return TypedPath.Complete(space, Command, Line, Cursor);
+        }
+    }
+
+    /// <summary>
     /// PowerShell's completion for the line as an argument of
     /// <paramref name="command"/> (<c>Copy-Item -Destination</c>), so paths on
     /// any provider and registered argument completers work as at the prompt
-    /// (rule 5). Call on the user's pipeline thread.
+    /// (rule 5). Call on <paramref name="session"/>'s own thread, never the
+    /// UI's (<see cref="CompleteAsync"/>).
     /// </summary>
     public static PromptCompletion? Complete(SessionState session, string command, string line, int cursor)
     {

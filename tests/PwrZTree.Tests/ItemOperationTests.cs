@@ -152,19 +152,18 @@ public sealed class ItemOperationTests : IDisposable
     });
 
     [Fact]
-    public Task Tab_completes_paths_as_PowerShell_does() => _engine.OnUiThreadAsync(() =>
+    public Task Tab_completes_paths_as_PowerShell_does_off_the_UI_thread_at_the_users_location() => _engine.OnUiThreadAsync(async () =>
     {
         const string folder = "destination", typedStart = "des";
         const int cursorAtEnd = 3;
         Directory.CreateDirectory(Path.Combine(_dir, folder));
-        _engine.Run($"Set-Location '{_dir}'");
+        using var space = ConsoleSpace.Start(_engine.Session, tags: null, loadProfile: false); // starts elsewhere: the location is given
 
-        var completion = TypedPath.Complete(_engine.Session, "Copy-Item -Destination", typedStart, cursorAtEnd);
+        var completion = await TypedPath.CompleteAsync(space, DriveSpec.Of(_engine.Session, _dir), _dir, "Copy-Item -Destination", typedStart, cursorAtEnd);
 
         Assert.NotNull(completion);
         Assert.Equal(0, completion.Start);
         Assert.Equal(typedStart.Length, completion.Length);
         Assert.Contains(completion.Choices, c => c.Contains(folder, StringComparison.Ordinal));
-        return Task.CompletedTask;
     });
 }

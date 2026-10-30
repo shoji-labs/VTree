@@ -79,12 +79,8 @@ public class PromptBarTests
         const int wordStart = 3, wordLength = 1;
         string[] choices = ["dst", "docs", "data"];
         var (screen, prompt, _) = Show(new LineEditor("to:", typed));
-        var asked = 0;
-        prompt.Complete = (line, cursor) =>
-        {
-            asked++;
-            return new PromptCompletion(wordStart, wordLength, choices);
-        };
+        var completer = new Completer(new PromptCompletion(wordStart, wordLength, choices));
+        prompt.Complete = completer.CompleteAsync;
         var tab = new KeyInput(KeyCode.Tab);
         var shiftTab = new KeyInput(KeyCode.Tab, '\0', KeyModifiers.Shift);
         string Line() => prompt.Editor.Text;
@@ -98,10 +94,49 @@ public class PromptBarTests
         Assert.Equal(before + choices[0], Line());
         screen.Dispatch(shiftTab);
         Assert.Equal(before + choices[^1], Line());   // round the end
-        Assert.Equal(1, asked);                         // asked once, then stepped
+        Assert.Equal(1, completer.Asked);               // asked once, then stepped
 
         Type(screen, "/");                              // another key keeps the choice
         Assert.Equal(before + choices[^1] + "/", Line());
+    }
+
+    [Fact]
+    public void Completions_that_come_after_the_line_changed_are_dropped_and_a_ring_turns_meanwhile()
+    {
+        const string typed = "cd d";
+        const string more = "x";
+        const int wordStart = 3, wordLength = 1;
+        string[] choices = ["dst"];
+        var (screen, prompt, _) = Show(new LineEditor("to:", typed));
+        var late = new TaskCompletionSource<PromptCompletion?>();
+        var completer = new Completer(late.Task);
+        prompt.Complete = completer.CompleteAsync;
+
+        screen.Dispatch(new KeyInput(KeyCode.Tab));
+        var waiting = BusyRing.IsRunning(prompt.Completing);
+        Type(screen, more);
+        late.SetResult(new PromptCompletion(wordStart, wordLength, choices));
+
+        Assert.True(waiting);
+        Assert.Equal(typed + more, prompt.Editor.Text);
+    }
+
+    // Completions as a host gives them: at once, or when a task ends.
+    private sealed class Completer
+    {
+        private readonly Task<PromptCompletion?> _answer;
+
+        public Completer(PromptCompletion answer) => _answer = Task.FromResult<PromptCompletion?>(answer);
+
+        public Completer(Task<PromptCompletion?> answer) => _answer = answer;
+
+        public int Asked { get; private set; }
+
+        public Task<PromptCompletion?> CompleteAsync(string line, int cursor)
+        {
+            Asked++;
+            return _answer;
+        }
     }
 
     [Fact]

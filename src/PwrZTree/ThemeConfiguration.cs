@@ -45,6 +45,21 @@ public sealed class ThemeConfiguration
     /// <summary>The module's level.</summary>
     public string ModuleFolder { get; }
 
+    /// <summary>
+    /// <c>$PwrZTreeTheme</c> and <c>$PwrZTreeWindowStyle</c> as the user's
+    /// session has them, read by the host on the user's thread
+    /// (<see cref="UserVariablesOf"/>), when the files are read in another
+    /// session, off that thread; null: read from the session given.
+    /// </summary>
+    public (string? Theme, string? WindowStyle)? UserVariables { get; init; }
+
+    /// <summary>The user's <c>$PwrZTreeTheme</c> and <c>$PwrZTreeWindowStyle</c> (call on the user's thread; nothing is read from the disk).</summary>
+    public static (string? Theme, string? WindowStyle) UserVariablesOf(SessionState session)
+    {
+        ArgumentNullException.ThrowIfNull(session);
+        return (VariableText(session, Variable), VariableText(session, WindowStyleVariable));
+    }
+
     /// <summary>What went wrong the last time (each with its file), for the status line.</summary>
     public IReadOnlyList<string> Problems { get; private set; } = [];
 
@@ -164,8 +179,12 @@ public sealed class ThemeConfiguration
     }
 
     // A variable of the user's session as text, or null when it is not set or empty.
-    private string? VariableText(string name) =>
-        LanguagePrimitives.ConvertTo<string>(Unwrap(_session.PSVariable.GetValue(name))) is { Length: > 0 } text ? text : null;
+    private string? VariableText(string name) => UserVariables is { } given
+        ? (name == Variable ? given.Theme : given.WindowStyle)
+        : VariableText(_session, name);
+
+    private static string? VariableText(SessionState session, string name) =>
+        LanguagePrimitives.ConvertTo<string>(Unwrap(session.PSVariable.GetValue(name))) is { Length: > 0 } text ? text : null;
 
     private static Theme? Find(IReadOnlyList<Theme> themes, string name) =>
         themes.FirstOrDefault(t => string.Equals(t.Name, name, StringComparison.OrdinalIgnoreCase));

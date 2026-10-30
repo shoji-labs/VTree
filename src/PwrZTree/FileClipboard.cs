@@ -61,10 +61,20 @@ public static class FileClipboard
     /// clipboard, with <paramref name="text"/> where it can hold both. Text
     /// when there is nothing to paste as files, or no desktop clipboard here.
     /// </summary>
-    public static async Task<ClipboardPlace> PutAsync(IReadOnlyList<string> files, string text)
+    public static Task<ClipboardPlace> PutAsync(IReadOnlyList<string> files, string text)
     {
         ArgumentNullException.ThrowIfNull(files);
         ArgumentNullException.ThrowIfNull(text);
+        return Task.Run(new Put(files, text).RunAsync); // finding the clipboard's program searches PATH: never on the UI thread
+    }
+
+    private sealed class Put(IReadOnlyList<string> files, string text)
+    {
+        public Task<ClipboardPlace> RunAsync() => PutHereAsync(files, text);
+    }
+
+    private static async Task<ClipboardPlace> PutHereAsync(IReadOnlyList<string> files, string text)
+    {
         if (files.Count == 0 || IsRemote)
         {
             return ClipboardPlace.Text;

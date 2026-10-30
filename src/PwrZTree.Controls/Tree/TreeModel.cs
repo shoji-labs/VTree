@@ -170,6 +170,9 @@ public enum TreeChange
 
     /// <summary>A node's children were hidden or shown.</summary>
     Collapsed,
+
+    /// <summary>A node's object came, read off the UI thread (<see cref="TreeModel.Describe"/>).</summary>
+    Item,
 }
 
 /// <summary>The model changed at <see cref="Node"/>.</summary>
@@ -491,6 +494,18 @@ public sealed class TreeModel
     }
 
     private void Invalidate() => _rows = null;
+
+    /// <summary>
+    /// Gives <paramref name="node"/> the object read for it (<see cref="TreeItem.Data"/>),
+    /// when its item was made without reading anything (a drive's root,
+    /// logged from the UI thread). Call on the UI thread.
+    /// </summary>
+    public void Describe(TreeNode node, object? data)
+    {
+        ArgumentNullException.ThrowIfNull(node);
+        node.Item = node.Item with { Data = data };
+        Raise(node, TreeChange.Item);
+    }
 
     private void Raise(TreeNode node, TreeChange change) => Changed?.Invoke(this, new TreeChangedEventArgs(node, change));
 }

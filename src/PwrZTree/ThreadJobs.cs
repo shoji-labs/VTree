@@ -38,6 +38,9 @@ public sealed class ThreadJobs
         _space = space ?? ProviderSpace.Global;
     }
 
+    /// <summary>Where the jobs are started from, and where what they need is read beforehand.</summary>
+    public ProviderSpace Space => _space;
+
     /// <summary>
     /// Starts <paramref name="script"/> (a script block's text, with a
     /// <c>param()</c> block for <paramref name="arguments"/>, bound by
