@@ -146,6 +146,36 @@ public class ImageTests
     }
 
     [Fact]
+    public void Sending_the_cells_again_leaves_a_picture_still_in_its_place()
+    {
+        // The repaint after a picture leaves the screen sent the new one twice.
+        var (output, renderer) = Renderer(ScreenHeight, ScreenWidth);
+        var image = Columns(PictureWidth, PictureHeight, Red, Blue);
+        var text = "name";
+        Surface Frame()
+        {
+            var surface = new Surface(ScreenHeight, ScreenWidth);
+            surface.Canvas.Write(0, 0, text);
+            surface.Canvas.Image(Area, image);
+            return surface;
+        }
+
+        renderer.Render(Frame());
+        output.Clear();
+
+        renderer.InvalidateCells();
+        renderer.Render(Frame());
+
+        Assert.Contains(text, output.Text, StringComparison.Ordinal);       // the cells, again
+        Assert.DoesNotContain(image.Sixel, output.Text, StringComparison.Ordinal);
+        output.Clear();
+
+        renderer.Invalidate();                                              // nothing known: the picture too
+        renderer.Render(Frame());
+        Assert.Contains(image.Sixel, output.Text, StringComparison.Ordinal);
+    }
+
+    [Fact]
     public void A_picture_is_drawn_with_no_scroll_region_which_comes_back_after_it()
     {
         // A console's prompt set its rows as the region; a thumbnail beside it

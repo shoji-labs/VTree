@@ -34,7 +34,7 @@ namespace ShojiTty.Hosting;
 public sealed class Application : IDisposable
 {
     // Windows Terminal was seen to show the frame after a picture left the
-    // screen only once more output came: everything is drawn again then.
+    // screen only once more output came: every cell is sent again then.
     private static readonly TimeSpan RepaintDelay = TimeSpan.FromMilliseconds(200);
 
     // A resize comes in steps, and the terminal may rearrange its screen
@@ -308,7 +308,7 @@ public sealed class Application : IDisposable
         if (_repaintAt is { } due && DateTime.UtcNow >= due)
         {
             _repaintAt = null;
-            _renderer.Invalidate();
+            _renderer.InvalidateCells(); // the cells again; a picture still in its place is not sent twice
         }
 
         var minimum = _options.MinimumSize;

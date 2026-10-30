@@ -517,6 +517,7 @@ public sealed class SurfaceRenderer
 {
     private readonly Terminal _terminal;
     private Surface? _previous;
+    private List<ImagePlacement> _shown = []; // the pictures on screen, as last sent
 
     /// <summary>Creates a renderer for <paramref name="terminal"/>.</summary>
     public SurfaceRenderer(Terminal terminal)
@@ -525,13 +526,26 @@ public sealed class SurfaceRenderer
         _terminal.Invalidated += (_, _) => Invalidate();
     }
 
-    /// <summary>Forget what is on screen: the next render sends every cell (after a repair, resize or a foreign program).</summary>
-    public void Invalidate() => _previous = null;
+    /// <summary>Forget what is on screen: the next render sends every cell and every picture (after a repair, resize or a foreign program).</summary>
+    public void Invalidate()
+    {
+        _previous = null;
+        _shown = [];
+    }
+
+    /// <summary>
+    /// Forget the cells on screen, not the pictures: the next render sends
+    /// every cell, and only the pictures that are new in their place. A
+    /// picture's cells are never written, so one still there stays as it is.
+    /// </summary>
+    public void InvalidateCells() => _previous = null;
 
     /// <summary>
     /// The last render took a picture off the screen (its cells written over).
     /// Windows Terminal was seen not to show that frame until more output
-    /// came: the host draws everything again a moment later (<see cref="Invalidate"/>).
+    /// came: the host sends the cells again a moment later
+    /// (<see cref="InvalidateCells"/>; user, 2026-10-29: the full repaint
+    /// sent the thumbnail just drawn a second time, about 60 KB).
     /// </summary>
     public bool PictureRemoved { get; private set; }
 
@@ -549,8 +563,13 @@ public sealed class SurfaceRenderer
         }
 
         var previous = _previous is { } p && p.Height == surface.Height && p.Width == surface.Width ? p : null;
+        if (_previous is not null && previous is null)
+        {
+            _shown = []; // another size: nothing known of the screen
+        }
+
         var images = surface.WholeImages();
-        var shown = previous?.WholeImages() ?? [];
+        var shown = _shown;
         // Another picture in the same place (a video's next frame, a picture
         // moved over) is not a removal: it is drawn there in this frame.
         PictureRemoved = shown.Any(i => !images.Contains(i) && !images.Any(n => n.Area == i.Area));
@@ -639,6 +658,7 @@ public sealed class SurfaceRenderer
         }
 
         _previous = surface.Clone();
+        _shown = images;
     }
 
     private static bool SameRow(Surface a, Surface b, int row)
