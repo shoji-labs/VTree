@@ -146,6 +146,30 @@ public class ImageTests
     }
 
     [Fact]
+    public void A_picture_is_drawn_with_no_scroll_region_which_comes_back_after_it()
+    {
+        // A console's prompt set its rows as the region; a thumbnail beside it
+        // ending on the bottom margin scrolled the console up with every draw.
+        const string csi = "\u001b[";
+        const int screenRows = 32, screenColumns = 219, regionTop = 15, regionBottom = 27, imageRow = 17, imageColumn = 124;
+        var output = new MemoryTerminalOutput();
+        using var terminal = new Terminal(output, new TerminalSize(screenColumns, screenRows));
+        var image = Columns(PictureWidth, PictureHeight, Red, Blue);
+        using var region = terminal.SetScrollRegion(regionTop, regionBottom);
+        output.Clear();
+
+        using (var tx = terminal.BeginWrite())
+        {
+            tx.DrawImage(imageRow, imageColumn, image);
+        }
+
+        var whole = $"{csi}r";
+        var place = $"{csi}{imageRow + 1};{imageColumn + 1}H";
+        var back = $"{csi}{regionTop + 1};{regionBottom + 1}r";
+        Assert.Equal(whole + place + image.Sixel + back, output.Text);
+    }
+
+    [Fact]
     public void A_picture_that_does_not_fit_its_canvas_is_not_placed()
     {
         var image = Columns(PictureWidth, PictureHeight, Red, Blue);

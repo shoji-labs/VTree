@@ -308,6 +308,14 @@ public sealed class WriteTransaction : IDisposable
     /// is unknown afterwards. The picture must end above the screen's last
     /// row: a Sixel image reaching it scrolls the screen.
     /// </summary>
+    /// <remarks>
+    /// The scroll region is taken off while the picture is drawn, and put
+    /// back after (user, 2026-10-29: the console "starts to move all the
+    /// content up", again and again). A Sixel image moves the cursor down a
+    /// line at a time; one ending on a region's bottom margin (a thumbnail
+    /// in Info, beside a console whose prompt set the region to its rows)
+    /// scrolled the region, so everything in those rows moved up.
+    /// </remarks>
     public void DrawImage(int row, int column, TerminalImage image)
     {
         ArgumentNullException.ThrowIfNull(image);
@@ -318,8 +326,20 @@ public sealed class WriteTransaction : IDisposable
             State.Link = null;
         }
 
+        var region = State.ScrollTop is not null || State.ScrollBottom is not null;
+        if (region)
+        {
+            Vt.ScrollRegion(_buffer, null, null); // the whole screen (it homes the cursor: MoveTo comes after)
+            State.CursorKnown = false;
+        }
+
         MoveTo(row, column);
         _buffer.Append(image.Sixel);
+        if (region)
+        {
+            Vt.ScrollRegion(_buffer, State.ScrollTop, State.ScrollBottom);
+        }
+
         State.CursorKnown = false;
         State.PendingWrap = false;
     }
