@@ -123,6 +123,41 @@ public sealed class OperationsTests : IDisposable
     });
 
     [Fact]
+    public Task Graft_moves_a_container_with_everything_in_it_and_the_tree_follows() => _engine.OnUiThreadAsync(async () =>
+    {
+        var (model, operations, _) = await LoggedTreeAsync();
+        var branch = "src/a";
+        var grafted = "dst/a";
+        var deepest = "dst/a/deep/two.txt";
+
+        var job = await operations.GraftAsync(At(branch), At("dst"), makeDestination: false);
+
+        await UntilAsync(() => Ended(job), "the job to end");
+        Assert.Equal(JobState.Completed, job.JobStateInfo.State);
+        Assert.True(File.Exists(At(deepest)));
+        Assert.False(Directory.Exists(At(branch)));
+        await UntilAsync(() => model.Find(At(grafted)) is not null && model.Find(At(branch)) is null, "the branch under its new container in the tree");
+    });
+
+    [Fact]
+    public Task Graft_makes_a_missing_destination_only_when_told_and_never_renames_the_branch_into_it() => _engine.OnUiThreadAsync(async () =>
+    {
+        var (_, operations, _) = await LoggedTreeAsync();
+        var branch = "src/b";
+        var missing = "dst/new";
+        var file = "three.txt";
+
+        var refused = await operations.GraftAsync(At(branch), At(missing), makeDestination: false);
+        await UntilAsync(() => Ended(refused), "the refused job to end");
+        var made = await operations.GraftAsync(At(branch), At(missing), makeDestination: true);
+        await UntilAsync(() => Ended(made), "the job to end");
+
+        Assert.NotEmpty(refused.Error);
+        Assert.Equal(JobState.Completed, made.JobStateInfo.State);
+        Assert.True(File.Exists(Path.Combine(At(missing), Path.GetFileName(At(branch)), file)));
+    });
+
+    [Fact]
     public Task The_tree_follows_a_job_while_it_runs_not_only_when_it_ends() => _engine.OnUiThreadAsync(async () =>
     {
         var (model, _, live) = await LoggedTreeAsync();

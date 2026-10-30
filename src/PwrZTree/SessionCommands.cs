@@ -162,6 +162,9 @@ public static class SessionCommands
     /// <summary>Alt+P in the tree: prune the branch.</summary>
     public static RoutedCommand Prune { get; } = new("Prune", "Prune the branch", Alt('p'));
 
+    /// <summary>Alt+G in the tree: graft, the container with everything in it into another.</summary>
+    public static RoutedCommand Graft { get; } = new("Graft", "Move the container, with everything in it, into another", Alt('g'));
+
     /// <summary>Ctrl+T in the tree: tag the drive.</summary>
     public static RoutedCommand TagDrive { get; } = new("Tag the drive", "Tag the drive's items", Ctrl('t'));
 

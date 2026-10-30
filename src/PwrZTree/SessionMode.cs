@@ -1268,6 +1268,7 @@ public sealed class SessionMode : IDisposable
         tree.Add(new CommandBinding(SessionCommands.NewDate, () => NewDateOrAttributes(tagged: false, container: true, dates: true)));
         tree.Add(new CommandBinding(SessionCommands.AttributesContainer, () => NewDateOrAttributes(tagged: false, container: true, dates: false)));
         tree.Add(new CommandBinding(SessionCommands.Prune, () => Guarded("Prune", () => PruneAsync(View.Cursor))));
+        tree.Add(new CommandBinding(SessionCommands.Graft, AskGraft, CanGraft));
         tree.Add(new CommandBinding(PSItemListCommands.Tag, () => Guarded("Tag", () => TagContainerAsync('t'))));
         tree.Add(new CommandBinding(PSItemListCommands.Untag, () => Guarded("Tag", () => TagContainerAsync('u'))));
         tree.Add(new CommandBinding(PSItemListCommands.Flip, () => Guarded("Tag", () => TagContainerAsync(' '))));
@@ -3782,6 +3783,46 @@ public sealed class SessionMode : IDisposable
                 }
             };
         }
+    }
+
+    // Alt+G in the tree (spec DA-05, §3.2.2): the cursor's container, with
+    // everything in it, into another, as ZTW's Graft. One prompt, "to:"
+    // (ZTW's destination list, F2 Browse, F11 bookmarks); a destination that
+    // does not exist is made after asking. Move-Item does it, as a thread job.
+    private bool CanGraft() => _active is { } drive && !IsList(drive) && View.Cursor != drive.Model.Root; // a drive's root has nowhere to go
+
+    private void AskGraft()
+    {
+        var node = View.Cursor;
+        Task To(string typed) => GraftAsync(node, typed);
+        Ask(new ItemPrompt("GRAFT", node.Item.Name, "to:", To)
+        {
+            Command = "Move-Item -Destination",
+            List = ZtwHistory.Destination,
+            Browse = true,
+        });
+    }
+
+    private async Task GraftAsync(TreeNode node, string typed)
+    {
+        var name = node.Item.Name;
+        var destination = TypedPath.Resolve(_session, typed);
+        if (GraftCheck.Refusal(_session, node.Item.Path, destination) is { } refusal)
+        {
+            _status = $"graft: {refusal}";
+            return;
+        }
+
+        var make = !_session.InvokeProvider.Item.Exists(destination, force: true, literalPath: true);
+        if (make && await ConfirmAsync("GRAFT:", name, "to:", destination, "It does not exist: make it?", offerAll: false) != ConfirmChoice.Yes)
+        {
+            _status = "graft: nothing moved";
+            return;
+        }
+
+        var drive = _active!;
+        var job = await new Operations(_session, _threadJobs, drive.Live).GraftAsync(node.Item.Path, destination, make);
+        Track(new ItemOperation(job, "Graft", name, typed), drive, destination);
     }
 
     // A make line's levels, each with its colon pairs worked out as a

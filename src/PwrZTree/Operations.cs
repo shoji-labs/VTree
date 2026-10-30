@@ -177,6 +177,22 @@ public sealed class Operations
         New-Item -ItemType Directory -Path (Join-Path -Path $Parent -ChildPath $Name) -ErrorAction Stop
         """;
 
+    // Alt+G in the tree (spec DA-05, §3.2.2): the container, with everything
+    // in it, into $Destination, made first when the user said so. Move-Item
+    // into a path that is not a container would rename the branch to it, so
+    // nothing moves unless the destination is a container by then.
+    private const string GraftScript = """
+        param([string] $Path, [string] $Destination, [bool] $MakeDestination)
+        if ($MakeDestination -and -not (Test-Path -LiteralPath $Destination)) {
+            New-Item -ItemType Directory -Path $Destination -ErrorAction Stop
+        }
+        if (-not (Test-Path -LiteralPath $Destination -PathType Container)) {
+            Write-Error "$Destination is not a container: nothing moved"
+            return
+        }
+        Move-Item -LiteralPath $Path -Destination $Destination -PassThru -ErrorAction Stop
+        """;
+
     // N and A (spec 02 P-DATE, P-ATTR): one property of one item per entry,
     // through Set-ItemProperty (-Force: hidden and read-only items too: the
     // user asked for exactly this change); a Unix mode through .NET's
@@ -286,6 +302,25 @@ public sealed class Operations
             Destination = parent, // busy while it runs, read again at the end
             Arguments = [parent, name],
             Label = $"New-Item -ItemType Directory {parent} {name}",
+        }, cancellationToken);
+    }
+
+    /// <summary>
+    /// Grafts <paramref name="container"/>, with everything in it, into
+    /// <paramref name="destination"/>: <c>Move-Item -PassThru</c>, after
+    /// <c>New-Item -ItemType Directory</c> when <paramref name="makeDestination"/>
+    /// and it is missing. Nothing moves unless the destination is a container.
+    /// </summary>
+    public Task<Job> GraftAsync(string container, string destination, bool makeDestination, CancellationToken cancellationToken = default)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(container);
+        ArgumentException.ThrowIfNullOrWhiteSpace(destination);
+        return StartAsync(new OperationJob("Move-Item", GraftScript, [container])
+        {
+            Destination = destination,
+            TouchesSources = true,
+            Arguments = [container, destination, makeDestination],
+            Label = $"Move-Item {container} → {destination}",
         }, cancellationToken);
     }
 

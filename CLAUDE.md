@@ -1996,6 +1996,23 @@ so design taking this into consideration".
     through Copy's prompts ("as:", then "to:" with F2 and F11).
   - `ItemOperation` says Made, and nothing after the name for Delete and
     Prune.
+- **Graft (built 2026-10-30; spec DA-05, §3.2.2; user: "Implement Alt+G to
+  move trees").** Alt+G in the tree moves the cursor's container, with
+  everything in it, into another: one prompt, `GRAFT` / `to:` (ZTW's
+  destination list `dp`, F2 Browse, F11 bookmarks, Tab completion as
+  `Move-Item -Destination`). Not on a drive's root or a list drive.
+  - **Refused before anything is asked** (`GraftCheck.Refusal`): into itself
+    or below itself, where it already is, onto another provider, off the
+    FileSystem onto another drive (the spec's rule), onto an item that is
+    not a container.
+  - **A destination that does not exist is made after asking** ("It does not
+    exist: make it?", default No). Gotcha: `Move-Item` into a path that is
+    not a container *renames* the branch to it, so the job
+    (`Operations.GraftAsync`) checks the destination is a container on the
+    drive, after making it, and moves nothing otherwise.
+  - The tree follows the job (the source's parent and the destination are
+    read again); the moved branch comes back unlogged, not with its logged
+    state and tags as ZTW keeps them on the same volume.
 - **New date and Attributes (built 2026-10-26; spec 02 P-DATE, P-ATTR),
   files and folders only.**
   - **Keys:** `N` (the item; in the tree the folder), Ctrl+N (the tagged
