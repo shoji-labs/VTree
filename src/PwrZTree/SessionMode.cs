@@ -2810,6 +2810,46 @@ public sealed class SessionMode : IDisposable
     // PwrZTree's own file ($PwrZTreeHistoryPath, ZTW.HST: user, 2026-10-26),
     // or PowerShell's (eXecute-like lines). The prompt bar, or null when one
     // is already open.
+    // A prompt's history lists (its own, and a rename's other one), from the
+    // file $PwrZTreeHistoryPath names, read and written off the UI thread.
+    private ZtwHistoryStore HistoryOf(string list)
+    {
+        var store = new ZtwHistoryStore(ZtwHistory.PathOf(_session), [.. ZtwHistoryStore.ModesFor(list).Modes.Select(ListOf)], _space);
+        store.Failed += OnHistoryFailed;
+        return store;
+    }
+
+    private static string ListOf(HistoryMode mode) => mode.List;
+
+    // Raised off the UI thread: said on it.
+    private void OnHistoryFailed(object? sender, string message)
+    {
+        _historyProblem = message;
+        _ui.Post(SayHistoryProblem);
+    }
+
+    private string? _historyProblem;
+
+    private void SayHistoryProblem()
+    {
+        if (Interlocked.Exchange(ref _historyProblem, null) is { } message)
+        {
+            Say(message);
+        }
+    }
+
+    // Once the file is read: Up and Down step through it, and a first
+    // read seeded from ZTreeWin's own file says so.
+    private async Task FillHistoryAsync(ZtwHistoryStore history, LineEditor editor, string list)
+    {
+        if (await history.LoadAsync() is { } seededFrom)
+        {
+            Say($"history: started from {seededFrom}");
+        }
+
+        editor.History = history.Recent(list);
+    }
+
     private PromptBar? Ask(ItemPrompt ask)
     {
         if (_prompt is not null)
@@ -2820,24 +2860,22 @@ public sealed class SessionMode : IDisposable
         var (title, subject, label, initial, command, list, describe) = (ask.Title, ask.Subject, ask.Label, ask.Initial, ask.Command, ask.List, ask.Describe);
 
         // A list's code: PwrZTree's history file; "": no history; null: PowerShell's.
-        string? seededFrom = null;
-        var historyPath = string.IsNullOrEmpty(list) ? null : ZtwHistory.Ensure(_session, out seededFrom);
-        if (seededFrom is not null)
-        {
-            Say($"history: started from {seededFrom}");
-        }
-
+        // The file is read off the UI thread (HistoryOf): Up finds it once read.
+        var history = string.IsNullOrEmpty(list) ? null : HistoryOf(list);
+        var historyPath = history?.Path;
         var editor = new LineEditor(label.PadRight(CommandMenu.TitleWidth - 1), initial)
         {
-            History = historyPath is not null ? ZtwHistory.Recent(historyPath, list!) : list is null ? PromptHistory.Recent(_session) : [],
+            History = history is not null ? history.Recent(list!) : list is null ? PromptHistory.Recent(_session) : [],
             ReplaceOnType = historyPath is not null, // ZTW's prompts: what is proposed goes when typing starts
         };
         var prompt = new PromptBar(title + ":", subject, editor) { Complete = command is null ? null : (line, cursor) => TypedPath.Complete(_session, command, line, cursor) };
-        if (historyPath is not null)
+        if (history is not null)
         {
+            _ = FillHistoryAsync(history, editor, list!);
+
             // ZTW's history window over the prompt's lists (File and Dir for a rename), marks and all.
             (prompt.HistoryModes, prompt.HistoryMode) = ZtwHistoryStore.ModesFor(list!);
-            prompt.HistoryStore = new ZtwHistoryStore(historyPath);
+            prompt.HistoryStore = history;
             prompt.AppendSeparator = ZtwHistoryStore.SeparatorFor(list!);
             prompt.CopyRequested += (s, e) =>
             {
@@ -2903,9 +2941,9 @@ public sealed class SessionMode : IDisposable
             }
 
             _status = string.Empty;
-            if (historyPath is not null && line != initial)
+            if (history is not null && line != initial)
             {
-                ZtwHistory.Add(historyPath, list!, line);
+                history.Add(list!, line); // written off the UI thread
             }
             else if (list is null && line.Length > 0 && PromptHistory.Add(_session, line) is { } why)
             {

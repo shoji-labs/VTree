@@ -29,7 +29,7 @@ public sealed record HistoryEntry(string List, string Text, char? Mark = null);
 /// as the module is bad"): <c>$PwrZTreeHistoryPath</c> names it, by default in
 /// the user's data folder (<see cref="DefaultPath"/>), and the user may point
 /// it anywhere. The first time it is missing, ZTreeWin's own <c>ZTW.HST</c> is
-/// copied there when ZTreeWin is found (<see cref="Seed"/>).
+/// copied there when ZTreeWin is found (<see cref="SeedAsync"/>).
 /// </para>
 /// <para>
 /// Each <see cref="Add"/> reads the file again and writes it whole (through a
@@ -93,26 +93,15 @@ public static class ZtwHistory
     }
 
     /// <summary>
-    /// The file (<see cref="PathOf"/>), seeded from ZTreeWin's the first time
-    /// (<see cref="Seed"/>; <paramref name="seededFrom"/> says from where).
-    /// Call on the user's pipeline thread.
-    /// </summary>
-    public static string Ensure(SessionState session, out string? seededFrom)
-    {
-        var path = PathOf(session);
-        seededFrom = Seed(session, path);
-        return path;
-    }
-
-    /// <summary>
     /// When <paramref name="path"/> does not exist: the <c>ZTW.HST</c> of
     /// ZTreeWin's install folder, else of the ZTreeWin (or XTree Gold)
-    /// program <c>Get-Command</c> finds on PATH, copied there. Returns where
-    /// it came from, or null.
+    /// program <c>Get-Command</c> finds on PATH (in <paramref name="space"/>),
+    /// copied there. Returns where it came from, or null. It reads the disk:
+    /// never call it on the UI thread.
     /// </summary>
-    public static string? Seed(SessionState session, string path)
+    public static async Task<string?> SeedAsync(ProviderSpace space, string path)
     {
-        ArgumentNullException.ThrowIfNull(session);
+        ArgumentNullException.ThrowIfNull(space);
         ArgumentNullException.ThrowIfNull(path);
         if (File.Exists(path))
         {
@@ -122,18 +111,17 @@ public static class ZtwHistory
         // ZTreeWin's install folders (its manual's default, C:\Program Files\ZTree),
         // then the programs Get-Command finds on PATH.
         const string Find = """
-            & {
-                param([string[]] $Programs, [string] $FileName)
-                $folders = @(${env:ProgramFiles}, ${env:ProgramFiles(x86)}) | Where-Object { $_ } |
-                    ForEach-Object { Join-Path $_ 'ZTree'; Join-Path $_ 'ZTreeWin' }
-                $folders += @(Get-Command -Name $Programs -CommandType Application -ErrorAction Ignore | ForEach-Object { Split-Path $_.Source })
-                foreach ($folder in $folders) {
-                    $history = Join-Path $folder $FileName
-                    if (Test-Path -LiteralPath $history -PathType Leaf) { return $history }
-                }
-            } @args
+            param([string[]] $Programs, [string] $FileName)
+            $folders = @(${env:ProgramFiles}, ${env:ProgramFiles(x86)}) | Where-Object { $_ } |
+                ForEach-Object { Join-Path $_ 'ZTree'; Join-Path $_ 'ZTreeWin' }
+            $folders += @(Get-Command -Name $Programs -CommandType Application -ErrorAction Ignore | ForEach-Object { Split-Path $_.Source })
+            foreach ($folder in $folders) {
+                $history = Join-Path $folder $FileName
+                if (Test-Path -LiteralPath $history -PathType Leaf) { return $history }
+            }
             """;
-        if (session.InvokeCommand.InvokeScript(Find, Programs, FileName).FirstOrDefault()?.BaseObject is not string source)
+        var found = await space.InvokeAsync(Find, new Dictionary<string, object?> { ["Programs"] = Programs, ["FileName"] = FileName }, null, CancellationToken.None).ConfigureAwait(false);
+        if (found.Count == 0 || found[0]?.BaseObject is not string source)
         {
             return null;
         }
@@ -160,11 +148,52 @@ public static class ZtwHistory
         var removed = false;
         Update(path, list, entries =>
         {
-            removed = entries.RemoveAll(e => e.Mark is null && e.Text == text) > 0;
+            removed = RemoveFrom(entries, text);
             return entries;
         });
         return removed;
     }
+
+    /// <summary>Removes an unmarked entry from a list's entries; false when there was none.</summary>
+    internal static bool RemoveFrom(List<HistoryEntry> entries, string text) =>
+        entries.RemoveAll(e => e.Mark is null && e.Text == text) > 0;
+
+    /// <summary>Marks an entry of a list's entries (see <see cref="SetMark"/>); false when the letter is another's, or there is no such entry.</summary>
+    internal static bool MarkIn(List<HistoryEntry> entries, string text, char? mark)
+    {
+        var upper = mark is { } letter ? char.ToUpperInvariant(letter) : (char?)null;
+        if (upper is not null and not '+' && entries.Any(e => e.Mark == upper && e.Text != text))
+        {
+            return false;
+        }
+
+        var at = entries.FindIndex(e => e.Text == text);
+        if (at < 0)
+        {
+            return false;
+        }
+
+        entries[at] = entries[at] with { Mark = upper };
+        return true;
+    }
+
+    /// <summary>A list's entries with <paramref name="text"/> first (see <see cref="Add"/>).</summary>
+    internal static List<HistoryEntry> Added(List<HistoryEntry> mine, string list, string text)
+    {
+        if (mine.Any(e => e.Mark is not null && e.Text == text))
+        {
+            return mine;
+        }
+
+        var kept = mine.Where(e => !(e.Mark is null && e.Text == text)).ToList();
+        kept.Insert(0, new HistoryEntry(list.ToLowerInvariant(), text));
+        var unmarked = 0;
+        return kept.Where(e => e.Mark is not null || ++unmarked <= MaxUnmarked).ToList();
+    }
+
+    /// <summary>Whether <paramref name="text"/> can go in a list (one line, not empty).</summary>
+    internal static bool Fits(string text) =>
+        text.Length > 0 && !text.Contains('\n', StringComparison.Ordinal) && !text.Contains('\r', StringComparison.Ordinal);
 
     /// <summary>
     /// Marks an entry: <c>+</c> (Ins: kept, never rolled off) or a letter or
@@ -181,19 +210,7 @@ public static class ZtwHistory
         var set = false;
         Update(path, list, entries =>
         {
-            var upper = mark is { } letter ? char.ToUpperInvariant(letter) : (char?)null;
-            if (upper is not null and not '+' && entries.Any(e => e.Mark == upper && e.Text != text))
-            {
-                return entries;
-            }
-
-            var at = entries.FindIndex(e => e.Text == text);
-            if (at >= 0)
-            {
-                entries[at] = entries[at] with { Mark = upper };
-                set = true;
-            }
-
+            set = MarkIn(entries, text, mark);
             return entries;
         });
         return set;
@@ -210,23 +227,12 @@ public static class ZtwHistory
         ArgumentNullException.ThrowIfNull(path);
         ArgumentNullException.ThrowIfNull(list);
         ArgumentNullException.ThrowIfNull(text);
-        if (text.Length == 0 || text.Contains('\n', StringComparison.Ordinal) || text.Contains('\r', StringComparison.Ordinal))
+        if (!Fits(text))
         {
             return;
         }
 
-        Update(path, list, mine =>
-        {
-            if (mine.Any(e => e.Mark is not null && e.Text == text))
-            {
-                return mine;
-            }
-
-            var kept = mine.Where(e => !(e.Mark is null && e.Text == text)).ToList();
-            kept.Insert(0, new HistoryEntry(list.ToLowerInvariant(), text));
-            var unmarked = 0;
-            return kept.Where(e => e.Mark is not null || ++unmarked <= MaxUnmarked).ToList();
-        });
+        Update(path, list, mine => Added(mine, list, text));
     }
 
     // Reads the file, changes one list (newest first), writes it whole.

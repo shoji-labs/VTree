@@ -4,44 +4,67 @@ using System.Management.Automation.Runspaces;
 namespace PwrZTree;
 
 /// <summary>
-/// A PowerShell runspace with its own thread, where provider reads run off
-/// the UI thread, so a huge container never freezes the UI.
+/// A small pool of PowerShell runspaces, each with its own thread, where
+/// provider reads run off the UI thread, so a huge container never freezes
+/// the UI, and one slow read (a OneDrive file downloading, a share that
+/// does not answer) never holds up the others.
 /// </summary>
 /// <remarks>
 /// <para>
 /// The user's runspace can only be used from its pipeline thread, which is
-/// the UI thread. This one is separate: it runs every pipeline on one thread
-/// of its own (<see cref="PSThreadOptions.ReuseThread"/>), one pipeline at a
-/// time, in arrival order.
+/// the UI thread. These are separate: each runspace (a lane) runs its
+/// pipelines on one thread of its own (<see cref="PSThreadOptions.ReuseThread"/>),
+/// one at a time; up to <see cref="Size"/> reads run at once, the rest wait
+/// in arrival order. A lane is opened when a read finds none free, so a
+/// session that never reads in parallel keeps one (user, 2026-10-30: "use a
+/// small pool for reads").
 /// </para>
 /// <para>
-/// It does not see the user's session, so the user's drives are
-/// <b>mirrored</b> into it on demand (<see cref="DriveSpec"/>): a read first
-/// makes sure its drive exists here with the same provider and root, loading
-/// the provider's module if needed. Paths are drive-qualified, so the same
-/// path means the same thing in both runspaces.
+/// They do not see the user's session, so the user's drives are
+/// <b>mirrored</b> into each lane on demand (<see cref="DriveSpec"/>): a read
+/// first makes sure its drive exists there with the same provider and root,
+/// loading the provider's module if needed. Paths are drive-qualified, so the
+/// same path means the same thing in every runspace. Nothing else is kept in
+/// a lane between reads that another read relies on.
 /// </para>
 /// <para>
-/// <see cref="Global"/> is the one space the module shares; tests create
-/// their own.
+/// <see cref="Global"/> is the pool the module shares; tests create their own.
 /// </para>
 /// </remarks>
 public sealed class ProviderSpace : IDisposable
 {
+    /// <summary>The reads that run at once by default.</summary>
+    public const int DefaultSize = 4;
+
     private static readonly Lazy<ProviderSpace> s_global = new(() => new ProviderSpace());
 
-    private readonly Runspace _runspace;
-    private readonly SemaphoreSlim _turn = new(1, 1);
-    private readonly Dictionary<string, DriveSpec> _mirrored = new(StringComparer.OrdinalIgnoreCase);
+    private readonly SemaphoreSlim _turn;
+    private readonly Stack<Lane> _free = new();
+    private readonly List<Lane> _lanes = [];
+    private readonly Lock _lanesLock = new();
     private bool _disposed;
 
-    /// <summary>A new space with the default session state (built-in providers; others load on demand).</summary>
-    public ProviderSpace()
+    /// <summary>A new pool of up to <paramref name="size"/> runspaces with the default session state (built-in providers; others load on demand).</summary>
+    public ProviderSpace(int size = DefaultSize)
     {
-        _runspace = RunspaceFactory.CreateRunspace(InitialSessionState.CreateDefault2());
-        _runspace.ThreadOptions = PSThreadOptions.ReuseThread;
-        _runspace.Name = "PwrZTree";
-        _runspace.Open();
+        ArgumentOutOfRangeException.ThrowIfLessThan(size, 1);
+        Size = size;
+        _turn = new SemaphoreSlim(size, size);
+    }
+
+    /// <summary>How many reads run at once.</summary>
+    public int Size { get; }
+
+    /// <summary>The runspaces opened so far (at most <see cref="Size"/>).</summary>
+    public int Opened
+    {
+        get
+        {
+            lock (_lanesLock)
+            {
+                return _lanes.Count;
+            }
+        }
     }
 
     /// <summary>The space shared by the module, created on first use and closed when the module is removed.</summary>
@@ -70,23 +93,25 @@ public sealed class ProviderSpace : IDisposable
         ArgumentNullException.ThrowIfNull(script);
         ObjectDisposedException.ThrowIf(_disposed, this);
         await _turn.WaitAsync(cancellationToken).ConfigureAwait(false);
+        var lane = Take();
         try
         {
-            if (drive is not null && !(_mirrored.TryGetValue(drive.Name, out var known) && known == drive))
+            if (drive is not null && !(lane.Mirrored.TryGetValue(drive.Name, out var known) && known == drive))
             {
-                await RunAsync(MirrorScript, drive.Parameters(), cancellationToken).ConfigureAwait(false);
-                _mirrored[drive.Name] = drive;
+                await RunAsync(lane, MirrorScript, drive.Parameters(), cancellationToken).ConfigureAwait(false);
+                lane.Mirrored[drive.Name] = drive;
             }
 
-            return await RunAsync(script, parameters, cancellationToken).ConfigureAwait(false);
+            return await RunAsync(lane, script, parameters, cancellationToken).ConfigureAwait(false);
         }
         finally
         {
+            Give(lane);
             _turn.Release();
         }
     }
 
-    /// <summary>Closes the runspace; pipelines still running are stopped.</summary>
+    /// <summary>Closes the runspaces; pipelines still running are stopped.</summary>
     public void Dispose()
     {
         if (_disposed)
@@ -95,16 +120,59 @@ public sealed class ProviderSpace : IDisposable
         }
 
         _disposed = true;
-        _runspace.Dispose();
+        lock (_lanesLock)
+        {
+            foreach (var lane in _lanes)
+            {
+                lane.Runspace.Dispose();
+            }
+        }
+
         _turn.Dispose();
     }
 
-    private async Task<IReadOnlyList<PSObject>> RunAsync(
-        string script, IDictionary<string, object?>? parameters, CancellationToken cancellationToken)
+    // A free lane, or a new one (the semaphore says there is room for it).
+    private Lane Take()
+    {
+        lock (_lanesLock)
+        {
+            if (_free.TryPop(out var lane))
+            {
+                return lane;
+            }
+
+            var runspace = RunspaceFactory.CreateRunspace(InitialSessionState.CreateDefault2());
+            runspace.ThreadOptions = PSThreadOptions.ReuseThread;
+            runspace.Name = $"PwrZTree {_lanes.Count + 1}";
+            runspace.Open();
+            lane = new Lane(runspace);
+            _lanes.Add(lane);
+            return lane;
+        }
+    }
+
+    private void Give(Lane lane)
+    {
+        lock (_lanesLock)
+        {
+            _free.Push(lane);
+        }
+    }
+
+    // One runspace of the pool, and the drives mirrored into it.
+    private sealed class Lane(Runspace runspace)
+    {
+        public Runspace Runspace { get; } = runspace;
+
+        public Dictionary<string, DriveSpec> Mirrored { get; } = new(StringComparer.OrdinalIgnoreCase);
+    }
+
+    private static async Task<IReadOnlyList<PSObject>> RunAsync(
+        Lane lane, string script, IDictionary<string, object?>? parameters, CancellationToken cancellationToken)
     {
         cancellationToken.ThrowIfCancellationRequested();
         using var ps = PowerShell.Create();
-        ps.Runspace = _runspace;
+        ps.Runspace = lane.Runspace;
         ps.AddScript(script);
         if (parameters is not null)
         {

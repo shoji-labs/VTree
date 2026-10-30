@@ -25,7 +25,7 @@ public sealed class LineEditor(string label, string text = "")
     public int Cursor { get; private set; } = text.Length;
 
     /// <summary>Earlier lines, newest first.</summary>
-    public IReadOnlyList<string> History { get; init; } = [];
+    public IReadOnlyList<string> History { get; set; } = []; // a host reading it off the UI thread sets it once read
 
     /// <summary>
     /// The line is a proposal (ZTW's rename prompt offers the current name):

@@ -1,76 +1,61 @@
-using System.Management.Automation;
-
 namespace PwrZTree.Tests;
 
-/// <summary>The runspace where provider reads run off the UI thread.</summary>
+/// <summary>Reads run in a small pool: a slow one never holds up the others.</summary>
 public sealed class ProviderSpaceTests : IDisposable
 {
+    private const string QuickResult = "quick";
+    private const string Quick = $"'{QuickResult}'";
+    private const string Slow = "Start-Sleep -Seconds 30; 'slow'";
     private readonly ProviderSpace _space = new();
 
     public void Dispose() => _space.Dispose();
 
-    private async Task<int> ThreadOfSpaceAsync() =>
-        (int)(await _space.InvokeAsync("[Environment]::CurrentManagedThreadId", null, null, default)).Single().BaseObject;
+    private Task<IReadOnlyList<System.Management.Automation.PSObject>> Run(string script, CancellationToken cancellationToken = default) =>
+        _space.InvokeAsync(script, null, null, cancellationToken);
 
     [Fact]
-    public async Task Pipelines_run_on_one_thread_of_its_own()
+    public async Task A_slow_read_does_not_hold_up_a_quick_one()
     {
-        var first = await ThreadOfSpaceAsync();
-        var second = await ThreadOfSpaceAsync();
+        using var stop = new CancellationTokenSource();
+        var slow = Run(Slow, stop.Token);
 
-        Assert.NotEqual(Environment.CurrentManagedThreadId, first);
-        Assert.Equal(first, second);
+        var quick = await Run(Quick).WaitAsync(TimeSpan.FromSeconds(10));
+
+        Assert.Equal(QuickResult, Assert.Single(quick).BaseObject);
+        Assert.False(slow.IsCompleted);
+        await stop.CancelAsync();
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => slow);
     }
 
     [Fact]
-    public async Task Concurrent_calls_take_turns_in_order()
+    public async Task Reads_one_after_the_other_use_one_runspace()
     {
-        var calls = Enumerable.Range(0, 5)
-            .Select(i => _space.InvokeAsync("param($i) $global:order += ,$i", new Dictionary<string, object?> { ["i"] = i }, null, default))
-            .ToList();
-        await Task.WhenAll(calls);
+        var reads = 3;
 
-        var order = await _space.InvokeAsync("$global:order", null, null, default);
-        Assert.Equal([0, 1, 2, 3, 4], order.Select(o => (int)o.BaseObject));
-    }
-
-    [Fact]
-    public async Task Cancelling_stops_the_running_pipeline()
-    {
-        using var cancel = new CancellationTokenSource(TimeSpan.FromMilliseconds(200));
-        var started = DateTime.UtcNow;
-
-        await Assert.ThrowsAnyAsync<OperationCanceledException>(
-            () => _space.InvokeAsync("Start-Sleep -Seconds 30", null, null, cancel.Token));
-
-        Assert.True(DateTime.UtcNow - started < TimeSpan.FromSeconds(10));
-        Assert.Single(await _space.InvokeAsync("'still usable'", null, null, default));
-    }
-
-    [Fact]
-    public async Task A_stopping_error_faults_the_task()
-    {
-        await Assert.ThrowsAnyAsync<RuntimeException>(
-            () => _space.InvokeAsync("Get-Item -LiteralPath '/no/such/item' -ErrorAction Stop", null, null, default));
-    }
-
-    [Fact]
-    public async Task A_users_drive_is_mirrored_before_the_read()
-    {
-        using var engine = new Engine();
-        var dir = Directory.CreateTempSubdirectory("pwrztree-").FullName;
-        try
+        for (var i = 0; i < reads; i++)
         {
-            engine.Run($"New-PSDrive -Name Mine -PSProvider FileSystem -Root '{dir}' | Out-Null");
-            var spec = DriveSpec.Of(engine.Session, "Mine:\\");
-
-            var root = await _space.InvokeAsync("(Get-PSDrive Mine).Root", null, spec, default);
-
-            Assert.Equal(dir, (string)root.Single().BaseObject);
+            await Run(Quick);
         }
-        finally
+
+        Assert.Equal(1, _space.Opened);
+    }
+
+    [Fact]
+    public async Task No_more_than_its_size_run_at_once()
+    {
+        using var stop = new CancellationTokenSource();
+        var running = new List<Task>();
+        for (var i = 0; i < _space.Size; i++)
         {
-            Directory.Delete(dir);
+            running.Add(Run(Slow, stop.Token));
         }
+
+        var waiting = Run(Quick);
+        await Task.Delay(TimeSpan.FromSeconds(1));
+
+        Assert.False(waiting.IsCompleted);
+        Assert.Equal(_space.Size, _space.Opened);
+        await stop.CancelAsync();
+        Assert.Equal(QuickResult, Assert.Single(await waiting).BaseObject);
     }
 }

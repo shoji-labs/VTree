@@ -131,8 +131,30 @@ public sealed class ZtwHistoryTests : IDisposable
     }
 
     [Fact]
-    public void The_first_time_ZTreeWins_own_file_is_copied()
+    public async Task The_store_changes_a_list_at_once_and_writes_the_file_off_the_UI_thread()
     {
+        using var space = new ProviderSpace();
+        var path = Path.Combine(_dir, "store", ZtwHistory.FileName);
+        var list = ZtwHistory.PSItemSpec;
+        var line = "*.log";
+        var store = new ZtwHistoryStore(path, [list], space);
+        await store.LoadAsync();
+
+        store.Add(list, line);
+
+        Assert.Equal(line, store.Recent(list)[0]);
+        var deadline = DateTime.UtcNow + TimeSpan.FromSeconds(10);
+        while (!(System.IO.File.Exists(path) && ZtwHistory.Recent(path, list) is [var written, ..] && written == line))
+        {
+            Assert.True(DateTime.UtcNow < deadline, "the line never reached the file");
+            await Task.Delay(TimeSpan.FromMilliseconds(25));
+        }
+    }
+
+    [Fact]
+    public async Task The_first_time_ZTreeWins_own_file_is_copied()
+    {
+        using var space = new ProviderSpace();
         var install = Directory.CreateDirectory(Path.Combine(_dir, "ZTreeWin")).FullName;
         var program = Path.Combine(install, "ZTW64.EXE");
         System.IO.File.WriteAllText(program, string.Empty);
@@ -147,11 +169,11 @@ public sealed class ZtwHistoryTests : IDisposable
         Environment.SetEnvironmentVariable("PATH", install + Path.PathSeparator + path);
         try
         {
-            var from = ZtwHistory.Seed(_engine.Session, mine);
+            var from = await ZtwHistory.SeedAsync(space, mine);
 
             Assert.Equal(Path.Combine(install, ZtwHistory.FileName), from);
             Assert.Equal(ZtreeWins, Text(mine));
-            Assert.Null(ZtwHistory.Seed(_engine.Session, mine)); // only the first time
+            Assert.Null(await ZtwHistory.SeedAsync(space, mine)); // only the first time
         }
         finally
         {
