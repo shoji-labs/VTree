@@ -32,8 +32,10 @@
             Records    = 'Convert-FromJson -LiteralPath $Path'
         }
         @{
+            # XML, and files that are XML by another name: NuGet's package
+            # manifests and .NET's resources.
             Name       = 'Xml'
-            Extensions = '.xml'
+            Extensions = '.xml', '.nuspec', '.resx'
             Show       = 'Tree'
             Records    = 'Convert-FromXml -LiteralPath $Path'
         }

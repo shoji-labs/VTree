@@ -194,6 +194,20 @@ public sealed class DataViewerTests : IDisposable
         Assert.Contains(model.Root.Children, c => c.Item.Name.StartsWith(group, StringComparison.Ordinal));
     }
 
+    [Theory]
+    [InlineData("Viewer.nuspec", "metadata", "<package><metadata><id>Viewer</id></metadata></package>")]
+    [InlineData("Strings.resx", "data", "<root><data name='Title'><value>Viewer</value></data></root>")]
+    public async Task Package_manifests_and_resources_are_xml_and_open_as_a_tree(string fileName, string element, string text)
+    {
+        // user, 2026-10-29: ".nuspec and .resx should open structured".
+        const string xml = "Xml";
+        var file = Write(fileName, text);
+
+        Assert.Equal(xml, ViewerFor(file)?.Name);
+        var model = await TreeAsync(file);
+        Assert.Contains(model.Root.Children, c => c.Item.Name.StartsWith(element, StringComparison.Ordinal));
+    }
+
     [Fact]
     public async Task A_broken_file_shows_its_records_then_why_it_stopped()
     {

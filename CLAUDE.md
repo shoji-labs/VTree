@@ -3867,7 +3867,7 @@ viewer (spec §3.8), on any provider and any size.
   the text, use underline". The first version (2026-10-24) showed records
   as `Out-String` text (PowerShell's table or list format); it is gone.
   - **Records are objects** (`RecordReader`): `.json`, `.jsonl`, `.ndjson`,
-    `.geojson` (`Convert-FromJson`), `.xml` and MSBuild's `.*proj`,
+    `.geojson` (`Convert-FromJson`), `.xml`, `.nuspec`, `.resx` and MSBuild's `.*proj`,
     `.props`, `.targets` (`Convert-FromXml`; user, 2026-10-29: "msbuild
     files, but also xml files"; an entry's `Extensions` take wildcards,
     `ViewerEntry.Takes`), `.csv`,
