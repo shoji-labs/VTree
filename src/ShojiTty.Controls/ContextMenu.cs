@@ -19,8 +19,8 @@ public sealed record MenuItem(string Label, Action? Invoke = null)
     /// </summary>
     public Color? Light { get; init; }
 
-    /// <summary>Text at the right of the item (a job's state: "running", "failed").</summary>
-    public string? Detail { get; init; }
+    /// <summary>Text at the right of the item (a job's state: "running", "failed"); the host may fill it in once read, the menu open (set on the UI thread).</summary>
+    public string? Detail { get; set; }
 
     /// <summary>A job's progress (0 to 100) at the right of the item, as a <see cref="ProgressBar"/>, instead of a <see cref="Detail"/>; or null.</summary>
     public int? Progress { get; init; }

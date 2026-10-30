@@ -7,11 +7,12 @@ namespace PwrZTree;
 
 /// <summary>
 /// PowerShell's list views (the format data <c>Format-List</c> uses), looked
-/// up in the user's session, so the user's own format files count too.
+/// up in a session that loaded the user's profiles, so the user's own format
+/// files count too.
 /// </summary>
 /// <remarks>
-/// Cached per type name, including "no list view". Call on the user's
-/// pipeline thread. <see cref="Clear"/> after <c>Update-FormatData</c>.
+/// Cached per type name, including "no list view". Call on that session's
+/// thread, never the UI's (a view reads the item). <see cref="Clear"/> after <c>Update-FormatData</c>.
 /// </remarks>
 public sealed class ListViews
 {

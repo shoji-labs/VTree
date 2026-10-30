@@ -32,6 +32,18 @@ public sealed class ItemInfoTests : IDisposable
 
     private static InfoLine LineOf(ItemInfo info, string label) => info.Lines.Single(l => l.Label == label);
 
+    private ConsoleSpace StartSpace() => ConsoleSpace.Start(_engine.Session, tags: null, loadProfile: false);
+
+    private InfoSections Sections() => new(_engine.Session, StartSpace);
+
+    // The panel's lines once the item has been read, off the UI thread (they come at once without its view).
+    private static async Task<IReadOnlyList<InfoLine>> ReadAsync(InfoSections sections, TreeNode cursor, TreeModel model)
+    {
+        sections.For(cursor, model);
+        await sections.Reading!;
+        return sections.For(cursor, model);
+    }
+
     [Fact]
     public Task A_folder_shows_what_Format_List_shows() => _engine.OnUiThreadAsync(() =>
     {
@@ -173,10 +185,14 @@ public sealed class ItemInfoTests : IDisposable
         var source = new ProviderTreeSource(_engine.Session, new ProviderSpace());
         var model = new TreeModel(source, source.ItemFor(_dir));
         await model.LogAsync(model.Root);
-        var sections = new InfoSections(_engine.Session);
+        using var sections = Sections();
 
-        var lines = sections.For(model.Root, model);
+        var first = sections.For(model.Root, model);
+        var lines = await ReadAsync(sections, model.Root, model);
 
+        Assert.NotNull(first.Single(l => l.IsPath).Work);                 // being read: the ring turns on the item's line
+        Assert.DoesNotContain(first, l => l.Label == "CreationTime");     // nothing of the item before it is read
+        Assert.Null(lines.Single(l => l.IsPath).Work);
         Assert.Equal("ITEMS *", lines[0].Label);
         Assert.Equal(InfoLineKind.Separator, lines[1].Kind);
         Assert.StartsWith("VOLUME ", lines[2].Label, StringComparison.Ordinal); // a FileSystem drive is a volume
@@ -189,13 +205,36 @@ public sealed class ItemInfoTests : IDisposable
     });
 
     [Fact]
+    public Task While_an_item_is_read_only_the_latest_one_asked_for_waits() => _engine.OnUiThreadAsync(async () =>
+    {
+        var source = new ProviderTreeSource(_engine.Session, new ProviderSpace());
+        var model = new TreeModel(source, source.ItemFor(_dir));
+        await model.LogAsync(model.Root);
+        using var sections = Sections();
+        var passed = new PSItemEntry("passed", Path.Combine(_dir, "passed"));
+        var latest = new PSItemEntry("latest", Path.Combine(_dir, "latest"));
+
+        sections.For(model.Root, model);
+        var first = sections.Reading!;
+        sections.For(model.Root, model, item: passed);
+        var skipped = sections.Reading!;
+        sections.For(model.Root, model, item: latest);
+        var waiting = sections.Reading!;
+        await first;
+        await waiting;
+
+        Assert.True(skipped.IsCanceled);
+        Assert.True(waiting.IsCompletedSuccessfully);
+    });
+
+    [Fact]
     public Task The_volumes_statistics_add_up_the_items_the_tree_counted_in_every_logged_container() => _engine.OnUiThreadAsync(async () =>
     {
         var source = new ProviderTreeSource(_engine.Session, new ProviderSpace());
         var model = new TreeModel(source, source.ItemFor(_dir));
         await model.LogBranchAsync(model.Root); // the root (no items of its own) and sub (notes.txt)
         var sub = model.Root.Children.Single();
-        var sections = new InfoSections(_engine.Session) { LeafTotalsOf = path => source.TotalsOf(path) };
+        using var sections = new InfoSections(_engine.Session, StartSpace) { LeafTotalsOf = source.TotalsOf };
         var (items, bytes) = (1L, 5L); // notes.txt: "hello"
 
         var lines = sections.For(sub, model).ToList();
@@ -216,9 +255,9 @@ public sealed class ItemInfoTests : IDisposable
         var source = new ProviderTreeSource(_engine.Session, new ProviderSpace());
         var model = new TreeModel(source, source.ItemFor(env));
         await model.LogAsync(model.Root);
-        var sections = new InfoSections(_engine.Session);
+        using var sections = Sections();
 
-        var lines = sections.For(model.Root, model);
+        var lines = await ReadAsync(sections, model.Root, model);
 
         Assert.Contains(lines, l => l.Label == "CONTAINER Env:Environment");      // not its description, a sentence
         Assert.DoesNotContain(lines, l => l.Label.Contains("Available", StringComparison.Ordinal));

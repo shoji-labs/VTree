@@ -71,7 +71,9 @@ public static class ViewerSources
         ArgumentNullException.ThrowIfNull(entry);
         if ((entry.Data as PSObject)?.BaseObject is FileInfo file)
         {
-            return (new FileByteSource(file.FullName), null);
+            var path = file.FullName;
+            IByteSource Open() => new FileByteSource(path);
+            return (await Task.Run(Open, cancellationToken).ConfigureAwait(false), null); // opening reads the disk: never on the UI thread
         }
 
         var drive = DriveSpec.Of(session, entry.Path);

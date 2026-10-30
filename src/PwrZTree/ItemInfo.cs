@@ -25,8 +25,10 @@ namespace PwrZTree;
 /// <item>only for a truly unknown type (a <c>PSCustomObject</c>, a type with
 /// no format data), its properties (<see cref="ObjectInfo"/>).</item>
 /// </list>
-/// Build it on the user's pipeline thread: properties and list views are
-/// evaluated in the user's runspace, with the user's type and format data.
+/// Never build it on the UI thread: evaluating a view reads the item (a
+/// file's <c>VersionInfo</c> opens it; on OneDrive that downloads it).
+/// <see cref="InfoSections"/> builds it in a space with the user's profiles,
+/// so their type and format data count, on that space's thread.
 /// </remarks>
 public abstract class ItemInfo
 {
@@ -51,7 +53,7 @@ public abstract class ItemInfo
         }
 
         // A new wrapper made here takes its type members (Mode, LinkType...)
-        // from the user's runspace, not from the space that read the item.
+        // from this thread's runspace, not from the space that read the item.
         var own = item.BaseObject is PSCustomObject ? item : PSObject.AsPSObject(item.BaseObject);
         foreach (var name in item.TypeNames.Except(own.TypeNames))
         {

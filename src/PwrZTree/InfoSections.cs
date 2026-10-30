@@ -13,22 +13,45 @@ namespace PwrZTree;
 /// <see cref="ItemInfo"/>), and its error or mark if it has one.
 /// </summary>
 /// <remarks>
-/// Call on the user's pipeline thread. The drive and the item's view model
-/// are cached per node until <see cref="Invalidate(TreeNode)"/>, so a frame redrawn
-/// while a spinner turns does not evaluate format views again.
+/// <para>
+/// Call on the user's pipeline thread (the UI thread). Nothing that reads an
+/// item or a drive runs there (user, 2026-10-30: "ALL I/O operation on an
+/// item must always happen offthread"; a file's own list view reads it, for
+/// its <c>VersionInfo</c>, and on OneDrive that downloads it): the drive's
+/// free space and the item's <see cref="ItemInfo"/> are read in a
+/// <see cref="ConsoleSpace"/> of their own (the user's profiles loaded, so
+/// their format views count), and until they come the panel shows a
+/// <see cref="BusyRing"/> on the item's line.
+/// </para>
+/// <para>
+/// One read at a time; while one runs, only the latest item asked for waits
+/// (holding Down reads nothing in between). What was read is cached per item
+/// until <see cref="Invalidate(TreeNode)"/>.
+/// </para>
 /// </remarks>
-public sealed class InfoSections
+public sealed class InfoSections : IDisposable
 {
     private readonly SessionState _session;
-    private readonly ListViews _views;
-    private readonly Dictionary<string, (IReadOnlyList<InfoLine> Drive, InfoLine Path, ItemInfo Info)> _cache = new(LiveTree.PathComparer);
+    private readonly Func<ConsoleSpace> _start;
+    private readonly Dictionary<string, Description> _cache = new(LiveTree.PathComparer);
+    private ConsoleSpace? _space;
+    private ListViews? _views; // the space's, used on its thread only
+    private Description? _reading;
+    private Description? _next;
 
-    /// <summary>Sections over <paramref name="session"/> (the user's).</summary>
-    public InfoSections(SessionState session)
+    /// <summary>
+    /// Sections over <paramref name="session"/> (the user's), reading in the
+    /// space <paramref name="start"/> makes when the first item is described
+    /// (<see cref="ConsoleSpace.Start"/>, the user's profiles loaded).
+    /// </summary>
+    public InfoSections(SessionState session, Func<ConsoleSpace> start)
     {
         _session = session ?? throw new ArgumentNullException(nameof(session));
-        _views = new ListViews(session);
+        _start = start ?? throw new ArgumentNullException(nameof(start));
     }
+
+    /// <summary>The read of the item last asked for, or null: it is done when its lines are.</summary>
+    public Task? Reading { get; private set; }
 
     /// <summary>The file spec shown in the first section (no filter yet: everything).</summary>
     public string PSItemSpec { get; set; } = "*";
@@ -82,8 +105,10 @@ public sealed class InfoSections
         {
             entry = Describe(path, item is null ? cursor.Item.Data : item.Data);
             _cache[path] = entry;
+            Read(entry);
         }
 
+        Reading = entry.Done.Task;
         var lines = new List<InfoLine> { InfoLine.Text("ITEMS " + PSItemSpec), InfoLine.Separator };
         lines.AddRange(entry.Drive);
         lines.Add(InfoLine.Separator);
@@ -156,10 +181,11 @@ public sealed class InfoSections
         }
 
         lines.Add(InfoLine.Separator);
-        lines.Add(entry.Path);
+        lines.Add(entry.Info is null ? entry.Path with { Work = entry.Done.Task } : entry.Path);
+        var info = entry.Info?.Lines ?? [];
         if (item is not null)
         {
-            lines.AddRange(entry.Info.Lines);
+            lines.AddRange(info);
             return lines;
         }
         if (cursor.Error is { } error)
@@ -174,7 +200,7 @@ public sealed class InfoSections
             lines.Add(new InfoLine("Mark", what) { ValueStyle = Colors.For(mark.Attention) });
         }
 
-        lines.AddRange(entry.Info.Lines);
+        lines.AddRange(info);
         return lines;
     }
 
@@ -186,56 +212,160 @@ public sealed class InfoSections
     }
 
     /// <summary>Forgets what was read about the item at <paramref name="path"/>.</summary>
-    public void Invalidate(string path) => _cache.Remove(path);
+    public void Invalidate(string path)
+    {
+        if (_cache.Remove(path, out var entry) && entry == _next)
+        {
+            Skip(entry);
+        }
+    }
 
     /// <summary>Forgets everything (e.g. after <c>Update-FormatData</c>).</summary>
     public void Clear()
     {
+        if (_next is { } waiting)
+        {
+            Skip(waiting);
+        }
+
         _cache.Clear();
-        _views.Clear();
+        _space?.Post(ForgetViews);
     }
 
-    private (IReadOnlyList<InfoLine>, InfoLine, ItemInfo) Describe(string path, object? data)
+    /// <summary>Closes the space the items are read in.</summary>
+    public void Dispose() => _space?.Dispose();
+
+    // What can be said at once, on the UI thread, without reading anything:
+    // the drive's name and kind, the item's path and link. The rest is read.
+    private Description Describe(string path, object? data)
     {
-        var drive = new List<InfoLine>();
-        Hyperlink? link = null;
+        var entry = new Description(this, path, data);
         try
         {
             var native = _session.Path.GetUnresolvedProviderPathFromPSPath(path, out var provider, out var psDrive);
             var isFileSystem = provider.Name == "FileSystem";
-            link = ItemInfo.LinkFor(data);
+            var link = ItemInfo.LinkFor(data);
             if (link is null && isFileSystem && Path.IsPathFullyQualified(native))
             {
                 link = Hyperlink.ForFile(native);
             }
 
+            entry.Path = entry.Path with { Link = link };
             if (psDrive is not null)
             {
                 var name = SessionMode.DriveLabel(psDrive); // "C:" before its label, as ZTW ("C:OSDisk"); "/ " on Unix
-                drive.Add(InfoLine.Text($"{KindOf(provider)} {name}{(name.EndsWith(':') ? "" : " ")}{DriveLabelOf(psDrive, provider, isFileSystem)}"));
-                if (FreeBytes(psDrive) is { } free)
-                {
-                    drive.Add(InfoLine.Text("   Available"));
-                    drive.Add(new InfoLine(string.Empty, ItemInfo.Text(free, "N0")));
-                }
+                entry.Drive.Add(InfoLine.Text($"{KindOf(provider)} {name}{(name.EndsWith(':') ? "" : " ")}{DriveLabelOf(psDrive, provider, isFileSystem)}"));
+                entry.PSDrive = psDrive;
+                entry.Mirror = DriveSpec.Of(_session, path);
             }
         }
         catch (Exception ex) when (ex is RuntimeException or ArgumentException or NotSupportedException)
         {
-            drive.Add(new InfoLine("Drive", ex.Message) { ValueStyle = Colors.Error });
+            entry.Drive.Add(new InfoLine("Drive", ex.Message) { ValueStyle = Colors.Error });
         }
 
-        ItemInfo info;
+        return entry;
+    }
+
+    // Reads it now, or after the read running: then only the latest waits.
+    private void Read(Description entry)
+    {
+        if (_reading is not null)
+        {
+            if (_next is { } skipped)
+            {
+                Skip(skipped);
+            }
+
+            _next = entry;
+            return;
+        }
+
+        _reading = entry;
+        _ = ReadAsync(entry);
+    }
+
+    // A waiting item no longer wanted: forgotten, so it is read when it is shown again.
+    private void Skip(Description entry)
+    {
+        _next = null;
+        _cache.Remove(entry.Item);
+        entry.Done.TrySetCanceled();
+    }
+
+    // In the space, off the UI thread; back on it (its context) to take the answer.
+    private async Task ReadAsync(Description entry)
+    {
+        _space ??= _start();
+        var colors = Colors;
+        (object? Free, ItemInfo Info) answer;
         try
         {
-            info = ItemInfo.For(data as PSObject, path, _views);
+            answer = await _space.InvokeAsync(entry.ReadIn);
         }
-        catch (RuntimeException ex)
+        catch (Exception ex) when (ex is RuntimeException or InvalidOperationException)
         {
-            info = new FailedInfo(ex.Message, Colors.Error);
+            answer = (null, new FailedInfo(ex.Message, colors.Error));
         }
 
-        return (drive, new InfoLine(path) { Kind = InfoLineKind.Text, IsPath = true, Link = link }, info);
+        if (answer.Free is { } free)
+        {
+            entry.Drive.Add(InfoLine.Text("   Available"));
+            entry.Drive.Add(new InfoLine(string.Empty, ItemInfo.Text(free, "N0")));
+        }
+
+        entry.Info = answer.Info;
+        entry.Done.TrySetResult();
+        _reading = null;
+        if (_next is { } next)
+        {
+            _next = null;
+            Read(next);
+        }
+    }
+
+    // Format views are looked up anew (after Update-FormatData), on the space's thread.
+    private void ForgetViews(SessionState space) => _views?.Clear();
+
+    // The space's list views, made on its thread the first time.
+    private ListViews ViewsIn(SessionState space) => _views ??= new ListViews(space);
+
+    // One item's lines: the quick part at once, the rest when it has been read.
+    private sealed class Description(InfoSections owner, string item, object? data)
+    {
+        public string Item { get; } = item;
+
+        public object? Data { get; } = data;
+
+        public List<InfoLine> Drive { get; } = [];
+
+        public InfoLine Path { get; set; } = new(item) { Kind = InfoLineKind.Text, IsPath = true };
+
+        public PSDriveInfo? PSDrive { get; set; }
+
+        public DriveSpec? Mirror { get; set; }
+
+        // Null until read.
+        public ItemInfo? Info { get; set; }
+
+        public TaskCompletionSource Done { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        // On the space's thread: the drive's free space and the item's view
+        // model, evaluated with the space's type and format data. Reading may
+        // fail as reading does (a file gone, access denied): said in red.
+        public (object? Free, ItemInfo Info) ReadIn(SessionState space)
+        {
+            try
+            {
+                ConsoleSpace.Mirror(space, Mirror); // a drive made with New-PSDrive is there too
+                var free = PSDrive is null ? null : FreeBytes(PSDrive);
+                return (free, ItemInfo.For(Data as PSObject, Item, owner.ViewsIn(space)));
+            }
+            catch (Exception ex) when (ex is RuntimeException or IOException or UnauthorizedAccessException)
+            {
+                return (null, new FailedInfo(ex.Message, ItemInfo.ErrorStyle));
+            }
+        }
     }
 
     // After the drive's name: a disk's volume label (its Description), as ZTW

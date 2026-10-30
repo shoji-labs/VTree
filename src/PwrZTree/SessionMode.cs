@@ -108,7 +108,7 @@ public sealed class SessionMode : IDisposable
     private Element? _otherViewer;
     private Window? _viewWindow;
     private readonly List<IDisposable> _viewed = []; // what the views read: their models, record streams
-    private ViewerConfiguration? _viewers; // which viewer opens which file: Viewers.psd1 at every level
+    private ConsoleSpace? _viewerSpace; // where the viewer for a file is chosen (Viewers.psd1 at every level), off the UI thread
 
     // Pictures (CLAUDE.md, "Images in the viewer"): a file whose viewer
     // shows images has its picture at the Info panel's foot while it has the
@@ -210,7 +210,7 @@ public sealed class SessionMode : IDisposable
         _tags.Changed += (s, e) => _ui.Post(() => { });
         _status = tagWarning ?? "";
         _source = new ProviderTreeSource(session, _space);
-        _sections = new InfoSections(session)
+        _sections = new InfoSections(session, StartProfileSpace) // the item is read there, off the UI thread
         {
             LeafTotalsOf = path => _source.TotalsOf(path), // ZTW's statistics, as the tree counted them
             TaggedTotals = TaggedTotals,
@@ -262,7 +262,7 @@ public sealed class SessionMode : IDisposable
         // Folder decorations from the user's prompt, for every logged tree,
         // rendered off the UI thread in a space that loaded the user's
         // profiles (their prompt: oh-my-posh's...); a frame follows each.
-        _prompts = new FolderPrompts(session, () => ConsoleSpace.Start(session, tags: null, _options.LoadProfile));
+        _prompts = new FolderPrompts(session, StartProfileSpace);
         _prompts.Failed += (s, e) => _status = $"prompt failed in {e.Path}: {e.Error.Message}";
         _prompts.Rendered += (s, e) => _ui.Post(() => { });
 
@@ -348,6 +348,11 @@ public sealed class SessionMode : IDisposable
     public static bool StartedWithoutProfile() =>
         Environment.GetCommandLineArgs().Any(a => a.Equals("-NoProfile", StringComparison.OrdinalIgnoreCase) || a.Equals("-nop", StringComparison.OrdinalIgnoreCase));
 
+    // A runspace on its own thread with the user's profiles loaded (their
+    // prompt, their format views), where folder prompts and the Info panel's
+    // items are read off the UI thread; each user of one makes its own.
+    private ConsoleSpace StartProfileSpace() => ConsoleSpace.Start(_session, tags: null, _options.LoadProfile);
+
     /// <inheritdoc/>
     public void Dispose()
     {
@@ -359,6 +364,8 @@ public sealed class SessionMode : IDisposable
 
         _promptInput?.Dispose();
         _prompts.Dispose();
+        _sections.Dispose();
+        _viewerSpace?.Dispose();
         DisposeViewed();
         foreach (var drive in _drives)
         {
@@ -1143,18 +1150,35 @@ public sealed class SessionMode : IDisposable
         var items = found.Select(o =>
         {
             var d = (PSDriveInfo)o.BaseObject;
-            var free = o.Properties["Free"]?.Value is { } value and IConvertible ? $"{Convert.ToInt64(value, CultureInfo.InvariantCulture) / (1024L * 1024 * 1024):N0} GB free" : null;
-            return new MenuItem($"{DriveLabel(d),-10} {d.Provider.Name,-12} {d.Root}", () => Log(d, DriveRoot(d)))
+            var item = new MenuItem($"{DriveLabel(d),-10} {d.Provider.Name,-12} {d.Root}", () => Log(d, DriveRoot(d)))
             {
                 // ZTW's Log takes the drive's letter: L then S logs S: at once, no Enter.
                 // Longer names (Env, HKCU) are reached by typing their first letter.
                 Key = d.Name.Length == 1 ? char.ToLowerInvariant(d.Name[0]) : null,
-                Detail = free,
                 Light = _drives.Any(l => l.Drive.Name == d.Name) ? _desktop.TaskBar.IdleLight : null,
             };
+            if (d.Provider.Name == "FileSystem")
+            {
+                Guarded("Log", () => FillFreeAsync(item, d));
+            }
+
+            return item;
         }).ToList();
         var at = View.ScreenBounds;
         new ContextMenu(items).Show(_screen, at.Row, at.Column + 2);
+    }
+
+    // A drive's free space asks the volume (a disconnected network share
+    // answers late or never): read in the global space, off the UI thread,
+    // and shown in the open menu when it comes ("…" until then).
+    private async Task FillFreeAsync(MenuItem item, PSDriveInfo drive)
+    {
+        item.Detail = "…";
+        var free = await _space.InvokeAsync("param([string] $Name) (Get-PSDrive -Name $Name).Free",
+            new Dictionary<string, object?> { ["Name"] = drive.Name }, DriveSpec.Of(_session, DriveRoot(drive)), CancellationToken.None);
+        item.Detail = free.Count > 0 && free[0]?.BaseObject is { } value and IConvertible
+            ? $"{Convert.ToInt64(value, CultureInfo.InvariantCulture) / (1024L * 1024 * 1024):N0} GB free"
+            : null;
     }
 
     private void OnNavigate(object? sender, NavigateEventArgs e)
@@ -1726,10 +1750,10 @@ public sealed class SessionMode : IDisposable
     {
         CloseViewer();
         var file = (entry.Data as PSObject)?.BaseObject as FileInfo;
-        var (bytes, notice) = await ViewerSources.OpenAsync(_session, _space, entry, _size.Width);
+        var (bytes, notice) = await Reading($"opening {entry.Name}", ViewerSources.OpenAsync(_session, _space, entry, _size.Width));
         var raw = NewViewer(new ViewerModel(bytes) { Notice = notice, Colorizer = await ColorizerForAsync(entry.Name) });
         _viewed.Add(raw.Model);
-        var viewer = file is null ? null : ViewerFor(file);
+        var viewer = file is null ? null : await Reading($"choosing a viewer for {entry.Name}", ViewerForAsync(file.FullName));
         if (viewer?.Show == ViewerShow.Image)
         {
             ShowPictures(raw, entry, viewer, file!);
@@ -2038,8 +2062,29 @@ public sealed class SessionMode : IDisposable
         }
 
         _previewChecked = path;
-        var viewer = path is null ? null : ViewerFor(new FileInfo(path));
-        var pictures = viewer?.Show == ViewerShow.Image ? viewer : null;
+        if (path is null)
+        {
+            ShowPreview(null, null);
+            return;
+        }
+
+        Guarded("Preview", ChoosePreviewAsync);
+    }
+
+    // The viewer for the file the cursor rests on is chosen off the UI
+    // thread; a choice that comes after the cursor moved on is dropped.
+    private async Task ChoosePreviewAsync()
+    {
+        var path = _previewChecked!;
+        var viewer = await ViewerForAsync(path);
+        if (string.Equals(path, _previewWanted, PathComparison))
+        {
+            ShowPreview(viewer?.Show == ViewerShow.Image ? viewer : null, path);
+        }
+    }
+
+    private void ShowPreview(ViewerEntry? pictures, string? path)
+    {
         _previewFeed.Show(pictures, pictures is null ? null : path);
         _preview.IsVisible = pictures is not null;
     }
@@ -2223,13 +2268,31 @@ public sealed class SessionMode : IDisposable
         }
     }
 
-    // The first viewer of the configuration that takes the file: by its
-    // extension, then its required commands, then its test. Problems reading
-    // the configuration, or running a test, are said; the next entry is tried.
-    private ViewerEntry? ViewerFor(FileInfo file)
+    // The first viewer of the configuration that takes the file, chosen off
+    // the UI thread (reading Viewers.psd1 at every level, finding the
+    // required commands and running a test all read the disk; a test reads
+    // the file itself): in a space with the user's profiles, so the commands
+    // and tests are theirs. Problems are said once it is chosen.
+    private async Task<ViewerEntry?> ViewerForAsync(string path)
+    {
+        _viewerSpace ??= StartProfileSpace();
+        var choice = new ViewerChoice(path, DriveSpec.Of(_session, path));
+        await _viewerSpace.InvokeAsync(choice.Choose);
+        foreach (var problem in choice.Problems)
+        {
+            Say(problem);
+        }
+
+        return choice.Viewer;
+    }
+
+    // Which viewer opens one file: by its extension, then its required
+    // commands, then its test. Problems reading the configuration, or
+    // running a test, are kept; the next entry is tried.
+    private sealed class ViewerChoice(string path, DriveSpec? drive)
     {
         // A viewer's test, with $Path; the required commands first (they may autoload).
-        const string Takes = """
+        private const string Takes = """
             & {
                 param([string] $Path, [string[]] $Requires, [string] $Test)
                 if (@($Requires | Where-Object { -not (Get-Command $_ -ErrorAction Ignore) }).Count -gt 0) { return $false }
@@ -2237,30 +2300,45 @@ public sealed class SessionMode : IDisposable
                 [bool] (& ([scriptblock]::Create($Test)))
             } @args
             """;
-        _viewers ??= new ViewerConfiguration(_session);
-        var entries = _viewers.Load();
-        if (_viewers.Problems.Count > 0)
-        {
-            Say("Viewers.psd1: " + string.Join(" · ", _viewers.Problems));
-        }
 
-        foreach (var viewer in entries.Where(v => v.Takes(file.Extension)))
+        public ViewerEntry? Viewer { get; private set; }
+
+        public List<string> Problems { get; } = [];
+
+        // On the space's thread.
+        public void Choose(SessionState space)
         {
-            try
+            ConsoleSpace.Mirror(space, drive);
+            var viewers = new ViewerConfiguration(space);
+            var entries = viewers.Load();
+            if (viewers.Problems.Count > 0)
             {
-                if (_session.InvokeCommand.InvokeScript(Takes, file.FullName, viewer.Requires.ToArray(), viewer.Test ?? string.Empty)
-                    .FirstOrDefault()?.BaseObject is true)
+                Problems.Add("Viewers.psd1: " + string.Join(" · ", viewers.Problems));
+            }
+
+            var extension = Path.GetExtension(path);
+            foreach (var viewer in entries)
+            {
+                if (!viewer.Takes(extension))
                 {
-                    return viewer;
+                    continue;
+                }
+
+                try
+                {
+                    if (space.InvokeCommand.InvokeScript(Takes, path, viewer.Requires.ToArray(), viewer.Test ?? string.Empty)
+                        .FirstOrDefault()?.BaseObject is true)
+                    {
+                        Viewer = viewer;
+                        return;
+                    }
+                }
+                catch (RuntimeException ex)
+                {
+                    Problems.Add($"viewer {viewer.Name} ({viewer.Path}): {ex.Message}");
                 }
             }
-            catch (RuntimeException ex)
-            {
-                Say($"viewer {viewer.Name} ({viewer.Path}): {ex.Message}");
-            }
         }
-
-        return null;
     }
 
     // The drive a viewer mounts the file as (it stays mounted: L logs it like

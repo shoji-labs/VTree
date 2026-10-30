@@ -1374,6 +1374,43 @@ using co routines and awaitable code in C#, (very important)".
   panes; a line typed while a job animated the tree stayed intact; a click
   interrupted a half-typed line and `x` resumed it.
 
+### No item I/O on the UI thread (design rule, 2026-10-30)
+
+User: "I still see the UI hanging while trying to do an i/o operation,
+specially in a OneDrive drive. ALL I/O operation on an item must always
+happen offthread"; "even getting a file length could take forever, as the
+file needs to download. Our ring thing is our friend."
+- **Anything that reads an item or a drive runs off the UI thread**, and
+  what waits for it shows a `BusyRing` (or "…" in a menu). That includes
+  what looks cheap: a property a format view evaluates (`VersionInfo`
+  opens the file, so on a OneDrive placeholder it downloads it), a link's
+  target, a drive's free space (a disconnected share answers late or
+  never), `Test-Path`, `Get-Command` (it scans `PSModulePath`), and reading
+  configuration (the user's level is under Documents, on OneDrive).
+- Only what `Get-ChildItem` already filled in may be read on the UI thread
+  (the entry's name, length, dates, attributes, as the list shows them).
+- **Audit, 2026-10-30.** Moved off the UI thread:
+  - the Info panel's item and free space (`InfoSections`: a profile space,
+    the ring on the item's line, only the latest item waiting);
+  - choosing a viewer (`ViewerForAsync`), for the preview and for V;
+  - opening a file for the viewer;
+  - L's free space per drive.
+
+  Still on it, to move:
+  - `ZtwHistory` (reading and writing the prompts' history file);
+  - `Viewers`/`Languages`/`Theme`/`Menu`/`Settings` `.psd1` loads (V's
+    language, Alt+F6, F9, start);
+  - `Operations`' `ContainerOf`/`ParentsOf` (`Get-Item` when a job starts),
+    `GraftCheck` and Graft's `Exists`;
+  - Delete's and Prune's `LinkTarget` checks;
+  - `TypedPath.Complete` (Tab at a prompt: `TabExpansion2` lists folders);
+  - `ProviderTreeSource.ItemFor` when a drive is logged;
+  - Mount (V on a database);
+  - `FileClipboard`'s search of `PATH`.
+- `LocationSync`'s `SetLocation` stays on the UI thread: it is the user's
+  runspace, which only its pipeline thread may touch (rule 4). It reads only
+  the folder's own metadata.
+
 ### One console per drive (decided 2026-10-17)
 
 User: "what if there are multiple executes from different PSDrives? Will

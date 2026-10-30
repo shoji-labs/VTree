@@ -52,6 +52,12 @@ public sealed record InfoLine(string Label, string Value = "")
     /// </summary>
     public Hyperlink? Link { get; init; }
 
+    /// <summary>
+    /// What the line is waiting for (an item being read off the UI thread),
+    /// or null: while it runs, a <see cref="BusyRing"/> turns before the line.
+    /// </summary>
+    public Task? Work { get; init; }
+
     /// <summary>A rule across the panel.</summary>
     public static InfoLine Separator { get; } = new(string.Empty) { Kind = InfoLineKind.Separator };
 
@@ -137,6 +143,11 @@ public sealed class InfoPanel : Element
     private int _left;
 
     private ImageView? _preview;
+
+    /// <summary>The ring drawn before a line whose <see cref="InfoLine.Work"/> runs.</summary>
+    public BusyRing Ring => _ring ??= new BusyRing(this);
+
+    private BusyRing? _ring;
 
     /// <summary>
     /// A picture of the current item at the panel's foot (an image's
@@ -306,9 +317,16 @@ public sealed class InfoPanel : Element
                 canvas.Write(row, _left + ((inner - TextCells.Width(label)) / 2), label, Colors.Label);
                 return row + 1;
             case InfoLineKind.Text:
-                var shown = line.IsPath ? PathText.Compact(Printable(line.Label), inner) : label;
+                var start = BusyRing.IsRunning(line.Work) ? Ring.DrawAt(canvas, row, _left, line.Work) + 1 : _left;
+                var room = inner - (start - _left);
+                if (room <= 0)
+                {
+                    return row + 1;
+                }
+
+                var shown = line.IsPath ? PathText.Compact(Printable(line.Label), room) : TextCells.Truncate(label, room);
                 var textStyle = Over(Colors.Value, line.ValueStyle);
-                canvas.Write(row, _left, shown, line.Link is null ? textStyle : textStyle with { Underline = true }, line.Link);
+                canvas.Write(row, start, shown, line.Link is null ? textStyle : textStyle with { Underline = true }, line.Link);
                 return row + 1;
         }
 
