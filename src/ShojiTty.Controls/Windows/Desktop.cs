@@ -14,10 +14,10 @@ public sealed class Desktop : Element
 {
     private readonly List<Window> _windows = [];
     private readonly Dictionary<Window, TaskBarEntry> _entries = [];
-    private readonly Dictionary<Window, (SplitContainer Parent, int Index, int Size)> _fullScreen = [];
+    private readonly Dictionary<Window, (Element Parent, int Index, int Size)> _fullScreen = [];
 
-    /// <summary>A desktop tiling its windows in <paramref name="root"/>.</summary>
-    public Desktop(SplitContainer root)
+    /// <summary>A desktop tiling its windows in <paramref name="root"/> (a <see cref="Grid"/> or a <see cref="SplitContainer"/>).</summary>
+    public Desktop(Element root)
     {
         Root = Add(root ?? throw new ArgumentNullException(nameof(root)));
         TaskBar = Add(new TaskBar());
@@ -31,7 +31,7 @@ public sealed class Desktop : Element
     }
 
     /// <summary>The tiled windows.</summary>
-    public SplitContainer Root { get; }
+    public Element Root { get; }
 
     /// <summary>The taskbar.</summary>
     public TaskBar TaskBar { get; }
@@ -159,14 +159,22 @@ public sealed class Desktop : Element
         if (_fullScreen.Remove(window, out var place))
         {
             Remove(window);
-            place.Parent.Insert(place.Index, window, place.Size);
+            if (place.Parent is SplitContainer split)
+            {
+                split.Insert(place.Index, window, place.Size);
+            }
+            else
+            {
+                place.Parent.Insert(place.Index, window); // a grid's cell is the window's own (Grid.SetRow, SetColumn)
+            }
+
             window.IsFullScreen = false;
             window.ZIndex = 0;
         }
-        else if (window.Parent is SplitContainer parent)
+        else if (window.Parent is { } parent && parent != this)
         {
             var index = parent.Children.ToList().IndexOf(window);
-            _fullScreen[window] = (parent, index, parent.PreferredSize(window));
+            _fullScreen[window] = (parent, index, (parent as SplitContainer)?.PreferredSize(window) ?? 0);
             parent.Remove(window);
             Add(window);
             window.IsFullScreen = true;

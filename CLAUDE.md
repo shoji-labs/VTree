@@ -1488,7 +1488,7 @@ Widgets", it is in Controls now.
 - **Widgets is the framework**: elements, the screen, input dispatch,
   focus, navigation, `UiThread`, `UiTimer`, `RoutedCommand` (its label
   parsing is `RoutedCommand.LabelRuns`), themes, windows, the taskbar,
-  `SplitContainer`, `ContextMenu`, `LineEditor`, `TerminalPane`,
+  `SplitContainer`, `Grid`, `ContextMenu`, `LineEditor`, `TerminalPane`,
   `BusyRing`, `ProgressBar`.
 - `LayeringTests`: Widgets never depends on Controls; neither writes to
   the terminal.
@@ -3012,7 +3012,34 @@ User: "please have a proper measure and arrange", "Use WinUI names".
   right half, on 16:9 the bottom half, "dynamic if the size changes"):
   `SessionMode.ArrangeTiles` puts the consoles beside the Directory window
   when the window is wider than 2.2:1 in pixels (`CellPixelSize`, else
-  10×20), else under it, each half the screen.
+  10×20), else under it, half the screen.
+- **The tiles are a `Grid` with a grid inside** (built 2026-10-29; user:
+  the viewer "occludes the execute window, it should not", "use Grid like
+  in winui", "use Xaml rules like * char", "don't break the layout rules
+  for 32/9 and 16/9").
+  - **`Grid`** (Widgets): WinUI's names (`RowDefinitions`,
+    `ColumnDefinitions`, `GridLength`, `GridUnitType` Auto/Pixel/Star,
+    `Grid.SetRow`/`SetColumn`), lengths written as XAML writes them (`*`,
+    `2*`, `Auto`, `22` cells; a list as `"*,22"`).
+  - **Children in one cell overlay; the topmost visible one covers the
+    rest**: not drawn, not hit, not focusable (`Element.IsShown`,
+    `Grid.Covers`), laid out anew when uncovered.
+  - Unlike WinUI: a track with nothing visible takes no space; tracks in
+    use have a one-cell border the mouse drags (a fixed track takes the new
+    size, a `*` one the rest), or a row of windows' title bars as the
+    border; with no `*` track the last takes what is left.
+  - **The session**: `_tiles` has the browser's cell (`_browse`: the
+    Directory window `*` and Info `22`) and the programs' cell (consoles,
+    editors: `PlaceProgram`), beside it on 32:9 (`"*,half"` columns),
+    below on 16:9 (rows). `ArrangeTiles` only swaps the definitions;
+    nothing is taken out of the tiles.
+  - **The viewer, and `E` while a program is in view, go in the browser's
+    cell**, over the Directory window and Info, never over a console
+    (`PlaceViewer`, `EditBesideProgramsAsync`). With no program in view the
+    viewer fills the screen as before. Beside a console the footer lists
+    the viewer's commands (`VIEW`).
+  - `docs/design/grid-viewer-beside-console.png` (32:9),
+    `docs/design/grid-viewer-above-console.png` (16:9).
 - **Shown again is laid out anew**: hiding an element forgets where its
   subtree was arranged, so a minimised window restored to the same tiles
   still raises `LayoutUpdated`, and its pane clears and replays itself

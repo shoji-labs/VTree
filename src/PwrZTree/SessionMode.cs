@@ -64,9 +64,15 @@ public sealed class SessionMode : IDisposable
     private readonly SplitContainer _treeSlot = new(SplitOrientation.Rows); // holds the active drive's tree view
     private readonly SplitContainer _directory = new(SplitOrientation.Rows); // the Directory window's content: the tree above the item list
     private readonly Window _treeWindow;
-    private readonly SplitContainer _root = new(SplitOrientation.Rows); // holds _tiles
-    private readonly SplitContainer _upper = new(SplitOrientation.Columns); // the Directory window and Info
-    private SplitContainer _tiles = new(SplitOrientation.Rows); // _upper, then the program windows: below it, or beside it on a wide screen (ArrangeTiles)
+    // A grid with a grid inside (user, 2026-10-29): the tiles have two cells,
+    // the browser's and the programs' (eXecute consoles, editors), the second
+    // beside the first on a wide screen, else below it (ArrangeTiles). The
+    // browser's cell holds the Directory window and Info, side by side, and
+    // the viewer covers them there, never a console.
+    private readonly Grid _browse = new() { ColumnDefinitions = "*,22" }; // the Directory window and Info
+    private readonly Grid _tiles = new(); // _browse (and the viewer over it), then the program windows
+    private bool? _wide; // how the tiles were last arranged
+    private readonly HashSet<Window> _programs = []; // the windows of the programs' cell (consoles, editors)
     private readonly CommandMenu _menu = new();
     private readonly Desktop _desktop;
     private readonly FolderPrompts _prompts;
@@ -235,11 +241,10 @@ public sealed class SessionMode : IDisposable
         _panel.Preview = _preview;
         _previewFeed = new ImageFeed(_preview, _ui, PreviewFps);
         _previewFeed.Failed += (s, message) => _status = message;
-        _upper.Add(_treeWindow, 0);
-        _upper.Add(infoWindow, 22);
-        _tiles.Add(_upper, 0);
-        _root.Add(_tiles, 0);
-        _desktop = _screen.Add(new Desktop(_root)
+        _browse.Add(_treeWindow, 0, 0);
+        _browse.Add(infoWindow, 0, 1);
+        _tiles.Add(_browse, 0, 0);
+        _desktop = _screen.Add(new Desktop(_tiles)
         {
             Bounds = new Rect(0, 0, _size.Height, _size.Width),
             Footer = _menu,
@@ -704,6 +709,33 @@ public sealed class SessionMode : IDisposable
             {
                 return BorderBefore(split, child);
             }
+
+            if (parent is Grid grid && BorderBefore(grid, child) is { } border)
+            {
+                return border;
+            }
+        }
+
+        return null;
+    }
+
+    // In a grid: the column before it, else the row above it (a window's title bar).
+    private static (int Row, int Column, bool Rows)? BorderBefore(Grid grid, Element child)
+    {
+        var at = child.ScreenBounds;
+        if (!child.IsVisible)
+        {
+            return null;
+        }
+
+        if (grid.ColumnSizes.Take(Grid.GetColumn(child)).Any(size => size > 0))
+        {
+            return (at.Row + (at.Height / 2), at.Column - 1, false);
+        }
+
+        if (grid.RowSizes.Take(Grid.GetRow(child)).Any(size => size > 0))
+        {
+            return (child is Window ? at.Row : at.Row - 1, at.Column + (at.Width / 2), true);
         }
 
         return null;
@@ -1412,13 +1444,14 @@ public sealed class SessionMode : IDisposable
     }
 
     // A program's window (E's editor, x's consoles): a terminal pane in a
-    // window at the bottom of the desktop, full width.
-    private (TerminalPane Pane, TerminalPaneController Controller, Window Window) NewPaneWindow(string title, int rows)
+    // window in the programs' cell, below the browser or beside it.
+    private (TerminalPane Pane, TerminalPaneController Controller, Window Window) NewPaneWindow(string title)
     {
         var pane = new TerminalPane { Chrome = PaneChrome.None, Title = title }; // the window around it is its chrome
         pane.LayoutUpdated += (s, e) => _paneMoved = true;
         var window = new Window(pane, title) { TaskTitle = title };
-        _tiles.Add(window, rows == 0 ? 0 : HalfTile()); // half the screen, below or beside (ArrangeTiles)
+        PlaceProgram(window);
+        _tiles.Add(window);
         _desktop.Track(window);
         var controller = new TerminalPaneController(pane);
         controller.PrefixChanged += (s, e) => _status = controller.IsPrefixPending ? "F12: Esc leave · m minimise · z/f full screen · k kill · F12 send F12" : "";
@@ -1615,7 +1648,7 @@ public sealed class SessionMode : IDisposable
         if (shown.Pane is null)
         {
             var title = "eXecute " + shown.Name;
-            var (pane, paneController, window) = NewPaneWindow(title, Math.Max(8, (_size.Height - 4) / 2));
+            var (pane, paneController, window) = NewPaneWindow(title);
             shown.Window = window;
             var paneSession = shown.Pane = new PaneSession(_term, _ui, paneController);
             pane.Click += (s, e) =>
@@ -1747,9 +1780,9 @@ public sealed class SessionMode : IDisposable
         _viewer = shown;
         _otherViewer = other;
         _viewWindow = window;
-        _tiles.Add(window, 0);
+        _tiles.Add(window, 0, 0); // over the Directory window and Info
         _desktop.Track(window);
-        _desktop.ToggleFullScreen(window);
+        PlaceViewer();
         _screen.Focus.Focus(FocusOf(shown));
         DrawFrame(); // the view sizes its page as it draws: before the first read, so a search at once has its rows of context
     }
@@ -1767,6 +1800,62 @@ public sealed class SessionMode : IDisposable
             return;
         }
 
+        await EditInWindowAsync(window, entry);
+        await ViewAsync(entry); // the file again, as it is now
+    }
+
+    // E in the file window while a program's window is in view (user,
+    // 2026-10-29: as the viewer, the editor must not cover an eXecute
+    // console): the editor takes the Directory window's place, beside it.
+    private async Task EditBesideProgramsAsync(PSItemEntry entry)
+    {
+        var window = new Window(new CommandMenu(), "ef " + entry.Name) { TaskTitle = "Edit " + entry.Name };
+        _tiles.Add(window, 0, 0); // over the Directory window and Info
+        _desktop.Track(window);
+        try
+        {
+            await EditInWindowAsync(window, entry);
+        }
+        finally
+        {
+            _desktop.Forget(window);
+            window.Parent?.Remove(window);
+            _screen.Focus.Focus(_expanded ? _itemView : View);
+            if (_itemList.Container is { } container)
+            {
+                _ = _itemList.LoadAsync(container); // the file may have changed
+            }
+        }
+    }
+
+    // Whether a program's window (an eXecute console, an editor) is in view in the programs' cell.
+    private bool ProgramInView() =>
+        _tiles.Children.Any(c => c is Window { IsVisible: true } window && _programs.Contains(window));
+
+    // The programs' cell: beside the browser on a wide screen, else below it.
+    private void PlaceProgram(Window window)
+    {
+        _programs.Add(window);
+        Grid.SetRow(window, _wide == true ? 0 : 1);
+        Grid.SetColumn(window, _wide == true ? 1 : 0);
+    }
+
+    // A program's window in view (an eXecute console, an editor) stays in
+    // view (user, 2026-10-29: the viewer "occludes the execute window, it
+    // should not"): the viewer covers the browser's cell beside it. Alone,
+    // it takes the whole screen, its own VIEW lines in place of the menu.
+    private void PlaceViewer()
+    {
+        if (_viewWindow is { } window && window.IsFullScreen == ProgramInView())
+        {
+            _desktop.ToggleFullScreen(window);
+        }
+    }
+
+    // `ef` on the item in `window`, in place of what it shows, with the EDIT
+    // menu under it; what it showed comes back when the editor ends.
+    private async Task EditInWindowAsync(Window window, PSItemEntry entry)
+    {
         var pane = new TerminalPane { Chrome = PaneChrome.None, Title = "ef " + entry.Name }; // the viewer's window is its chrome
         var controller = new TerminalPaneController(pane);
         controller.PrefixChanged += (s, e) => _status = controller.IsPrefixPending ? "F12: Esc leave · m minimise · z/f full screen · k kill · F12 send F12" : "";
@@ -1835,7 +1924,6 @@ public sealed class SessionMode : IDisposable
             _editWindow = null;
             window.Content = shown;
             _app.Invalidate();
-            await ViewAsync(entry); // the file again, as it is now
         }
     }
 
@@ -2357,14 +2445,16 @@ public sealed class SessionMode : IDisposable
         _status = $"{verb} {items.Count:N0} items in {containers.Count:N0} containers of {where}";
     }
 
-    // Where the commands are looked for: the item list when it is expanded, else the tree.
-    private Element CommandSource => _expanded ? _itemView : View;
+    // Where the commands are looked for: the viewer when it has the focus
+    // (beside a console it no longer covers the menu), else the item list
+    // when it is expanded, else the tree.
+    private Element CommandSource => IsViewing && _screen.Focus.Focused is { } viewing ? viewing : _expanded ? _itemView : View;
 
     // The command menu: the commands within reach of the window in focus
     // (CommandLine.MenuOf), its key line replaced by a message while there is one.
     private CommandLine[] CommandMenuLines(CommandLine statusLine, bool hasMessage)
     {
-        var (letters, more, keys) = CommandLine.MenuOf(_expanded ? "FILE" : "TREE", CommandSource.ReachableCommands().Select(b => b.Command));
+        var (letters, more, keys) = CommandLine.MenuOf(IsViewing ? "VIEW" : _expanded ? "FILE" : "TREE", CommandSource.ReachableCommands().Select(b => b.Command));
         return [letters, more, hasMessage ? statusLine : keys];
     }
 
@@ -3781,6 +3871,12 @@ public sealed class SessionMode : IDisposable
 
     private async Task EditAsync(PSItemEntry entry)
     {
+        if (ProgramInView() && _editing is null)
+        {
+            await EditBesideProgramsAsync(entry);
+            return;
+        }
+
         if (_takeover is not null)
         {
             await EditHostedAsync(entry);
@@ -3794,7 +3890,7 @@ public sealed class SessionMode : IDisposable
         }
 
         var console = IdleConsoleFor(_active!);
-        var (pane, paneController, window) = NewPaneWindow("ef " + entry.Name, 0);
+        var (pane, paneController, window) = NewPaneWindow("ef " + entry.Name);
         _editWindow = window;
         var paneSession = new PaneSession(_term, _ui, paneController);
         _editing = paneSession;
@@ -4475,37 +4571,37 @@ public sealed class SessionMode : IDisposable
         return (double)_size.Width * cellWidth / Math.Max(1, _size.Height * cellHeight) >= WideAspect;
     }
 
-    // Half the screen along the tiles' axis: columns beside, rows below.
-    private int HalfTile() => _tiles.Orientation == SplitOrientation.Columns ? _size.Width / 2 : Math.Max(8, (_size.Height - 4) / 2);
-
-    // Each frame: the program windows go beside the Directory window and
-    // Info on a wide screen, below them otherwise, each half the screen;
-    // decided again whenever the shape changes. Not while a window is full
-    // screen: it goes back to the tiles it left.
+    // Each frame: the programs' cell goes beside the browser's on a wide
+    // screen (32:9), below it otherwise (16:9), half the screen; decided again
+    // whenever the shape changes, by the grid's definitions alone (nothing is
+    // taken out of the tiles, so the focus and a full-screen window's way
+    // back stay). The viewer's place follows the programs in view.
     private void ArrangeTiles()
     {
         var wide = IsWide();
-        if (wide == (_tiles.Orientation == SplitOrientation.Columns) || _desktop.Children.Any(c => c is Window { IsFullScreen: true }))
+        if (wide != _wide)
         {
-            return;
+            _wide = wide;
+            var half = wide ? _size.Width / 2 : Math.Max(8, (_size.Height - 4) / 2);
+            if (wide)
+            {
+                _tiles.ColumnDefinitions = $"*,{half}";
+                _tiles.RowDefinitions = "*";
+            }
+            else
+            {
+                _tiles.ColumnDefinitions = "*";
+                _tiles.RowDefinitions = $"*,{half}";
+            }
+
+            _programs.RemoveWhere(w => !_desktop.Windows.Contains(w)); // closed
+            foreach (var program in _programs.ToList())
+            {
+                PlaceProgram(program);
+            }
         }
 
-        var focused = _screen.Focus.Focused;
-        var children = _tiles.Children.ToList();
-        _root.Remove(_tiles);
-        _tiles = new SplitContainer(wide ? SplitOrientation.Columns : SplitOrientation.Rows);
-        foreach (var child in children)
-        {
-            child.Parent?.Remove(child);
-            // The Directory window and Info take what is left; each program window half the screen.
-            _tiles.Add(child, child == _upper || child == _viewWindow ? 0 : HalfTile());
-        }
-
-        _root.Add(_tiles, 0);
-        if (focused is not null && focused.Screen is not null)
-        {
-            _screen.Focus.Focus(focused); // moving the windows lost it
-        }
+        PlaceViewer();
     }
 
 

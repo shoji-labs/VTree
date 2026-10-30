@@ -70,7 +70,7 @@ public sealed class Screen : Element
 
     private static void Draw(Element element, Canvas parent)
     {
-        if (!element.IsVisible)
+        if (!element.IsShown)
         {
             return;
         }
@@ -304,7 +304,7 @@ public sealed class InputDispatcher
 
         static Element? Hit(Element element, int row, int column)
         {
-            if (!element.IsVisible || !element.VisibleBounds.Contains(row, column))
+            if (!element.IsShown || !element.VisibleBounds.Contains(row, column))
             {
                 return null;
             }

@@ -72,7 +72,7 @@ public class Element
     // What was drawn there while it was hidden (other windows, the command
     // menu) is gone only once it is drawn again: its next Arrange raises
     // LayoutUpdated, even in the same rectangle.
-    private static void ForgetArrangement(Element element)
+    internal static void ForgetArrangement(Element element)
     {
         element._arrangedOnScreen = default;
         foreach (var child in element._children)
@@ -138,6 +138,15 @@ public class Element
             }
         }
     }
+
+    /// <summary>
+    /// Visible, and not covered by a sibling in its parent's layout (a
+    /// <see cref="Grid"/> cell shows its topmost child): what is drawn and hit.
+    /// </summary>
+    internal bool IsShown => _isVisible && Parent?.Covers(this) != true;
+
+    /// <summary>Whether <paramref name="child"/> is covered by another child (none is, but in a <see cref="Grid"/>).</summary>
+    internal virtual bool Covers(Element child) => false;
 
     /// <summary>The parent, or null for the root or a detached element.</summary>
     public Element? Parent { get; private set; }
@@ -295,14 +304,14 @@ public class Element
         return false;
     }
 
-    /// <summary>Visible here and in every ancestor.</summary>
+    /// <summary>Visible here and in every ancestor, and none of them covered (<see cref="Grid"/>).</summary>
     public bool IsEffectivelyVisible
     {
         get
         {
             for (Element? e = this; e is not null; e = e.Parent)
             {
-                if (!e.IsVisible)
+                if (!e.IsShown)
                 {
                     return false;
                 }
