@@ -10,13 +10,19 @@ namespace PwrZTree;
 /// </summary>
 public static class PromptHistory
 {
-    /// <summary>Earlier lines, newest first, each once; empty without PSReadLine.</summary>
+    /// <summary>
+    /// Earlier lines, newest first, each once; empty without PSReadLine's
+    /// history. It is made by PSReadLine's first ReadLine: in a process that
+    /// never read a line with it (pwsh -File, -NoExit until the script ends)
+    /// the type is there but GetHistoryItems threw, and the UI with it.
+    /// </summary>
     public static IReadOnlyList<string> Recent(SessionState session)
     {
         ArgumentNullException.ThrowIfNull(session);
         return session.InvokeCommand.InvokeScript("""
             $readLine = 'Microsoft.PowerShell.PSConsoleReadLine' -as [type]
-            if ($readLine) { $readLine::GetHistoryItems().CommandLine }
+            $singleton = ${readLine}?.GetField('_singleton', [Reflection.BindingFlags]'NonPublic, Static')?.GetValue($null)
+            if ($singleton -and $readLine.GetField('_history', [Reflection.BindingFlags]'NonPublic, Instance')?.GetValue($singleton)) { $readLine::GetHistoryItems().CommandLine }
             """)
             .Select(o => o?.BaseObject as string)
             .OfType<string>()
