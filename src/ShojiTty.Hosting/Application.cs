@@ -76,8 +76,16 @@ public sealed class Application : IDisposable
         Terminal = new Terminal.Terminal(_options.Output ?? new ConsoleTerminalOutput(), _options.Input ?? new ConsoleTerminalInput(), Size);
         Ui = new UiThread();
         Screen = new Screen(Size.Height, Size.Width, Ui);
+        Screen.SelectionCopied += OnSelectionCopied;
         _surface = new Surface(Size.Height, Size.Width);
         _renderer = new SurfaceRenderer(Terminal);
+    }
+
+    // Copy on select, as Windows Terminal does; OSC 52 reaches the desktop over SSH too.
+    private void OnSelectionCopied(object? sender, SelectionCopiedEventArgs e)
+    {
+        using var tx = Terminal.BeginWrite();
+        tx.SetClipboard(e.Text);
     }
 
     /// <summary>The terminal: its transactions, session scopes, queries and progress indicator.</summary>

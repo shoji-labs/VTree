@@ -568,7 +568,7 @@ public sealed class PSItemListController
         else if (SpellSearch.CharacterOf(e.Key) is { } first)
         {
             var entries = View.Model.Entries;
-            if (SpellSearch.Next(entries.Count, i => entries[i].Name, View.Cursor, first) is >= 0 and var index)
+            if (SpellSearch.Next(entries, NameOf, View.Cursor, first) is >= 0 and var index)
             {
                 View.MoveTo(index);
             }
@@ -576,6 +576,8 @@ public sealed class PSItemListController
             e.Handled = true;
         }
     }
+
+    private static string NameOf(PSItemEntry entry) => entry.Name;
 
     private void OnNavigate(object? sender, NavigateEventArgs e)
     {

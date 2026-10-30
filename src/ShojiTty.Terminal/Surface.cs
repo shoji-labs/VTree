@@ -233,6 +233,52 @@ public sealed class Surface
     public string RowText(int row) =>
         string.Concat(Enumerable.Range(0, Width).Select(c => _cells[(row * Width) + c].Text));
 
+    /// <summary>
+    /// The text of the cells <paramref name="selection"/> chooses, rows joined
+    /// by <paramref name="newLine"/>, each without its trailing blanks, as a
+    /// terminal copies it. Cells drawn by others (a program's pane, a
+    /// picture) are not known here, and count as blanks.
+    /// </summary>
+    public string TextOf(TextSelection selection, string newLine)
+    {
+        ArgumentNullException.ThrowIfNull(selection);
+        ArgumentNullException.ThrowIfNull(newLine);
+        var rows = new List<string>();
+        var (start, end) = (selection.Start, selection.End);
+        for (var r = Math.Max(0, start.Row); r <= Math.Min(Height - 1, end.Row); r++)
+        {
+            var (from, to) = selection.ColumnsOn(r, Width);
+            var text = new System.Text.StringBuilder();
+            for (var c = Math.Max(0, from); c < to; c++)
+            {
+                var cell = Get(r, c);
+                text.Append(cell.Reserved ? " " : cell.Text);
+            }
+
+            rows.Add(text.ToString().TrimEnd());
+        }
+
+        return string.Join(newLine, rows);
+    }
+
+    /// <summary>Shows <paramref name="selection"/>: its cells drawn inverted (as they are, swapped), over whatever the frame drew there.</summary>
+    public void Highlight(TextSelection selection)
+    {
+        ArgumentNullException.ThrowIfNull(selection);
+        for (var r = Math.Max(0, selection.Start.Row); r <= Math.Min(Height - 1, selection.End.Row); r++)
+        {
+            var (from, to) = selection.ColumnsOn(r, Width);
+            for (var c = Math.Max(0, from); c < to; c++)
+            {
+                ref var cell = ref At(r, c);
+                if (!cell.Reserved)
+                {
+                    cell.Attributes = cell.Attributes with { Inverse = !cell.Attributes.Inverse };
+                }
+            }
+        }
+    }
+
     /// <summary>The full style of a cell (every attribute set), for tests and diagnostics.</summary>
     public Style StyleAt(int row, int column)
     {

@@ -330,9 +330,19 @@ public class PSItemListTests
         var digit = new KeyInput(KeyCode.Character, '2');
         var missing = new KeyInput(KeyCode.Character, 'Q');
 
-        var names = model.Entries.Select(e => e.Name).ToList();
-        var startingWithLetter = names.Where(n => n.StartsWith(letter.Character.ToString(), StringComparison.OrdinalIgnoreCase)).ToList();
-        view.MoveTo(names.IndexOf(other)); // the last by name: the letter goes round to the top
+        var startingWithLetter = new List<string>(); // in the list's order, whatever the sort
+        var otherAt = -1;
+        for (var i = 0; i < model.Entries.Count; i++)
+        {
+            var name = model.Entries[i].Name;
+            otherAt = name == other ? i : otherAt;
+            if (name.StartsWith(letter.Character.ToString(), StringComparison.OrdinalIgnoreCase))
+            {
+                startingWithLetter.Add(name);
+            }
+        }
+
+        view.MoveTo(otherAt); // the last by name: the letter goes round to the top
 
         screen.Dispatch(letter);
         var afterFirst = view.Current?.Name;
@@ -342,7 +352,7 @@ public class PSItemListTests
         var afterDigit = view.Current?.Name;
         screen.Dispatch(missing);
 
-        Assert.Equal([first, second], startingWithLetter.Order(StringComparer.Ordinal).Reverse()); // both, in either case
+        Assert.Equivalent(new[] { first, second }, startingWithLetter); // both, in either case
         Assert.Equal(startingWithLetter[0], afterFirst);
         Assert.Equal(startingWithLetter[1], afterSecond);
         Assert.Equal(numbered, afterDigit);

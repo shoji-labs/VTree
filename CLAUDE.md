@@ -443,6 +443,31 @@ Every one has a `Preview…` tunnel pass, then a bubble pass, stopping at
 - **The wheel is its own event**, not a raw `Mouse` action.
 - `MouseButton` is a Terminal enum: `None` for the wheel and buttonless motion.
 
+### Choosing text with the mouse (built 2026-10-30)
+
+User: "The normal mouse selection with left click should copy to
+clipboard, the alternative control+mouse selection should also copy ...
+the later selects a rectangle, the former selects a region of lines, just
+like Windows Terminal does." Mouse reporting takes the terminal's own
+selection away (Shift+drag still gives it back), so the framework has one:
+- **A left drag no element takes** (the dispatcher's press and moves came
+  back unhandled: not a border, not a picture being moved) chooses text:
+  lines from the press to the pointer, or **with Ctrl or Alt held at the
+  press** (Ctrl as asked, Alt as Windows Terminal) the rectangle between
+  them (`TextSelection`, Terminal). A press without a move is still a click.
+- It is drawn inverted over the frame (`Surface.Highlight`, after
+  `Screen.Render`) until the next press, key or wheel.
+- **On release it is copied** (`Surface.TextOf`: each row without its
+  trailing blanks, joined by the platform's line break): `Screen.SelectionCopied`,
+  which the `Application` puts on the clipboard by OSC 52 (over SSH too);
+  the session's status line says what was copied.
+- Cells others draw (a console's pane, a picture) are not known to the
+  surface and copy as blanks: inside a console, Shift+drag uses the
+  terminal's own selection.
+- Verified through wmux with typed SGR reports (a plain and a Ctrl drag:
+  "copied 3 lines to the clipboard"); the clipboard itself not, since
+  wmux's conhost does not pass OSC 52.
+
 ### Commands: `RoutedCommand` and `CommandBinding` (built 2026-10-28)
 
 User: "build the RoutedCommand concept, key binding are automatic using

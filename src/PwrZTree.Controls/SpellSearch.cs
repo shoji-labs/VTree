@@ -18,18 +18,19 @@ public static class SpellSearch
             : null;
 
     /// <summary>
-    /// The index of the next of <paramref name="count"/> names (read by
-    /// <paramref name="nameAt"/>) after <paramref name="from"/> that starts
+    /// The index of the next of <paramref name="items"/> after
+    /// <paramref name="from"/> whose name (<paramref name="nameOf"/>) starts
     /// with <paramref name="first"/>, in either case; -1 when none does.
     /// </summary>
-    public static int Next(int count, Func<int, string> nameAt, int from, char first)
+    public static int Next<T>(IReadOnlyList<T> items, Func<T, string> nameOf, int from, char first)
     {
-        ArgumentNullException.ThrowIfNull(nameAt);
+        ArgumentNullException.ThrowIfNull(items);
+        ArgumentNullException.ThrowIfNull(nameOf);
         var wanted = first.ToString();
-        for (var step = 1; step <= count; step++)
+        for (var step = 1; step <= items.Count; step++)
         {
-            var index = (from + step) % count;
-            if (nameAt(index).StartsWith(wanted, StringComparison.OrdinalIgnoreCase))
+            var index = (from + step) % items.Count;
+            if (nameOf(items[index]).StartsWith(wanted, StringComparison.OrdinalIgnoreCase))
             {
                 return index;
             }

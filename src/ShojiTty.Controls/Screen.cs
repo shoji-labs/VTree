@@ -41,6 +41,34 @@ public sealed class Screen : Element
     public Element? HitTest(int row, int column) => Dispatcher.HitTest(row, column);
 
     /// <summary>
+    /// The text chosen with the mouse, shown inverted, or null: a left drag no
+    /// element took chooses lines, with Ctrl or Alt held at the press a
+    /// rectangle (as Windows Terminal does). It stays shown until the next
+    /// press, key or wheel.
+    /// </summary>
+    public TextSelection? Selection { get; private set; }
+
+    /// <summary>
+    /// A selection was made: its text, as the last frame drew it, for the host
+    /// to put on the clipboard (Controls never writes to the terminal).
+    /// </summary>
+    public event EventHandler<SelectionCopiedEventArgs>? SelectionCopied;
+
+    // What the last frame drew: the selection's text is read from it.
+    private Surface? _drawn;
+
+    internal void Select(TextSelection? selection) => Selection = selection;
+
+    internal void CopySelection()
+    {
+        if (Selection is { } selection && _drawn is { } drawn
+            && drawn.TextOf(selection, Environment.NewLine) is var text && !string.IsNullOrWhiteSpace(text))
+        {
+            SelectionCopied?.Invoke(this, new SelectionCopiedEventArgs(text));
+        }
+    }
+
+    /// <summary>
     /// Lays the tree out (WinUI's <c>UpdateLayout</c>): every element
     /// measured, then arranged, from the root down; nothing is drawn. What
     /// follows an element's rectangle (<see cref="Element.LayoutUpdated"/>)
@@ -66,6 +94,11 @@ public sealed class Screen : Element
 
         Draw(this, surface.Canvas);
         surface.JoinRules(); // borders drawn by different elements meet in junctions
+        _drawn = surface;
+        if (Selection is { } selection)
+        {
+            surface.Highlight(selection);
+        }
     }
 
     private static void Draw(Element element, Canvas parent)
@@ -247,6 +280,13 @@ public sealed class LogicalFocus
     }
 }
 
+/// <summary>Text chosen with the mouse, to copy.</summary>
+public sealed class SelectionCopiedEventArgs(string text) : EventArgs
+{
+    /// <summary>The text, rows joined by the platform's line break.</summary>
+    public string Text { get; } = text;
+}
+
 /// <summary>Focus moved from <see cref="Previous"/> to <see cref="Current"/>.</summary>
 public sealed class FocusChangedEventArgs(Element? previous, Element? current) : EventArgs
 {
@@ -271,6 +311,9 @@ public sealed class InputDispatcher
     private MouseButton _capturedButton;
     private long _pressedAt;
     private LastClick? _lastClick;
+    private CellPosition? _selectFrom;
+    private bool _selectBlock;
+    private bool _selecting;
 
     internal InputDispatcher(Screen screen, TimeProvider time)
     {
@@ -288,14 +331,22 @@ public sealed class InputDispatcher
     public TimeSpan DoubleClickTime { get; set; } = TimeSpan.FromMilliseconds(500);
 
     /// <summary>Dispatches one event; returns whether an element handled it.</summary>
-    public bool Dispatch(InputEvent input) => input switch
+    public bool Dispatch(InputEvent input)
     {
-        KeyInput key => DispatchKey(key) || DispatchCommand(key) || (NavigationFor(key) is { } action && DispatchNavigation(action, key)),
-        NavigationInput navigation => DispatchNavigation(navigation.Action, navigation),
-        MouseInput { Action: MouseAction.WheelUp or MouseAction.WheelDown } wheel => DispatchWheel(wheel),
-        MouseInput mouse => DispatchButton(mouse),
-        _ => false,
-    };
+        if (input is KeyInput or NavigationInput or MouseInput { Action: MouseAction.WheelUp or MouseAction.WheelDown })
+        {
+            _screen.Select(null); // what was chosen goes, as in a terminal, once anything else happens
+        }
+
+        return input switch
+        {
+            KeyInput key => DispatchKey(key) || DispatchCommand(key) || (NavigationFor(key) is { } action && DispatchNavigation(action, key)),
+            NavigationInput navigation => DispatchNavigation(navigation.Action, navigation),
+            MouseInput { Action: MouseAction.WheelUp or MouseAction.WheelDown } wheel => DispatchWheel(wheel),
+            MouseInput mouse => DispatchButton(mouse),
+            _ => false,
+        };
+    }
 
     /// <summary>The deepest visible element containing a screen cell, topmost first; null outside the screen.</summary>
     public Element? HitTest(int row, int column)
@@ -412,14 +463,43 @@ public sealed class InputDispatcher
             Captured = target;
             _capturedButton = mouse.Button;
             _pressedAt = _time.GetTimestamp();
+            _selectFrom = null;
+            _selecting = false;
+            _screen.Select(null);
             FocusFrom(target);
         }
 
         var handled = Route(target, new MouseEventArgs(mouse, target), static (e, a) => e.RaisePreviewMouse(a), static (e, a) => e.RaiseMouse(a));
 
+        switch (mouse.Action)
+        {
+            case MouseAction.Press when !handled && mouse.Button == MouseButton.Left:
+                // A drag from here no element takes chooses text: lines, or with Ctrl or Alt a rectangle.
+                _selectFrom = new CellPosition(mouse.Row, mouse.Column);
+                _selectBlock = (mouse.Modifiers & (KeyModifiers.Control | KeyModifiers.Alt)) != 0;
+                break;
+            case MouseAction.Move when !handled && _selectFrom is { } from && Captured is not null
+                && (_selecting || mouse.Row != from.Row || mouse.Column != from.Column):
+                _selecting = true;
+                var to = new CellPosition(Math.Clamp(mouse.Row, 0, _screen.Bounds.Height - 1), Math.Clamp(mouse.Column, 0, _screen.Bounds.Width - 1));
+                _screen.Select(new TextSelection(from, to, _selectBlock));
+                handled = true;
+                break;
+        }
+
         if (mouse.Action == MouseAction.Release && Captured is { } pressed && mouse.Button == _capturedButton)
         {
             Captured = null;
+            if (_selecting)
+            {
+                // A selection, not a click: copied, as Windows Terminal copies on select.
+                _selecting = false;
+                _selectFrom = null;
+                _screen.CopySelection();
+                return true;
+            }
+
+            _selectFrom = null;
             // A click: released over the element that was pressed, and the release itself not handled.
             if (!handled && hit is not null && (hit == pressed || hit.IsDescendantOf(pressed)))
             {

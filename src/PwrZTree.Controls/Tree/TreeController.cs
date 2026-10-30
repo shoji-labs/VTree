@@ -311,7 +311,7 @@ public sealed class TreeController
         else if (JumpsByName && SpellSearch.CharacterOf(e.Key) is { } first)
         {
             var rows = View.Model.Rows;
-            if (SpellSearch.Next(rows.Count, i => rows[i].Item.Name, View.CursorIndex, first) is >= 0 and var index)
+            if (SpellSearch.Next(rows, NameOf, View.CursorIndex, first) is >= 0 and var index)
             {
                 View.MoveTo(rows[index]);
             }
@@ -319,6 +319,8 @@ public sealed class TreeController
             e.Handled = true;
         }
     }
+
+    private static string NameOf(TreeNode node) => node.Item.Name;
 
     private void OnNavigate(object? sender, NavigateEventArgs e)
     {

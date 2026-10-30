@@ -181,7 +181,8 @@ $global:PwrZTreeTheme = $Theme
 $global:PwrZTreeWindowStyle = $WindowStyle
 try {
     Set-Location (Join-Path 'Demo:\' $Select)
-    [string[]] $play = if ($PlayFile) { Get-Content -LiteralPath $PlayFile } else { @() }
+    [string[]] $play = @() # an if that yields @() yields nothing: $null, which SessionModeOptions.Play does not take
+if ($PlayFile) { $play = Get-Content -LiteralPath $PlayFile }
     $options = [PwrZTree.SessionModeOptions]@{
         TaskBar     = $TaskBar
         LoadProfile = -not $NoConsoleProfile -and -not [PwrZTree.SessionMode]::StartedWithoutProfile()

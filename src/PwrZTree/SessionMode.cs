@@ -267,6 +267,7 @@ public sealed class SessionMode : IDisposable
         _prompts.Rendered += (s, e) => _ui.Post(() => { });
 
         _screen.Navigate += OnNavigate;
+        _screen.SelectionCopied += SayCopied;
         BindCommands();
         LoadTheme();
         _threadJobs = new ThreadJobs(_space);
@@ -2520,6 +2521,14 @@ public sealed class SessionMode : IDisposable
     // then every command within reach, from its bindings, so the list is
     // always what works here.
     private const string SpellKeys = "Shift+letter, 0-9";
+
+    // Text chosen with the mouse went to the clipboard (the Application put it there): say what.
+    private void SayCopied(object? sender, SelectionCopiedEventArgs e)
+    {
+        const int Shown = 40;
+        var lines = e.Text.Split(Environment.NewLine).Length;
+        _status = lines == 1 ? $"copied \"{TextCells.Truncate(e.Text.Trim(), Shown)}\" to the clipboard" : $"copied {lines} lines to the clipboard";
+    }
 
     private void ShowHelp()
     {
