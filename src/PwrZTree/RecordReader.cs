@@ -103,10 +103,11 @@ public sealed class RecordReader : IDisposable
     {
         get
         {
-            var records = Count.ToString("N0", CultureInfo.CurrentCulture);
-            return _error is { } error ? $"{records} records, then: {error}"
-                : _complete ? $"{records} records"
-                : _paused ? $"{records} records so far (more as you go)"
+            var count = Count;
+            var records = count.ToString("N0", CultureInfo.CurrentCulture) + (count == 1 ? " record" : " records");
+            return _error is { } error ? $"{records}, then: {error}"
+                : _complete ? records
+                : _paused ? $"{records} so far (more as you go)"
                 : $"reading records… {records}";
         }
     }

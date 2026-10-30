@@ -208,6 +208,42 @@ public sealed class DataViewerTests : IDisposable
         Assert.Contains(model.Root.Children, c => c.Item.Name.StartsWith(element, StringComparison.Ordinal));
     }
 
+    [Theory]
+    [InlineData("ci.yaml")]
+    [InlineData("compose.yml")]
+    public void YAML_is_read_by_powershell_yaml_when_installed(string fileName)
+    {
+        // user, 2026-10-29: "Yaml files also have a struture", "is not xml".
+        const string yaml = "Yaml", convert = "ConvertFrom-Yaml";
+        var viewer = ViewerFor(new FileInfo(Path.Combine(_dir, fileName)))!;
+
+        Assert.Equal(yaml, viewer.Name);
+        Assert.Equal(ViewerShow.Tree, viewer.Show);
+        Assert.Contains(convert, viewer.Requires);   // skipped where the module is not installed
+        Assert.Contains(convert, viewer.Records, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task Ordered_dictionaries_and_lists_as_ConvertFrom_Yaml_writes_them_are_a_tree_in_the_files_order()
+    {
+        // ConvertFrom-Yaml -Ordered writes a document as an ordered dictionary, its sequences as lists.
+        const string name = "Viewer", first = "name:", second = "tags:", third = "owner:";
+        var file = Write("probe.yaml", string.Empty);
+        var script = $"[ordered]@{{ name = '{name}'; tags = [System.Collections.Generic.List[object]]@('a', 'b'); owner = [ordered]@{{ login = 'ada' }} }}";
+        using var records = RecordReader.Start(script, file.FullName, RecordKind.Document);
+        var source = new RecordTreeSource(records, file.Name);
+        var model = new TreeModel(source, source.Root, TreeModel.SourceOrder);
+
+        await model.LogAsync(model.Root);
+
+        Assert.Equal([first, second, third], model.Root.Children.Select(c => c.Item.Name)); // one document: its keys under the file
+        Assert.Equal(Quote + name + Quote, model.Root.Children[0].Item.Detail);
+        Assert.False(model.Root.Children[1].Item.IsLeaf); // a list opens to its elements
+        Assert.False(model.Root.Children[2].Item.IsLeaf); // a mapping to its keys
+        await UntilAsync(() => records.IsComplete);
+        Assert.Equal("1 record", records.Status);
+    }
+
     [Fact]
     public async Task A_broken_file_shows_its_records_then_why_it_stopped()
     {

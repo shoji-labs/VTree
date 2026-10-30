@@ -48,6 +48,16 @@
             Records    = 'Convert-FromXml -LiteralPath $Path'
         }
         @{
+            # The powershell-yaml module (YamlDotNet), when installed: each
+            # document, in the file's order; a document that is a list, each
+            # of its elements. It reads the whole file (it does not stream).
+            Name       = 'Yaml'
+            Extensions = '.yaml', '.yml'
+            Requires   = 'ConvertFrom-Yaml'
+            Show       = 'Tree'
+            Records    = 'Get-Content -Raw -LiteralPath $Path | ConvertFrom-Yaml -Ordered -AllDocuments | ForEach-Object { $_ }'
+        }
+        @{
             Name       = 'Csv'
             Extensions = '.csv'
             Show       = 'Grid'

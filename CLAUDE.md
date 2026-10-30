@@ -3870,7 +3870,11 @@ viewer (spec §3.8), on any provider and any size.
     `.geojson` (`Convert-FromJson`), `.xml`, `.nuspec`, `.resx` and MSBuild's `.*proj`,
     `.props`, `.targets` (`Convert-FromXml`; user, 2026-10-29: "msbuild
     files, but also xml files"; an entry's `Extensions` take wildcards,
-    `ViewerEntry.Takes`), `.csv`,
+    `ViewerEntry.Takes`), `.yaml`/`.yml` (user, same day: "is not xml.
+    but it is structured": the **powershell-yaml** module's
+    `ConvertFrom-Yaml -Ordered -AllDocuments`, each document, a list's
+    elements; skipped by `Requires` where it is not installed; it reads
+    the whole file), `.csv`,
     `.tsv` (`Import-Csv`), in a runspace of its own that **pauses once it
     has the records asked for** (`Demand`, 1,000 at first), so a file of any
     size is read only as far as it is looked at. The status line counts them
