@@ -4070,7 +4070,11 @@ viewer (spec §3.8), on any provider and any size.
     digits alone, as wide as the page's largest number, a wrapped line
     numbered on its first row, blank while the lines are being counted;
     none in Hex or Dump (they show offsets). The choice carries to the next
-    file. Verified by the user.
+    file. Verified by the user. **It is kept for the next session** (user,
+    2026-10-31, a bug: "the &Line numbers setting must be remembered"):
+    `LineNumbers` in the user's `Settings.psd1`, as the theme is, read and
+    written in the configuration space (`ViewerSettings`); `U`'s choice too
+    (`SyntaxColors`).
   - Not built: searching in the tree or the grid, sorting or filtering the
     grid.
 - (The user first called PwrSqlite's test `Test-IsSqlite`; PwrSqlite ships
@@ -4111,7 +4115,7 @@ Markdown and Mermaid come later).
 - **The viewer**: Alpha and Wrap only. Search hits are drawn over the
   colours. The status line names the language. `U` (`Colo&urs`, listed only
   when there is a grammar) turns them off and on, and the choice carries to
-  the next file.
+  the next file and session (`Settings.psd1`, `SyntaxColors`).
 - **Themes**: the roles are foreground-only (`Theme.Syntax(role)` puts them
   on Text's background). `Theme.psd1` gives them to XTreeGold, Dark (VS
   Code's Dark+), Light (Light+) and Light ANSI; the others inherit them.

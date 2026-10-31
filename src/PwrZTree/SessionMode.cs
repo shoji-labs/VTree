@@ -268,6 +268,7 @@ public sealed class SessionMode : IDisposable
         _screen.SelectionCopied += SayCopied;
         BindCommands();
         _ui.Post(LoadThemeSoon); // read off the UI thread once it runs; the first frames have the built-in theme
+        _ui.Post(LoadViewerSettingsSoon);
         _threadJobs = new ThreadJobs(_space);
         _indicator = new OperationIndicator(_term);
 
@@ -2261,8 +2262,8 @@ public sealed class SessionMode : IDisposable
     private ViewerView NewViewer(ViewerModel model)
     {
         var view = new ViewerView(model) { LineNumbers = _lineNumbers, SyntaxColors = _syntaxColors }; // as the last file was shown
-        view.LineNumbersChanged += (s, e) => _lineNumbers = view.LineNumbers;
-        view.SyntaxColorsChanged += (s, e) => _syntaxColors = view.SyntaxColors;
+        view.LineNumbersChanged += OnLineNumbersChanged;
+        view.SyntaxColorsChanged += OnSyntaxColorsChanged;
         var controller = new ViewerController(view)
         {
             History = () => PromptHistory.Recent(_session),
@@ -2271,6 +2272,42 @@ public sealed class SessionMode : IDisposable
         controller.Closed += (s, e) => CloseViewer();
         controller.SwitchRequested += (s, e) => SwitchViewer();
         return view;
+    }
+
+    // L and U in the text viewer: for the next file, and for the next session
+    // (Settings.psd1, written off the UI thread).
+    private void OnLineNumbersChanged(object? sender, EventArgs e)
+    {
+        _lineNumbers = ((ViewerView)sender!).LineNumbers;
+        Guarded("Line numbers", KeepLineNumbersAsync);
+    }
+
+    private Task KeepLineNumbersAsync() =>
+        KeepSettingAsync(_lineNumbers ? "line numbers on" : "line numbers off", ViewerSettings.LineNumbersSetting, _lineNumbers.ToString());
+
+    private void OnSyntaxColorsChanged(object? sender, EventArgs e)
+    {
+        _syntaxColors = ((ViewerView)sender!).SyntaxColors;
+        Guarded("Colours", KeepSyntaxColorsAsync);
+    }
+
+    private Task KeepSyntaxColorsAsync() =>
+        KeepSettingAsync(_syntaxColors ? "source colours on" : "source colours off", ViewerSettings.SyntaxColorsSetting, _syntaxColors.ToString());
+
+    // The viewer's toggles kept from an earlier session, read off the UI thread;
+    // a viewer opened before they arrive starts with the defaults.
+    private void LoadViewerSettingsSoon() => Guarded("Settings", LoadViewerSettingsAsync);
+
+    private async Task LoadViewerSettingsAsync()
+    {
+        var read = new ViewerSettings();
+        await ConfigSpace().InvokeAsync(read.Read);
+        _lineNumbers = read.LineNumbers;
+        _syntaxColors = read.SyntaxColors;
+        if (read.Problems.Count > 0)
+        {
+            Say(UserSettings.FileName + ": " + string.Join(" · ", read.Problems));
+        }
     }
 
     // T in a tree or grid: the file's text, the raw view in a text mode (Alpha
@@ -2713,6 +2750,12 @@ public sealed class SessionMode : IDisposable
     private async Task KeepAsync(string chosen, string variable, string setting, string value)
     {
         _session.PSVariable.Set("global:" + variable, value); // the user's, not a script's scope
+        await KeepSettingAsync(chosen, setting, value);
+    }
+
+    // A choice kept in the user's Settings.psd1 only, written off the UI thread.
+    private async Task KeepSettingAsync(string chosen, string setting, string value)
+    {
         var keep = new SettingWrite(setting, value);
         await ConfigSpace().InvokeAsync(keep.Write);
         _status = keep.Said(chosen);
