@@ -3,36 +3,13 @@ name: CI
 on:
   push:
     branches: [main]
-  pull_request:
+  pull_request_target:
 
 permissions:
   contents: read
 
 jobs:
-  test:
-    name: Build and test (${{ matrix.os }})
-    strategy:
-      fail-fast: false
-      matrix:
-        # PwrZTree must work on every platform pwsh 7 runs on. macOS runs on
-        # pushes to main only: the repo is private, so Actions minutes come
-        # from the plan's quota, and a macOS minute costs ten Linux minutes
-        # (it used most of October's quota). Pull requests run Windows and Linux.
-        os: ${{ github.event_name == 'pull_request' && fromJSON('["windows-latest", "ubuntu-latest"]') || fromJSON('["windows-latest", "ubuntu-latest", "macos-latest"]') }}
-    runs-on: ${{ matrix.os }}
-    steps:
-      - uses: actions/checkout@v4
-
-      - uses: actions/setup-dotnet@v4
-        with:
-          dotnet-version: |
-            8.0.x
-            10.0.x
-
-      - name: Build
-        run: dotnet build --configuration Release
-
-      # Includes the architecture check that fails the build if an escape
-      # sequence appears outside the Vt layer.
-      - name: Test
-        run: dotnet test --configuration Release --no-build
+  ci:
+    uses: shoji-labs/infrastructure/.github/workflows/dotnet-ci.yml@main
+    # Matrix, platform costs and the macOS self-hosted runner rationale are
+    # documented in shoji-labs/infrastructure (README + workflow headers).
