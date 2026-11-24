@@ -271,7 +271,11 @@ public sealed partial class Terminal
 
             Flush(); // a held frame would keep the questions from the terminal
 
-            var finished = await Task.WhenAny(batch.Done, Task.Delay(timeout ?? DefaultQueryTimeout)).ConfigureAwait(false);
+            // The timeout timer is cancellable (CA2027): when the answer wins,
+            // disposing the source stops the timer instead of leaving it to
+            // fire for nothing.
+            using var timeoutCts = new CancellationTokenSource(timeout ?? DefaultQueryTimeout);
+            var finished = await Task.WhenAny(batch.Done, Task.Delay(Timeout.InfiniteTimeSpan, timeoutCts.Token)).ConfigureAwait(false);
             if (finished != batch.Done)
             {
                 batch.TimeOut();

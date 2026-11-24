@@ -71,19 +71,22 @@ public sealed class ProviderPSItemSource : IPSItemSource
         return [.. items.Select(item => Entry(item, container))];
     }
 
-    // The item's drive-qualified path: its container's, then its name, joined
-    // with the container's own separator (Demo:\media\a.txt, Env:\PATH, /tmp/a).
+    // The item's drive-qualified path: container, separator, name - exactly
+    // what PowerShell's Join-Path answers (verified: Join-Path 'Env:\' X is
+    // Env:\X on Windows and Env:/X on Unix). The .NET Path provisions do not
+    // fit a provider namespace path: TrimEndingDirectorySeparator considers
+    // `Env:\` a whole root and leaves the backslash, and Path.Join's reading
+    // of a trailing backslash differs between runtimes (net10 yields Env:\X,
+    // net11 Env:\/X - observed). So: drop the caller's trailing separators
+    // and join with the platform's. Both separators are named as characters
+    // because PowerShell's parser treats both on every platform, while
+    // Path.AltDirectorySeparatorChar is '/' on Unix and cannot say so (a
+    // TrimEnd of its char left `Env:\/X` there - the observed failure).
     private static string ChildPath(string container, string name)
     {
-        if (container.EndsWith('\\') || container.EndsWith('/'))
-        {
-            return container + name;
-        }
-
-        var separator = container.Contains('\\', StringComparison.Ordinal) ? '\\'
-            : container.Contains('/', StringComparison.Ordinal) ? '/'
-            : System.IO.Path.DirectorySeparatorChar;
-        return container + separator + name;
+        return container.TrimEnd('/', '\\')
+            + System.IO.Path.DirectorySeparatorChar
+            + name;
     }
 
     private static PSItemEntry Entry(PSObject item, string container)
