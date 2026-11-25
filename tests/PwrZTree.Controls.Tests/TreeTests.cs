@@ -14,6 +14,9 @@ internal sealed class FakeTreeSource : ITreeSource
 
     public List<string> Calls { get; } = [];
 
+    /// <summary>Items of another root shown as children of a path of this one (an archive opened in the tree).</summary>
+    public Dictionary<string, TreeItem> Grafts { get; } = new(StringComparer.Ordinal);
+
     /// <summary>Children by path; names are the last segment.</summary>
     public FakeTreeSource Dir(string path, params string[] children)
     {
@@ -36,9 +39,15 @@ internal sealed class FakeTreeSource : ITreeSource
             throw failure;
         }
 
-        return _children.TryGetValue(parent.Path, out var names)
+        List<TreeItem> items = _children.TryGetValue(parent.Path, out var names)
             ? names.Select(n => Item($"{parent.Path}/{n}")).ToList()
             : [];
+        if (Grafts.TryGetValue(parent.Path, out var graft))
+        {
+            items.Add(graft);
+        }
+
+        return items;
     }
 }
 
@@ -86,6 +95,39 @@ public class TreeModelTests
         Assert.Equal("Z:/build/bin", node.Item.Path);
         Assert.Equal(["Z:", "Z:/build"], source.Calls); // not archive, not bin's children
         Assert.Contains(node, model.Rows);
+    }
+
+    [Fact]
+    public async Task Revealing_a_path_of_another_root_starts_at_its_node_already_in_the_tree()
+    {
+        const string host = "Z:/build";          // the container the archive's file is in
+        const string archiveRoot = "pack:";      // the archive, mounted as a drive of its own
+        const string inside = "pack:/lib/net10"; // a container two levels inside it
+        var source = Sample().Dir(archiveRoot, "lib").Dir("pack:/lib", "net10");
+        source.Grafts[host] = new TreeItem("pack.zip", archiveRoot);
+        var model = new TreeModel(source, FakeTreeSource.Item("Z:"));
+
+        // Not in the tree yet: nothing is on the way, so the root is as far as it gets.
+        Assert.Same(model.Root, await model.RevealAsync(inside, StringComparison.Ordinal));
+
+        var hostNode = await model.RevealAsync(host, StringComparison.Ordinal);
+        await model.LogAsync(hostNode);
+        var node = await model.RevealAsync(inside, StringComparison.Ordinal);
+
+        Assert.Equal(inside, node.Item.Path);
+        Assert.Equal(["Z:", "build", "pack.zip", "lib", "net10"], Ancestry(node));
+    }
+
+    // The names from the root down to a node.
+    private static List<string> Ancestry(TreeNode node)
+    {
+        var names = new List<string>();
+        for (TreeNode? at = node; at is not null; at = at.Parent)
+        {
+            names.Insert(0, at.Item.Name);
+        }
+
+        return names;
     }
 
     [Fact]

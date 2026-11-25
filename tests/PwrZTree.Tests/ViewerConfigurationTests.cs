@@ -46,10 +46,10 @@ public sealed class ViewerConfigurationTests : IDisposable
         Assert.Equal(shipped, viewers.Select(v => v.Name));
         Assert.All(viewers, v => Assert.Equal(ModuleLevel, v.Level));
         var sqlite = viewers.Single(v => v.Name == Sqlite);
-        Assert.Equal(ViewerShow.Drive, sqlite.Show);
+        Assert.Equal(ViewerShow.Container, sqlite.Show);            // into the tree: no viewer opens
         Assert.Contains("Test-SqliteDatabase", sqlite.Requires);   // PwrSqlite is named in the configuration, not in the code
-        var archive = viewers.Single(v => v.Name == Archive);      // PwrArchive mounts the same way (Show=Drive)
-        Assert.Equal(ViewerShow.Drive, archive.Show);
+        var archive = viewers.Single(v => v.Name == Archive);      // PwrArchive mounts the same way
+        Assert.Equal(ViewerShow.Container, archive.Show);
         Assert.Contains("Test-Archive", archive.Requires);
         Assert.Equal("Test-Archive -Path $Path", archive.Test);    // magic bytes, never the extension alone
         Assert.Contains(".zip", archive.Extensions);

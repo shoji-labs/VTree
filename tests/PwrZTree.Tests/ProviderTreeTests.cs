@@ -151,6 +151,41 @@ public sealed class ProviderTreeTests : IDisposable
     });
 
     [Fact]
+    public Task A_grafted_drive_is_a_container_under_another_drives_folder() => _engine.OnUiThreadAsync(GraftAsync);
+
+    // An archive opened in the tree: its drive's root is a child of the
+    // folder its file is in, named after the file, until the graft is removed.
+    private async Task GraftAsync()
+    {
+        const string fileName = "pack.zip";   // the name the grafted container shows
+        const string inside = "2024";         // the one container under the grafted drive's root
+        var sep = Path.DirectorySeparatorChar;
+        var graftRoot = $"ZA:{sep}";
+        var hostPath = Path.Combine(_dir, "docs");
+        _engine.Run($"New-PSDrive -Name ZA -PSProvider FileSystem -Root '{Path.Combine(_dir, "archive")}' | Out-Null");
+        var (model, source) = ModelAt(_dir);
+        source.AddGraft(hostPath, new TreeItem(fileName, graftRoot));
+
+        await model.LogBranchAsync(model.Root);
+
+        var host = model.Root.Children.Single(IsDocs);
+        var graft = Assert.Single(host.Children);
+        Assert.Equal(fileName, graft.Item.Name);
+        Assert.Equal(graftRoot, graft.Item.Path);
+        Assert.True(source.IsGraft(graftRoot));
+        var child = Assert.Single(graft.Children);
+        Assert.Equal(graftRoot + inside, child.Item.Path);   // read at its own drive's path
+        Assert.Same(child, await model.RevealAsync(graftRoot + inside, StringComparison.OrdinalIgnoreCase));
+
+        Assert.True(source.RemoveGraft(graftRoot));
+        await model.RefreshAsync(host);
+
+        Assert.Empty(host.Children);
+    }
+
+    private static bool IsDocs(TreeNode node) => node.Item.Name == "docs";
+
+    [Fact]
     public Task A_drive_whose_root_changed_is_mirrored_again() => _engine.OnUiThreadAsync(async () =>
     {
             _engine.Run($"New-PSDrive -Name ZT -PSProvider FileSystem -Root '{Path.Combine(_dir, "src")}' | Out-Null");

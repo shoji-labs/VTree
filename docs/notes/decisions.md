@@ -32,6 +32,25 @@ mounted from `Viewers.psd1`'s `Archive` entry:
 - **Addressing:** a mounted PSDrive per archive (`Mount-Archive` names it
   after the file); PwrZTree works on any PSDrive, so the tree, `L` and
   eXecute all take it unchanged. Provider-qualified paths were not needed.
+- **In the tree, not a viewer** (user, 2026-11-25, on the first version,
+  which opened a viewer with the drive as its own tree: "the idea is not to
+  open another viewer ... convert the archive into another root file as
+  part of the current tree, and not to open an entire new root tree").
+  The entry is `Show = 'Container'`: `V` mounts the file and
+  `SessionMode.OpenInTreeAsync` grafts the drive's root under the file's
+  own container, named after the file (`ProviderTreeSource.AddGraft`:
+  the source adds it to that container's children, so re-reads keep it).
+  Its node's path is the drive's (`gamma:\`), so reads, the item list and
+  `$PWD` need nothing special; `$PWD` inside is the mounted drive's path,
+  the only real location there. `TreeModel.RevealAsync` starts from the
+  deepest node on the way when the path is not under the root, so a `cd`
+  into the archive finds it. Only on demand: archives are not probed while
+  the tree is read. `-` on the node takes it out of the tree; the drive
+  stays mounted. It has no prompt decoration. **A database opens the same
+  way** (user, same day: "this is the same for sqllite"): the `Sqlite`
+  entry is `Container` too, its tables containers and their rows the item
+  list's items. `Show = 'Drive'` (the mounted drive as a viewer's tree)
+  remains for a user's own entries; nothing shipped uses it.
 - **Read/write:** read-only, and copy-out is `Save-ArchiveMember` (or
   `Get-Content -AsByteStream | Set-Content -AsByteStream`) because the
   **engine itself refuses cross-provider `Copy-Item`** (the guard in

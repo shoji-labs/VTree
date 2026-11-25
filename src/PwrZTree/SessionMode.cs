@@ -857,7 +857,7 @@ public sealed class SessionMode : IDisposable
 
         var model = new TreeModel(_source, _source.UnreadItemFor(rootPath)); // its object is read off the UI thread
         _ui.Post(new RootRead(this, model).Start); // posted: Log may run before the UI does
-        var treeView = new TreeView(model) { Decorations = _prompts.DecorationFor, Links = node => ItemInfo.LinkFor(node.Item.Data) };
+        var treeView = new TreeView(model) { Decorations = DecorationFor, Links = node => ItemInfo.LinkFor(node.Item.Data) };
         var controller = new TreeController(treeView);
         controller.Keymap.Remove(new KeyInput(KeyCode.Character, ' ')); // Space tags here, not ZTW's Down
         var logged = new LoggedDrive(drive, model, treeView, new LiveTree(model, _ui));
@@ -870,6 +870,7 @@ public sealed class SessionMode : IDisposable
         };
         model.Changed += (s, e) =>
         {
+            CloseReleasedGraft(logged, e);
             if (e.Node == treeView.Cursor)
             {
                 FollowItems(logged); // the cursor's folder was logged (Enter, +) or released (-)
@@ -1751,10 +1752,15 @@ public sealed class SessionMode : IDisposable
     {
         CloseViewer();
         var file = (entry.Data as PSObject)?.BaseObject as FileInfo;
+        var viewer = file is null ? null : await Reading($"choosing a viewer for {entry.Name}", ViewerForAsync(file.FullName));
+        if (viewer?.Show == ViewerShow.Container && await OpenInTreeAsync(entry, file!, viewer))
+        {
+            return; // no viewer: the file is a container of the tree now
+        }
+
         var (bytes, notice) = await Reading($"opening {entry.Name}", ViewerSources.OpenAsync(_session, _space, entry, _size.Width));
         var raw = NewViewer(new ViewerModel(bytes) { Notice = notice, Colorizer = await ColorizerForAsync(entry.Name) });
         _viewed.Add(raw.Model);
-        var viewer = file is null ? null : await Reading($"choosing a viewer for {entry.Name}", ViewerForAsync(file.FullName));
         if (viewer?.Show == ViewerShow.Image)
         {
             ShowPictures(raw, entry, viewer, file!);
@@ -1781,7 +1787,7 @@ public sealed class SessionMode : IDisposable
             return;
         }
 
-        if (viewer is not { Records: { } read } || viewer.Show == ViewerShow.Drive)
+        if (viewer is not { Records: { } read } || viewer.Show is ViewerShow.Drive or ViewerShow.Container)
         {
             ShowViewer(raw, entry, other: null);
             await raw.Model.OpenAsync();
@@ -1812,6 +1818,93 @@ public sealed class SessionMode : IDisposable
         ShowViewer(shown, entry, other: raw);
         _ = raw.Model.OpenAsync();
         await shown.Tree.Model.LogAsync(shown.Tree.Model.Root);
+    }
+
+    // A Container viewer (an archive; user, 2026-11-25: "the idea is not to
+    // open another viewer ... convert the archive into another root file as
+    // part of the current tree, and not to open an entire new root tree"):
+    // the file is mounted as a drive, and that drive's root becomes a
+    // container of the active tree under the file's own container, named
+    // after the file (ProviderTreeSource.AddGraft). The cursor goes there, so
+    // the item list shows its items and $PWD is the mounted drive's path
+    // (the only real PowerShell location inside it). Release (-) on it takes
+    // it out of the tree again; the drive stays mounted. False when it could
+    // not be done (the status line says why): the raw viewer opens instead.
+    private async Task<bool> OpenInTreeAsync(PSItemEntry entry, FileInfo file, ViewerEntry viewer)
+    {
+        if (_active is not { } drive || IsList(drive))
+        {
+            return false;
+        }
+
+        // The mount opens the file on this thread: read it off the thread first (ViewAsync's Drive case).
+        await Reading($"opening {entry.Name}", ItemContent.WarmAsync(file.FullName));
+        if (Mount(file, viewer) is not { } mounted)
+        {
+            return false;
+        }
+
+        var root = DriveRoot(mounted);
+        var parentPath = _session.Path.ParseParent(entry.Path, string.Empty);
+        var parent = await drive.Model.RevealAsync(parentPath, PathComparison);
+        if (!IsSamePath(parent.Item.Path, parentPath))
+        {
+            _status = $"{entry.Name}: its container {parentPath} is not in the tree of {DriveLabel(drive.Drive)}";
+            return false;
+        }
+
+        _source.AddGraft(parent.Item.Path, new TreeItem(entry.Name, root) { Data = await Reading($"opening {entry.Name}", _source.ReadDataAsync(root)) });
+        await Reading($"opening {entry.Name}", drive.Model.LogAsync(parent)); // read again: the file is among its containers now
+        if (drive.Model.Find(root) is not { } node)
+        {
+            _source.RemoveGraft(root);
+            _status = $"{entry.Name}: could not be put in the tree under {parentPath}";
+            return false;
+        }
+
+        drive.Model.SetCollapsed(parent, false);
+        if (_expanded)
+        {
+            Expand(false); // the tree again, where the file is a container now
+        }
+
+        drive.View.MoveTo(node);
+        _screen.Focus.Focus(drive.View);
+        await Reading($"reading {entry.Name}", drive.Model.LogAsync(node));
+        _status = node.Error is { } error
+            ? $"{entry.Name}: {error.Message}"
+            : $"{entry.Name}: in the tree as {mounted.Name}: (viewer {viewer.Name}); - takes it out again";
+        return true;
+    }
+
+    // A folder's prompt decoration; none for a file opened in the tree: its
+    // prompt differs from its container's only by the drive's path.
+    private ForeignText? DecorationFor(TreeNode node) => _source.IsGraft(node.Item.Path) ? null : _prompts.DecorationFor(node);
+
+    private static bool IsSamePath(string a, string b) =>
+        string.Equals(a.TrimEnd('\\', '/'), b.TrimEnd('\\', '/'), PathComparison);
+
+    // Release (-) on a file opened in the tree (OpenInTreeAsync) takes it out
+    // of the tree: its container is read again without it, and the cursor
+    // goes there.
+    private void CloseReleasedGraft(LoggedDrive drive, TreeChangedEventArgs e)
+    {
+        if (e.Change == TreeChange.Released && e.Node.Parent is { } parent && _source.RemoveGraft(e.Node.Item.Path))
+        {
+            _ui.Post(new GraftClose(this, drive, parent, e.Node.Item.Name).Start);
+        }
+    }
+
+    private sealed class GraftClose(SessionMode owner, LoggedDrive drive, TreeNode parent, string name)
+    {
+        public void Start() => owner.Guarded("Release", CloseAsync);
+
+        private async Task CloseAsync()
+        {
+            drive.View.MoveTo(parent);
+            await drive.Model.RefreshAsync(parent);
+            owner._status = $"{name}: out of the tree (its drive stays mounted)";
+        }
     }
 
     // The viewer's window, full screen, with the view shown and the other view of the item (for R).

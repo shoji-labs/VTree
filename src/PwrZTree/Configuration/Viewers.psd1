@@ -80,21 +80,23 @@
         }
         @{
             # The PwrSqlite module (a SQLite database as a drive), when installed.
+            # Container: no viewer opens; the file becomes a container of the tree,
+            # under its own folder (its tables containers, their rows the items).
             Name     = 'Sqlite'
             Requires = 'Test-SqliteDatabase', 'Mount-SqliteDatabase'
             Test     = 'Test-SqliteDatabase -Path $Path'
-            Show     = 'Drive'
+            Show     = 'Container'
             Mount    = 'Mount-SqliteDatabase -Path $Path -Name $Name -Scope Global -ErrorAction Stop'
         }
         @{
             # The PwrArchive module (a compressed container as a drive), when
-            # installed. The extension gate is cheap; Test then sniffs the magic
+            # installed, opened in the tree as a database is. The extension gate is cheap; Test then sniffs the magic
             # bytes, so a .7z stays with the raw viewer whatever it is named.
             Name       = 'Archive'
             Requires   = 'Test-Archive', 'Mount-Archive'
             Extensions = '.zip', '.tar', '.tgz', '.gz', '.msix', '.msixbundle', '.appx', '.vsix', '.jar', '.apk', '.nupkg'
             Test       = 'Test-Archive -Path $Path'
-            Show       = 'Drive'
+            Show       = 'Container'
             Mount      = 'Mount-Archive -Path $Path -Name $Name -Scope Global -ErrorAction Stop'
         }
         @{

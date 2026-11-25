@@ -115,6 +115,8 @@ if (Get-Command New-SqliteDatabase -ErrorAction SilentlyContinue) {
     $rows = ($people | Select-Object -First 50 | ForEach-Object { "($($_.Id), '$($_.Name)', '$($_.City)')" }) -join ', '
     New-SqliteDatabase -Path (Join-Path $alpha 'people.db') -InitialSql "CREATE TABLE people (id INTEGER PRIMARY KEY, name TEXT, city TEXT); INSERT INTO people VALUES $rows;" | Out-Null
 }
+# An archive for V: with PwrArchive installed it opens in place, a container of the tree under src\alpha.
+Compress-Archive -Path (Join-Path $Sandbox 'src\gamma\*') -DestinationPath (Join-Path $alpha 'gamma.zip')
 # Pictures for the image viewer and the Info panel's thumbnail, all made up
 # here (never anyone's photos): an SVG drawn by hand, and with ffmpeg a test
 # pattern, a Mandelbrot set and a short video zooming into it.
@@ -206,6 +208,7 @@ finally {
     $global:PwrZTreeWindowStyle = $userLook.WindowStyle
     Set-Location $here
     Remove-PSDrive Demo -ErrorAction SilentlyContinue
+    Get-PSDrive -PSProvider PwrArchive -ErrorAction Ignore | Remove-PSDrive -ErrorAction SilentlyContinue # an archive V opened holds its file
     Get-Job | Remove-Job -Force -ErrorAction SilentlyContinue
     Remove-Item $Sandbox, $shadow -Recurse -Force -ErrorAction SilentlyContinue
 }

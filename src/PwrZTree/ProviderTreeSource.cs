@@ -51,6 +51,31 @@ public sealed class ProviderTreeSource : ITreeSource
     private readonly SessionState _session;
     private readonly ProviderSpace _space;
     private readonly System.Collections.Concurrent.ConcurrentDictionary<string, LeafTotals> _totals = new(LiveTree.PathComparer);
+    private readonly System.Collections.Concurrent.ConcurrentDictionary<string, Graft> _grafts = new(LiveTree.PathComparer);
+
+    // A container of another drive shown as a child of a container of this one.
+    private sealed record Graft(string Parent, TreeItem Item);
+
+    /// <summary>
+    /// Makes <paramref name="item"/> (another drive's container: an archive
+    /// mounted as a drive, named after its file) a child of the container at
+    /// <paramref name="parentPath"/>, from the next read of that container
+    /// on. Its own children are read at its own path, as any container's.
+    /// </summary>
+    public void AddGraft(string parentPath, TreeItem item)
+    {
+        ArgumentNullException.ThrowIfNull(parentPath);
+        ArgumentNullException.ThrowIfNull(item);
+        _grafts[item.Path] = new Graft(parentPath, item);
+    }
+
+    /// <summary>Takes the graft at <paramref name="path"/> away again; false when there was none.</summary>
+    public bool RemoveGraft(string path) => _grafts.TryRemove(path, out _);
+
+    /// <summary>Whether <paramref name="path"/> is a grafted container (<see cref="AddGraft"/>).</summary>
+    public bool IsGraft(string path) => _grafts.ContainsKey(path);
+
+    private static bool IsGraftedUnder(Graft graft, string parentPath) => LiveTree.PathComparer.Equals(graft.Parent, parentPath);
 
     /// <summary>
     /// The leaf items of <paramref name="path"/> (a container read by the
@@ -143,6 +168,14 @@ public sealed class ProviderTreeSource : ITreeSource
             _totals[parent.Path] = new LeafTotals(
                 LanguagePrimitives.ConvertTo<long>(totals.Properties["PwrZTreeLeafItems"].Value),
                 LanguagePrimitives.ConvertTo<long>(totals.Properties["Bytes"]?.Value));
+        }
+
+        foreach (var graft in _grafts.Values)
+        {
+            if (IsGraftedUnder(graft, parent.Path))
+            {
+                containers.Add(graft.Item);
+            }
         }
 
         return containers;

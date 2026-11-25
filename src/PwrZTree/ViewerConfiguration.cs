@@ -18,6 +18,12 @@ public enum ViewerShow
     /// <summary>Pictures (<see cref="ViewerEntry.Image"/>): one for a still, a stream of them for frames.</summary>
     Image,
 
+    /// <summary>
+    /// Mounted as a drive (<see cref="ViewerEntry.Mount"/>) and opened in place: no viewer, the file becomes a
+    /// container of the Directory window's tree, under its own container (an archive).
+    /// </summary>
+    Container,
+
     /// <summary>A Markdown document (<see cref="ViewerEntry.Records"/> writes its text), laid out to the window.</summary>
     Markdown,
 }
@@ -41,7 +47,7 @@ public sealed record ViewerEntry(string Name)
     /// <summary>PowerShell writing the records of <c>$Path</c>, streamed (Tree, Grid).</summary>
     public string? Records { get; init; }
 
-    /// <summary>PowerShell mounting <c>$Path</c> as the drive <c>$Name</c>, writing the drive (Drive).</summary>
+    /// <summary>PowerShell mounting <c>$Path</c> as the drive <c>$Name</c>, writing the drive (Drive, Container).</summary>
     public string? Mount { get; init; }
 
     /// <summary>
@@ -159,7 +165,7 @@ public sealed class ViewerConfiguration
 
         if (!Enum.TryParse<ViewerShow>(Text(data, "Show"), ignoreCase: true, out var show))
         {
-            problems.Add($"{path}: viewer {name}: Show is Tree, Grid, Drive or Image, not '{Text(data, "Show")}'");
+            problems.Add($"{path}: viewer {name}: Show is Tree, Grid, Drive, Container, Image or Markdown, not '{Text(data, "Show")}'");
             return;
         }
 
@@ -196,7 +202,7 @@ public sealed class ViewerConfiguration
     // The script that Show needs, when the entry has not got it.
     private static string? Missing(ViewerEntry entry) => entry.Show switch
     {
-        ViewerShow.Drive => entry.Mount is null ? "Mount" : null,
+        ViewerShow.Drive or ViewerShow.Container => entry.Mount is null ? "Mount" : null,
         ViewerShow.Image => entry.Image is null ? "Image" : null,
         _ => entry.Records is null ? "Records" : null,
     };

@@ -329,13 +329,15 @@ public sealed class TreeModel
     /// deepest node reached: the path's own node, or its nearest ancestor when
     /// a step is missing or cannot be read. Paths compare with
     /// <paramref name="comparison"/> (the provider's case rules); <c>\</c> and
-    /// <c>/</c> both separate.
+    /// <c>/</c> both separate. A path outside the root's own (a container of
+    /// another drive that the source put in this tree) starts from the deepest
+    /// node already in the tree that is on its way.
     /// </summary>
     public async Task<TreeNode> RevealAsync(string path, StringComparison comparison)
     {
         ArgumentNullException.ThrowIfNull(path);
         var target = path.TrimEnd('\\', '/');
-        var node = Root;
+        var node = IsOnTheWay(Root.Item.Path.TrimEnd('\\', '/'), target, comparison) ? Root : Nearest(Root, target, comparison) ?? Root;
         while (!string.Equals(node.Item.Path.TrimEnd('\\', '/'), target, comparison))
         {
             await LogAsync(node); // No ConfigureAwait(false): the model is mutated on the caller's (UI) context.
@@ -350,6 +352,23 @@ public sealed class TreeModel
         }
 
         return node;
+    }
+
+    // The deepest node under `node` whose path is the target's or one of its ancestors'.
+    private static TreeNode? Nearest(TreeNode node, string target, StringComparison comparison)
+    {
+        TreeNode? nearest = null;
+        foreach (var child in node.ChildList)
+        {
+            var found = Nearest(child, target, comparison)
+                ?? (IsOnTheWay(child.Item.Path.TrimEnd('\\', '/'), target, comparison) ? child : null);
+            if (found is not null && (nearest is null || found.Item.Path.Length > nearest.Item.Path.Length))
+            {
+                nearest = found;
+            }
+        }
+
+        return nearest;
     }
 
     // Whether a node is the target or one of its ancestors.
