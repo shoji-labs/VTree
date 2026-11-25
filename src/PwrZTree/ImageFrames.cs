@@ -37,9 +37,11 @@ public sealed class ImageFrames : IDisposable
     private PictureWindow? _pending; // the latest window asked for while a view is being made
     private bool _moving;
 
-    private ImageFrames(ImageRequest request)
+    private ImageFrames(ImageRequest request, EventHandler<TerminalImage>? frame, EventHandler? completed)
     {
         _request = request;
+        Frame += frame;
+        Completed += completed;
         _runspace = RunspaceFactory.CreateRunspace(InitialSessionState.CreateDefault2());
         _runspace.Open();
         _pipeline = PSPowerShell.Create();
@@ -53,11 +55,15 @@ public sealed class ImageFrames : IDisposable
         _pipeline.BeginInvoke<PSObject, PSObject>(null, output, null, Finished, null);
     }
 
-    /// <summary>Starts making the pictures of <paramref name="request"/>.</summary>
-    public static ImageFrames Start(ImageRequest request)
+    /// <summary>
+    /// Starts making the pictures of <paramref name="request"/>. The handlers
+    /// are subscribed before the viewer runs: one subscribed after Start can
+    /// miss a fast viewer's frames and its <see cref="Completed"/>.
+    /// </summary>
+    public static ImageFrames Start(ImageRequest request, EventHandler<TerminalImage>? frame = null, EventHandler? completed = null)
     {
         ArgumentNullException.ThrowIfNull(request);
-        return new ImageFrames(request);
+        return new ImageFrames(request, frame, completed);
     }
 
     /// <summary>A picture, as soon as it is made (on the pipeline's thread: post it to the UI).</summary>

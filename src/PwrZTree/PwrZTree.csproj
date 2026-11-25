@@ -36,6 +36,14 @@
     -->
     <PackageReference Include="SkiaSharp" Version="2.88.9" />
     <PackageReference Include="SkiaSharp.NativeAssets.Linux.NoDependencies" Version="2.88.9" />
+    <!--
+      Onigwrap's host (NativeLibraries): the grammars' engine is TextMateSharp,
+      which the project names directly (NativeLibraries.cs) - so it is a direct
+      reference, not ShojiTty.Syntax's, whose compile assets a build with
+      `artifacts path` drops (observed: CS0246 only under that layout). The
+      version is Syntax's.
+    -->
+    <PackageReference Include="TextMateSharp.Grammars" Version="2.0.4" />
   </ItemGroup>
 
   <ItemGroup>

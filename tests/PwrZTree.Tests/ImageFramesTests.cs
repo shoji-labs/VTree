@@ -152,9 +152,10 @@ public sealed class ImageFramesTests : IDisposable
     {
         var pictures = new List<TerminalImage>();
         var done = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-        var frames = ImageFrames.Start(new ImageRequest(viewer, "unused.bin", Size, fps));
-        frames.Frame += (s, picture) => { lock (pictures) { pictures.Add(picture); } };
-        frames.Completed += (s, e) => done.TrySetResult();
+        var frames = ImageFrames.Start(
+            new ImageRequest(viewer, "unused.bin", Size, fps),
+            (s, picture) => { lock (pictures) { pictures.Add(picture); } },
+            (s, e) => done.TrySetResult());
         await done.Task.WaitAsync(Patience);
         return (pictures, frames);
     }
@@ -215,10 +216,11 @@ public sealed class ImageFramesTests : IDisposable
         var (zoom, left, right, middle) = (2, 0.25, 0.75, 0.5);
         var first = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         var moved = new TaskCompletionSource<TerminalImage>(TaskCreationOptions.RunContinuationsAsynchronously);
-        using var frames = ImageFrames.Start(new ImageRequest(viewer, path, Size, Fps: 1, new PictureWindow(zoom, left, middle)));
-        frames.Frame += (s, picture) => { if (!first.TrySetResult()) { moved.TrySetResult(picture); } };
         var done = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-        frames.Completed += (s, e) => done.TrySetResult();
+        using var frames = ImageFrames.Start(
+            new ImageRequest(viewer, path, Size, Fps: 1, new PictureWindow(zoom, left, middle)),
+            (s, picture) => { if (!first.TrySetResult()) { moved.TrySetResult(picture); } },
+            (s, e) => done.TrySetResult());
         await first.Task.WaitAsync(Patience);
         await done.Task.WaitAsync(Patience);
 
@@ -251,8 +253,7 @@ public sealed class ImageFramesTests : IDisposable
         var fps = 50;
         var viewer = Viewer("while ($true) { @{ Width = $Width; Height = $Height; Rgba = [byte[]]::new($Width * $Height * 4) } }");
         var first = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-        var frames = ImageFrames.Start(new ImageRequest(viewer, "unused.bin", Size, fps));
-        frames.Frame += (s, picture) => first.TrySetResult();
+        var frames = ImageFrames.Start(new ImageRequest(viewer, "unused.bin", Size, fps), (s, picture) => first.TrySetResult());
         await first.Task.WaitAsync(Patience);
 
         frames.Dispose();

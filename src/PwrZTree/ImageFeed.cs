@@ -77,10 +77,11 @@ public sealed class ImageFeed : IDisposable
 
         Stop();
         _started = request;
-        var frames = ImageFrames.Start(request);
+        var frames = ImageFrames.Start(
+            request,
+            (s, picture) => _ui.Post(() => Showed((ImageFrames)s!, picture)),
+            (s, e) => _ui.Post(() => Ended((ImageFrames)s!)));
         _frames = frames;
-        frames.Frame += (s, picture) => _ui.Post(() => Showed(frames, picture));
-        frames.Completed += (s, e) => _ui.Post(() => Ended(frames));
         _view.Reading = frames.FirstPicture; // the ring turns until the first picture comes
     }
 
