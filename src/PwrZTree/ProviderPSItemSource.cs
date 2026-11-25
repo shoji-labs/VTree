@@ -89,7 +89,9 @@ public sealed class ProviderPSItemSource : IPSItemSource
             + name;
     }
 
-    private static PSItemEntry Entry(PSObject item, string container)
+    // The item's projection to a row. Internal: the provider-generic rules of
+    // the fallback (what counts as a size, what does not) are tested directly.
+    internal static PSItemEntry Entry(PSObject item, string container)
     {
         // Env: items listed with -LiteralPath have an empty PSChildName: their Name is it.
         var name = item.Properties["PSChildName"]?.Value as string is { Length: > 0 } child ? child
@@ -102,6 +104,25 @@ public sealed class ProviderPSItemSource : IPSItemSource
                 Length = info is FileInfo leaf ? leaf.Length : null,
                 Modified = info.LastWriteTime,
                 Attributes = ModeOf(info),
+                Data = item,
+            };
+        }
+
+        // Any provider whose items carry their own facts fills the same columns
+        // (PwrArchive's archive members: Length, LastWriteTime, a unix Mode
+        // text; a SQLite table could too). Only a long counts as a size: an
+        // int Length (a string's, a byte[]'s) is a count of elements, not the
+        // item's bytes, and the column would silently lie.
+        long? size = item.Properties["Length"]?.Value is long itemLength ? itemLength : null;
+        var date = item.Properties["LastWriteTime"]?.Value as DateTime?;
+        var mode = item.Properties["Mode"]?.Value as string;
+        if (size is not null || date is not null || mode is not null)
+        {
+            return new PSItemEntry(name, path)
+            {
+                Length = size,
+                Modified = date,
+                Attributes = mode,
                 Data = item,
             };
         }

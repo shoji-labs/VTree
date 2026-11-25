@@ -10,6 +10,7 @@ public sealed class ViewerConfigurationTests : IDisposable
     private const string Json = "Json";
     private const string Csv = "Csv";
     private const string Sqlite = "Sqlite";
+    private const string Archive = "Archive";
     private const string Mine = "Mine";
     private const string Image = "Image";
     private const string Svg = "Svg";
@@ -41,12 +42,17 @@ public sealed class ViewerConfigurationTests : IDisposable
     {
         var viewers = new ViewerConfiguration(_engine.Session).Load();
 
-        string[] shipped = [Json, "Xml", "MSBuild", "Yaml", "Markdown", Csv, "Tsv", Sqlite, Image, Svg, Video];
+        string[] shipped = [Json, "Xml", "MSBuild", "Yaml", "Markdown", Csv, "Tsv", Sqlite, Archive, Image, Svg, Video];
         Assert.Equal(shipped, viewers.Select(v => v.Name));
         Assert.All(viewers, v => Assert.Equal(ModuleLevel, v.Level));
         var sqlite = viewers.Single(v => v.Name == Sqlite);
         Assert.Equal(ViewerShow.Drive, sqlite.Show);
         Assert.Contains("Test-SqliteDatabase", sqlite.Requires);   // PwrSqlite is named in the configuration, not in the code
+        var archive = viewers.Single(v => v.Name == Archive);      // PwrArchive mounts the same way (Show=Drive)
+        Assert.Equal(ViewerShow.Drive, archive.Show);
+        Assert.Contains("Test-Archive", archive.Requires);
+        Assert.Equal("Test-Archive -Path $Path", archive.Test);    // magic bytes, never the extension alone
+        Assert.Contains(".zip", archive.Extensions);
         Assert.Equal(ViewerShow.Grid, viewers.Single(v => v.Name == Csv).Show);
         Assert.All(viewers.Where(v => v.Name is Image or Svg or Video), v => Assert.Equal(ViewerShow.Image, v.Show));
     }

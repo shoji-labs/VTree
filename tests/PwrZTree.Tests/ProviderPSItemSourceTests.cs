@@ -118,6 +118,42 @@ public sealed class ProviderPSItemSourceTests : IDisposable
         }
     });
 
+    // The fallback's provider-generic rules, projected directly: what fills
+    // the columns for an item that is no FileSystemInfo (an archive member,
+    // a table) and what does not (a string's int Length).
+    [Fact]
+    public void A_provider_item_with_its_own_facts_fills_size_date_and_mode()
+    {
+        var stored = new DateTime(2026, 11, 25, 12, 0, 0);
+        var member = PSObject.AsPSObject(new
+        {
+            PSChildName = "tool.exe",
+            Length = 4096L,                       // a long: the member's bytes
+            LastWriteTime = stored,
+            Mode = "rwxr-xr-x",                   // the unix mode text PwrArchive's items carry
+        });
+
+        var entry = ProviderPSItemSource.Entry(member, "arcs:");
+
+        Assert.Equal("tool.exe", entry.Name);
+        Assert.Equal(Path.Combine("arcs:", "tool.exe"), entry.Path);
+        Assert.Equal(4096L, entry.Length);
+        Assert.Equal(stored, entry.Modified);
+        Assert.Equal("rwxr-xr-x", entry.Attributes);
+        Assert.Null(entry.Value);                 // the columns, not the value path
+    }
+
+    [Fact]
+    public void An_int_length_is_not_a_size_and_the_item_keeps_the_value_path()
+    {
+        var item = PSObject.AsPSObject(new { PSChildName = "note", Length = 7, Value = "seven" }); // 7: characters, not bytes
+
+        var entry = ProviderPSItemSource.Entry(item, "arcs:");
+
+        Assert.Null(entry.Length);
+        Assert.Equal("seven", entry.Value);
+    }
+
     [Fact]
     public Task A_missing_folder_fails_visibly() => _engine.OnUiThreadAsync(async () =>
     {

@@ -27,15 +27,22 @@ point inside an archive like anywhere else (rule 4), and `Set-Location`,
 from the plain prompt, with or without the UI. PwrZTree's UI uses the
 provider like any other; it has no archive code of its own.
 
-Open design points for the provider:
-- **Addressing:** provider-qualified paths
-  (`PwrZTree\Archive::C:\dl\tools.zip\bin`) work with no setup; optionally
-  also auto-mounted drives per archive. Pick one before building.
-- **Read/write:** v1 read-only plus copy-out; writing into archives
-  (`Copy-Item` in, `Remove-Item`, `Rename-Item`) later.
-- **Nesting:** an archive inside an archive should open the same way.
-- It ships as its own module (e.g. `PwrZTree.Archive`), useful without
-  PwrZTree.
+Resolved when PwrArchive shipped (2026-11-25, [ocalvo/PwrArchive](https://github.com/ocalvo/PwrArchive)),
+mounted from `Viewers.psd1`'s `Archive` entry:
+- **Addressing:** a mounted PSDrive per archive (`Mount-Archive` names it
+  after the file); PwrZTree works on any PSDrive, so the tree, `L` and
+  eXecute all take it unchanged. Provider-qualified paths were not needed.
+- **Read/write:** read-only, and copy-out is `Save-ArchiveMember` (or
+  `Get-Content -AsByteStream | Set-Content -AsByteStream`) because the
+  **engine itself refuses cross-provider `Copy-Item`** (the guard in
+  `SessionStateContainer`, verified against source): not a provider
+  limitation to fix. Writing into archives stays a v2 design.
+- **Engines:** the BCL's only (user decision): zip, tar, tar-over-gzip,
+  bare gz; `.7z/.rar/.xz/.bz2` stay closed. Detection is by magic bytes.
+- **Nesting:** an archive inside an archive is a follow-up (`Mount()` is
+  `FileInfo`-gated); a bundle lists its members as plain entries.
+- It ships as its own module, named **PwrArchive** (not `PwrZTree.Archive`):
+  the `Pwr<Domain>` convention, useful without PwrZTree.
 
 ## Provider mapping notes
 
