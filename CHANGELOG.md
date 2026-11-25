@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.15.0](https://github.com/shoji-labs/PwrZTree/compare/v0.14.0...v0.15.0) (2026-11-25)
+
+
+### Features
+
+* open compressed containers as drives with PwrArchive ([#57](https://github.com/shoji-labs/PwrZTree/issues/57)) ([41f1532](https://github.com/shoji-labs/PwrZTree/commit/41f15322a3f01cf574420e5bd02b95cbd50e7259))
+
 ## [0.14.0](https://github.com/shoji-labs/PwrZTree/compare/v0.13.0...v0.14.0) (2026-11-25)
 
 
