@@ -52,7 +52,7 @@ PwrZTree needs PowerShell 7.6 or later and the .NET 10 SDK (to build
 itself on its first import).
 
 ```powershell
-git clone git@github.com:HomeOps/PwrZTree.git
+git clone git@github.com:shoji-labs/PwrZTree.git
 Import-Module ./PwrZTree/PwrZTree.psd1   # builds lib/ the first time
 ztw                                      # Enter-ZTree; q leaves
 ```

@@ -25,8 +25,8 @@
     PrivateData          = @{
         PSData = @{
             Tags       = @('FileManager', 'XTreeGold', 'ZTreeWin', 'TUI', 'Provider')
-            ProjectUri = 'https://github.com/HomeOps/PwrZTree'
-            LicenseUri = 'https://github.com/HomeOps/PwrZTree/blob/main/LICENSE'
+            ProjectUri = 'https://github.com/shoji-labs/PwrZTree'
+            LicenseUri = 'https://github.com/shoji-labs/PwrZTree/blob/main/LICENSE'
         }
     }
 }
