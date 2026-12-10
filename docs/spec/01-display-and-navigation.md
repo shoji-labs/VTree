@@ -70,12 +70,12 @@ The screen is a character grid. Everything is drawn with box-drawing characters.
 own (the proportions are approximate):
 
 ```
- ▒ C:\Users\oscar\Documents                                   2026-10-14 09:41
+ ▒ C:\Users\alice\Documents                                   2026-10-14 09:41
 ┌────────────────────────────────────────────────────┬──────────────────────┐
 ▓ C:\                                                │ FILE  *.*            │
 ░ ├──Program Files                                   ├──────────────────────┤
 ░ ├──Users                                           │ DISK  C: SYSTEM      │
-░ │  └──oscar                                        │   Available          │
+░ │  └──alice                                        │   Available          │
 ░ │     └──Documents                                 │   123,456,789 K      │
 ░ └──Windows                                         ├──────────────────────┤
 ├──────────────────────────────────────────────┤Na├──┤ DISK Statistics      │
