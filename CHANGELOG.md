@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.16.0](https://github.com/shoji-labs/PwrZTree/compare/v0.15.0...v0.16.0) (2026-11-25)
+
+
+### Features
+
+* open archives and databases in place, as containers of the current tree ([#59](https://github.com/shoji-labs/PwrZTree/issues/59)) ([fc4f227](https://github.com/shoji-labs/PwrZTree/commit/fc4f2279c574f0188ff32a465aebf5214b08268c))
+
 ## [0.15.0](https://github.com/shoji-labs/PwrZTree/compare/v0.14.0...v0.15.0) (2026-11-25)
 
 
