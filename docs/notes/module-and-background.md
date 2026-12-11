@@ -28,6 +28,13 @@ Design notes moved out of `CLAUDE.md` (2026-11-25): decisions, measurements and 
   Windows, Linux and macOS. The build output carries no manifest (the demo
   imports `PwrZTree.dll`). The user keeps PwrZTree as a submodule of their
   profile repo (MyPowerShell, `Modules/PwrZTree`).
+  **Gotcha (macOS, 2026-12-06): a clone reached through a symbolic link**
+  (`~/.config/powershell` linked into OneDrive) built its configuration
+  files beside the assembly, not in `lib/Configuration`: MSBuild took the
+  globbed files for ones outside the project's folder and dropped their
+  folders. The module went on reading a `lib/Configuration` from an older
+  build, so new viewers never showed. The items now say their place in the
+  output (`Link`); checked by building through a link and directly.
 - **`ProviderTreeSource`** reads containers through provider cmdlets
   (`Get-ChildItem`, never System.IO), in a `ProviderSpace` (below). Its
   items carry

@@ -59,9 +59,11 @@
 
   <ItemGroup>
     <!-- The module's configuration level, next to the assembly (lib/Configuration). -->
-    <None Include="Configuration\*.psd1;Configuration\*.ps1;Configuration\*.tmLanguage.json" CopyToOutputDirectory="PreserveNewest" />
+    <!-- Link names the place in the output: without it a clone reached through a symbolic link (a profile folder
+         linked into a synced one) is outside the project's own folder to MSBuild, and its files land beside the assembly. -->
+    <None Include="Configuration\*.psd1;Configuration\*.ps1;Configuration\*.tmLanguage.json" Link="Configuration/%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />
     <!-- The plug-ins the module's configuration names (Viewers.psd1's Module), each a module of its own, next to it. -->
-    <None Include="Configuration\Plugins\**\*.psm1;Configuration\Plugins\**\*.psd1" CopyToOutputDirectory="PreserveNewest" />
+    <None Include="Configuration\Plugins\**\*.psm1;Configuration\Plugins\**\*.psd1" Link="Configuration/Plugins/%(RecursiveDir)%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
 
 </Project>
