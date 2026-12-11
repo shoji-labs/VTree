@@ -34,6 +34,21 @@ public sealed class TagSetTests : IDisposable
     private string[] Names() => [.. _set.Select(i => (string)i.Properties["PSChildName"].Value)];
 
     [Fact]
+    public void Items_a_job_removed_are_untagged_by_their_paths_all_at_once()
+    {
+        _engine.Run("$Tagged = Get-ChildItem");
+        var changes = 0;
+        _set.Changed += (s, e) => changes++;
+
+        // As the Delete job's script calls it: PSPaths in a list, one never tagged among them.
+        _engine.Run("$Tagged.Untag([System.Collections.Generic.List[string]]@((Get-Item b.log).PSPath, (Get-Item c.log).PSPath, 'FileSystem::/never/tagged'))");
+
+        var once = 1;
+        Assert.Equal(["a.txt"], Names());
+        Assert.Equal(once, changes);
+    }
+
+    [Fact]
     public void Assigning_the_variable_fills_the_same_live_set()
     {
         _engine.Run("$Tagged = Get-ChildItem *.log");

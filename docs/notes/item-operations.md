@@ -257,7 +257,14 @@ so design taking this into consideration".
     "Alt+P prunes"); every pruned folder is inside the branch. They never
     use `-Recurse`, and `-Confirm:$false` only because PwrZTree's prompts
     are the confirmation.
-  - Deleted items stay in `$Tagged` until untagged.
+  - **Deleted items leave `$Tagged`** (user, 2026-12-06: "when $Tagged
+    elements are removed from disk using the Delete command, they don't
+    remove from the $tagged collection"; before, they stayed until
+    untagged). The job collects the `PSPath` of each item it removed (it
+    has the item already) and calls `TagSet.Untag` once in a `finally`,
+    so a stopped job untags what it did remove: no extra read of the drive
+    and one `Changed`, since the delete must not get slower for it. Prune
+    does the same.
   - `Operations.StartAsync` takes an `OperationJob` record and
     `SessionMode.Ask` an `ItemPrompt` (user: too many parameters is an
     anti-pattern).

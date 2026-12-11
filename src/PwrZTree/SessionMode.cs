@@ -3797,7 +3797,7 @@ public sealed class SessionMode : IDisposable
     private async Task StartDeleteAsync(List<string> paths, bool force, string subject)
     {
         var drive = _active!;
-        var job = await new Operations(_session, _threadJobs, drive.Live).DeleteAsync(paths, force);
+        var job = await new Operations(_session, _threadJobs, drive.Live) { Tags = _tags }.DeleteAsync(paths, force);
         Track(new ItemOperation(job, "Delete", subject, string.Empty, paths.Count), drive, destination: null);
     }
 
@@ -3909,7 +3909,7 @@ public sealed class SessionMode : IDisposable
             }
 
             var drive = _active!;
-            var job = await new Operations(_session, _threadJobs, drive.Live).PruneAsync(node.Item.Path, deepestFirst, keepTop, emptyOnly, force);
+            var job = await new Operations(_session, _threadJobs, drive.Live) { Tags = _tags }.PruneAsync(node.Item.Path, deepestFirst, keepTop, emptyOnly, force);
             Track(new ItemOperation(job, "Prune", name, string.Empty, deepestFirst.Count), drive, destination: null);
         })
         {

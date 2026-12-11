@@ -105,9 +105,13 @@ public sealed class Operations
     // away, so it goes like any file); a folder is still empty (one with anything in it, even hidden, is
     // left and said: Alt-P prunes). -Force only when the user said yes to
     // removing read-only, hidden and system items. -Confirm:$false: PwrZTree's
-    // own prompts are the confirmation.
+    // own prompts are the confirmation. What went is untagged when the job
+    // ends, stopped or not ($Tags, the live $Tagged): once, from the paths
+    // already in hand, so a big delete is no slower for it.
     private const string DeleteScript = """
-        param([string[]] $Path, [bool] $Force)
+        param([string[]] $Path, [bool] $Force, $Tags)
+        $gone = [System.Collections.Generic.List[string]]::new()
+        try {
         foreach ($one in $Path) {
             if (-not (Test-Path -LiteralPath $one)) {
                 Write-Error "$one is not an item here (gone, or a registry value): not deleted"
@@ -127,6 +131,11 @@ public sealed class Operations
                 continue
             }
             Remove-Item -LiteralPath $one -Force:$Force -Confirm:$false
+            if ($?) { $gone.Add($item.PSPath) }
+        }
+        }
+        finally {
+            if ($null -ne $Tags -and $gone.Count -gt 0) { $Tags.Untag($gone) }
         }
         """;
 
@@ -140,13 +149,15 @@ public sealed class Operations
     // $Top and its own items (only what is below goes); $EmptyOnly removes
     // only folders that are already empty.
     private const string PruneScript = """
-        param([string[]] $Containers, [string] $Top, [bool] $KeepTop, [bool] $EmptyOnly, [bool] $Force)
+        param([string[]] $Containers, [string] $Top, [bool] $KeepTop, [bool] $EmptyOnly, [bool] $Force, $Tags)
         if (-not (Split-Path -LiteralPath $Top -Parent)) { throw "$Top is a drive's root: not pruned" }
         $topItem = Get-Item -LiteralPath $Top -Force -ErrorAction Stop
         if ($topItem.PSProvider.Name -ne 'FileSystem') { throw "$Top is not a folder: not pruned (other drives are not built yet)" }
         if (-not $topItem.PSIsContainer) { throw "$Top is not a folder: not pruned" }
         if ($topItem.LinkType) { throw "$Top is a link ($($topItem.LinkType)): not pruned" }
         $topPath = $topItem.PSPath.TrimEnd('\', '/')
+        $gone = [System.Collections.Generic.List[string]]::new()   # untagged when the job ends, as Delete's
+        try {
         foreach ($folder in $Containers) {
             if (-not (Test-Path -LiteralPath $folder)) { continue }
             $item = Get-Item -LiteralPath $folder -Force
@@ -160,15 +171,21 @@ public sealed class Operations
                     if ($child.PSIsContainer) { continue }                       # a folder goes as itself, if it was logged and is empty
                     if ($child.LinkType -and $child.LinkType -ne 'HardLink') { Write-Warning "$($child.PSPath) is a link: left alone"; continue }
                     Remove-Item -LiteralPath $child.PSPath -Force:$Force -Confirm:$false
+                    if ($?) { $gone.Add($child.PSPath) }
                 }
             }
             if ($isTop -and $KeepTop) { continue }
             if (@(Get-ChildItem -LiteralPath $folder -Force | Select-Object -First 1).Count -eq 0) {
                 Remove-Item -LiteralPath $folder -Force:$Force -Confirm:$false
+                if ($?) { $gone.Add($item.PSPath) }
             }
             elseif (-not $EmptyOnly) {
                 Write-Warning "$folder still holds items (unlogged, hidden, links, or failed): kept"
             }
+        }
+        }
+        finally {
+            if ($null -ne $Tags -and $gone.Count -gt 0) { $Tags.Untag($gone) }
         }
         """;
 
@@ -226,6 +243,9 @@ public sealed class Operations
         _live = live;
     }
 
+    /// <summary>The tag set (<c>$Tagged</c>) that Delete and Prune take the items they removed out of, or null.</summary>
+    public TagSet? Tags { get; init; }
+
     /// <summary>
     /// Copies items (recursively) to <paramref name="destination"/>:
     /// <c>Copy-Item -Recurse -PassThru</c>; with <paramref name="newNames"/>
@@ -270,7 +290,7 @@ public sealed class Operations
         return StartAsync(new OperationJob("Delete", DeleteScript, paths)
         {
             TouchesSources = true,
-            Arguments = [paths.ToArray(), force],
+            Arguments = [paths.ToArray(), force, Tags],
             Label = $"Remove-Item {string.Join(", ", paths)}",
         }, cancellationToken);
     }
@@ -289,7 +309,7 @@ public sealed class Operations
         return StartAsync(new OperationJob("Prune", PruneScript, [top])
         {
             TouchesSources = true,
-            Arguments = [containers.ToArray(), top, keepTop, emptyOnly, force],
+            Arguments = [containers.ToArray(), top, keepTop, emptyOnly, force, Tags],
             Label = $"Prune {top}",
         }, cancellationToken);
     }

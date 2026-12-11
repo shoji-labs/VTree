@@ -55,6 +55,24 @@ public sealed class OperationsTests : IDisposable
 
     private static bool Ended(Job job) => job.JobStateInfo.State is JobState.Completed or JobState.Failed or JobState.Stopped;
 
+    // As Delete's and Prune's scripts end, without removing anything from the drive.
+    [Fact]
+    public Task A_job_given_the_tag_set_untags_in_the_users_live_set() => _engine.OnUiThreadAsync(async () =>
+    {
+        var set = new TagSet();
+        var (gone, stays) = (new FileInfo(At("src/a/one.txt")), new FileInfo(At("src/b/three.txt")));
+        set.Add(gone);
+        set.Add(stays);
+        const string untagAsTheJobsDo = "param($Paths, $Tags) $done = [System.Collections.Generic.List[string]]::new(); $Paths | ForEach-Object { $done.Add($_) }; if ($null -ne $Tags -and $done.Count -gt 0) { $Tags.Untag($done) }";
+
+        var job = await new ThreadJobs(_space).StartAsync("probe", untagAsTheJobsDo, [new[] { TagSet.KeyOf(gone)! }, set], []);
+        await UntilAsync(() => Ended(job), "the job to end");
+
+        Assert.Equal(JobState.Completed, job.JobStateInfo.State);
+        Assert.False(set.Contains(gone));
+        Assert.True(set.Contains(stays));
+    });
+
     [Fact]
     public Task Copy_is_a_thread_job_in_the_users_Get_Job_and_the_tree_follows_it() => _engine.OnUiThreadAsync(async () =>
     {

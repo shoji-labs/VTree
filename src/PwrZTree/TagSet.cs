@@ -139,6 +139,29 @@ public sealed class TagSet : IReadOnlyList<PSObject>, IPSItemTags
     /// <summary>Untags <paramref name="item"/>.</summary>
     public void Remove(object item) => Change([item], tagged: false);
 
+    /// <summary>
+    /// Untags the items at <paramref name="paths"/> (their <c>PSPath</c>s),
+    /// all at once: one <see cref="Changed"/> however many there are. What a
+    /// Delete or Prune job calls when it ends, with the items it removed.
+    /// </summary>
+    public void Untag(IEnumerable<string> paths)
+    {
+        ArgumentNullException.ThrowIfNull(paths);
+        var changed = false;
+        lock (_gate)
+        {
+            foreach (var path in paths)
+            {
+                changed |= _items.Remove(path);
+            }
+        }
+
+        if (changed)
+        {
+            Changed?.Invoke(this, EventArgs.Empty);
+        }
+    }
+
     /// <summary>Untags everything.</summary>
     public void Clear() => Set([]);
 
