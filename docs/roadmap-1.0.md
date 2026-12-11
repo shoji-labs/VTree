@@ -116,7 +116,8 @@ terminal's indicator.
       here, and the item list's columns read any provider's `Length`/
       `LastWriteTime`/`Mode`.
 - [ ] Viewer: tail mode, bookmarks, gather, the hex editor; for images, Kitty and iTerm2, HEIC, a thumbnail cache.
-- [ ] Autoview (F7), Megaview, thumbnails in the file list.
+- [x] Thumbnails in the file list (Alt+F's fifth format).
+- [ ] Autoview (F7), Megaview.
 - [ ] Decorators: git status and folder prompts in the tree.
 - [ ] PowerShell remoting (`Enter-PSSession`): refuse clearly, or browse
       the remote machine from a local UI.

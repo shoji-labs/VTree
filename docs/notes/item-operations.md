@@ -13,6 +13,29 @@ fill **column by column**; Left/Right move a whole column. Also F7
 Autoview (list narrows, the file's contents beside it: where thumbnails
 will go) and Ctrl-F7 Megaview (one summary line per file), not built yet.
 
+**Thumbnails, a fifth format (built 2026-12-06).** User: "when we are using
+the file view and change the view alt+F we now need to support image
+thumbnail to quickly view all pictures as thumbnails so I can quickly tag
+pictures." Alt+F after Long name; not ZTW's, so it is last in the cycle and
+only there when the view has `Thumbnails` (the session always sets it).
+- **Tiles row by row** (the other multi-column formats fill column by
+  column): a tile is 17 cells wide (the gutter, 16 of picture) and 8 rows of
+  picture over the name, 160 by 160 pixels in a 10×20 cell. Left/Right move
+  a tile, Up/Down a row (`MoveRow`; from the row before the last, Down goes
+  to the last item), the wheel and paging by rows of tiles. A window lower
+  than a tile keeps the name row and gives the picture the rest; the file
+  window shows one row of tiles until it is made taller.
+- **Tagging is the list's own** (T, U, I, Space, then the next tile). A
+  picture cannot be tinted, so a tagged tile has the tag mark on every row
+  of its gutter and its name in the tag colour; the cursor is the gutter and
+  the name in the bar's colours.
+- **A tile without a picture says why**: "reading…", "no picture" (a viewer
+  took it and made none; the reason goes to the status line), or the item's
+  extension when nothing shows it as pictures (other providers' items too).
+- The pictures come through `IPSItemThumbnails` (the view has no
+  PowerShell): asked for each frame, for the tiles on screen only, at the
+  size drawn. See `docs/notes/viewer.md`, "Thumbnails".
+
 MVC, like the tree:
 - **Model** (`PSItemListModel`, Widgets): a container's `PSItemEntry`s from an
   `IPSItemSource`, sorted (`PSItemSort`: name, extension, date, size,

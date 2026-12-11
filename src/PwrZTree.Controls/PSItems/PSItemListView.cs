@@ -34,7 +34,7 @@ public static class PSItemListCommands
     public static RoutedCommand Format { get; } = new("{Alt+F} Format", "Display format", new KeyInput(KeyCode.Character, 'f', KeyModifiers.Alt));
 }
 
-/// <summary>ZTW's display formats of its list (Alt-F cycles them), in its order.</summary>
+/// <summary>ZTW's display formats of its list (Alt-F cycles them), in its order, then PwrZTree's thumbnails.</summary>
 public enum PSItemListFormat
 {
     /// <summary>Multi-column: name and extension.</summary>
@@ -48,6 +48,13 @@ public enum PSItemListFormat
 
     /// <summary>One column: the name with its extension attached.</summary>
     LongName,
+
+    /// <summary>
+    /// A grid of tiles, row by row: each item's picture over its name (user,
+    /// 2026-12-06: "quickly view all pictures as thumbnails so I can quickly
+    /// tag pictures"). In the cycle only when the view has <see cref="PSItemListView.Thumbnails"/>.
+    /// </summary>
+    Thumbnails,
 }
 
 /// <summary>The item list's colours, by role (ZTW's normal item list in the dark scheme).</summary>
@@ -178,20 +185,66 @@ public sealed class PSItemListView : Element
     /// <summary>Where an item's name leads (a FileSystem item's <c>file://</c> link), or null.</summary>
     public Func<PSItemEntry, Hyperlink?>? Links { get; set; }
 
+    /// <summary>
+    /// Who makes the items' pictures for <see cref="PSItemListFormat.Thumbnails"/>;
+    /// null: the format is not in Alt-F's cycle.
+    /// </summary>
+    public IPSItemThumbnails? Thumbnails { get; set; }
+
+    /// <summary>The terminal draws Sixel images; otherwise the thumbnails are half blocks.</summary>
+    public bool Sixel { get; set; }
+
+    /// <summary>A cell's size in pixels on this terminal (as <see cref="ImageView.CellPixels"/>).</summary>
+    public (int Width, int Height) CellPixels { get; set; } = (10, 20);
+
+    /// <summary>
+    /// A tile's width in cells: the gutter, then 16 cells of picture, 160
+    /// pixels in a 10 pixel cell, the size thumbnails were measured at
+    /// (docs/notes/viewer.md, "Thumbnails").
+    /// </summary>
+    public const int TileWidth = 1 + 16;
+
+    /// <summary>A tile's rows of picture: 8, as tall in pixels as it is wide where a cell is twice as tall as wide. The name is the row under them.</summary>
+    public const int TilePictureRows = 8;
+
+    /// <summary>Spaces between tiles.</summary>
+    public const int TileGap = 1;
+
     /// <summary>The highlighted item, or null when there is none.</summary>
     public PSItemEntry? Current => Cursor < Model.Entries.Count ? Model.Entries[Cursor] : null;
 
     /// <summary>Rows of items on screen.</summary>
-    public int Rows => Math.Max(1, Bounds.Height);
+    public int Rows => IsGrid ? Math.Max(1, Bounds.Height / TileHeight) : Math.Max(1, Bounds.Height);
 
     /// <summary>Columns of items on screen (1 for the single-column formats).</summary>
-    public int Columns => IsMultiColumn ? Math.Max(1, (Bounds.Width + ColumnGap) / (EntryWidth + ColumnGap)) : 1;
+    public int Columns
+    {
+        get
+        {
+            if (IsGrid)
+            {
+                return Math.Max(1, (Bounds.Width + TileGap) / (TileWidth + TileGap));
+            }
+
+            return IsMultiColumn ? Math.Max(1, (Bounds.Width + ColumnGap) / (EntryWidth + ColumnGap)) : 1;
+        }
+    }
 
     /// <summary>Items on one screen.</summary>
     public int PageSize => Rows * Columns;
 
     /// <summary>Raised after the cursor moved to another item.</summary>
     public event EventHandler? CursorMoved;
+
+    // Thumbnails: items run row by row (the other multi-column formats column by column).
+    private bool IsGrid => Format == PSItemListFormat.Thumbnails;
+
+    // A window lower than a tile keeps the name's row and gives the picture what is left.
+    private int PictureRows => Math.Clamp(Bounds.Height - 1, 0, TilePictureRows);
+
+    private int TileHeight => PictureRows + 1;
+
+    private int FormatCount => (int)PSItemListFormat.Thumbnails + (Thumbnails is null ? 0 : 1);
 
     // Values (Env:, registry values) are long: their size format is one column.
     private bool IsMultiColumn => Format == PSItemListFormat.Name || (Format == PSItemListFormat.NameSize && !ValuesOnly);
@@ -213,7 +266,7 @@ public sealed class PSItemListView : Element
     /// <summary>The next format (Alt-F).</summary>
     public void CycleFormat()
     {
-        Format = (PSItemListFormat)(((int)Format + 1) % 4);
+        Format = (PSItemListFormat)(((int)Format + 1) % FormatCount);
         Top = 0;
         EnsureVisible();
     }
@@ -221,6 +274,18 @@ public sealed class PSItemListView : Element
     /// <summary>The item index drawn at a cell (view coordinates), or -1.</summary>
     public int IndexAt(int row, int column)
     {
+        if (IsGrid)
+        {
+            var (tileRow, tileColumn) = (row / TileHeight, column / (TileWidth + TileGap));
+            if (row < 0 || column < 0 || tileRow >= Rows || tileColumn >= Columns)
+            {
+                return -1;
+            }
+
+            var tile = Top + (tileRow * Columns) + tileColumn;
+            return tile < Model.Entries.Count ? tile : -1;
+        }
+
         var col = column / (EntryWidth + (IsMultiColumn ? ColumnGap : 0));
         if (row < 0 || row >= Rows || col >= Columns)
         {
@@ -252,9 +317,36 @@ public sealed class PSItemListView : Element
         return Cursor != before;
     }
 
-    /// <summary>Moves one column left or right (multi-column formats); false when there is none.</summary>
+    /// <summary>
+    /// Moves one row up or down: the next item, or in <see cref="PSItemListFormat.Thumbnails"/>
+    /// the tile above or below (from the row before the last, the last item
+    /// when there is none below); false when there is no row that way.
+    /// </summary>
+    public bool MoveRow(int direction)
+    {
+        if (!IsGrid)
+        {
+            return MoveBy(direction);
+        }
+
+        var last = Model.Entries.Count - 1;
+        var target = Cursor + (direction * Columns);
+        if (target < 0 || (target > last && Cursor / Columns == last / Columns))
+        {
+            return false; // already in the first or last row
+        }
+
+        return MoveBy(direction * Columns);
+    }
+
+    /// <summary>Moves one column left or right (multi-column formats; a tile in thumbnails); false when there is none.</summary>
     public bool MoveColumn(int direction)
     {
+        if (IsGrid)
+        {
+            return MoveBy(direction);
+        }
+
         if (!IsMultiColumn)
         {
             return false;
@@ -284,12 +376,18 @@ public sealed class PSItemListView : Element
     public void ScrollBy(int steps)
     {
         var step = IsMultiColumn ? Rows : 1;
-        Top = ClampTop(Top + (steps * step));
+        Top = ClampTop(Top + (steps * (IsGrid ? Columns : step)));
     }
 
     /// <inheritdoc/>
     public override void Render(Canvas canvas)
     {
+        if (IsGrid && Top % Columns != 0)
+        {
+            Top = ClampTop(Top); // the width changed: a row starts at a multiple of the columns again
+            EnsureVisible();
+        }
+
         Model.SetViewport(Top, PageSize); // the next viewport is read as this one nears the end of what is read
         canvas.Clear(Colors.Normal);
         if (Model.Entries.Count == 0)
@@ -316,6 +414,12 @@ public sealed class PSItemListView : Element
             return;
         }
 
+        if (IsGrid)
+        {
+            DrawTiles(canvas);
+            return;
+        }
+
         _sizeColumn = (Model.Entries.Max(e => e.Length) ?? 0).ToString("N0", CultureInfo.CurrentCulture).Length;
         var width = EntryWidth;
         for (var col = 0; col < Columns; col++)
@@ -332,6 +436,88 @@ public sealed class PSItemListView : Element
                 DrawEntry(canvas, row, left, Math.Min(width, canvas.Width - left), Model.Entries[index], ShowCursor && index == Cursor);
             }
         }
+    }
+
+    // Thumbnails: the tiles on screen, row by row. Only their pictures are
+    // asked for, at the size drawn (docs/notes/viewer.md, "Thumbnails").
+    private void DrawTiles(Canvas canvas)
+    {
+        var count = Math.Min(PageSize, Model.Entries.Count - Top);
+        List<PSItemEntry> visible = [.. Enumerable.Range(Top, Math.Max(0, count)).Select(i => Model.Entries[i])];
+        var pictureRows = PictureRows;
+        var pictures = Thumbnails is { } thumbnails && pictureRows > 0 ? thumbnails.Show(visible, PictureSize(pictureRows)) : null;
+        for (var i = 0; i < visible.Count; i++)
+        {
+            var left = i % Columns * (TileWidth + TileGap);
+            var width = Math.Min(TileWidth, canvas.Width - left);
+            if (width > 1)
+            {
+                var tile = canvas.Sub(new Rect(i / Columns * TileHeight, left, TileHeight, width));
+                DrawTile(tile, visible[i], pictures?[i] ?? default, ShowCursor && Top + i == Cursor);
+            }
+        }
+    }
+
+    // A tile's picture in pixels: the cells' with Sixel, else two pixels a cell (half blocks).
+    private PSItemThumbnailSize PictureSize(int pictureRows)
+    {
+        var columns = TileWidth - 1;
+        var background = Colors.Normal.Background ?? Color.Black;
+        return Sixel
+            ? new(columns * CellPixels.Width, pictureRows * CellPixels.Height, background)
+            : new(columns, pictureRows * 2, background);
+    }
+
+    // A tile: the gutter down its left (the cursor's bar, the tag mark on
+    // every row, so tagged pictures stand out), the picture, the name under
+    // it. A picture cannot be tinted, so the cursor is the gutter and the name.
+    private void DrawTile(Canvas tile, PSItemEntry entry, PSItemThumbnail thumbnail, bool isCursor)
+    {
+        var tagged = Model.IsTagged(entry);
+        var nameRow = tile.Height - 1;
+        if (isCursor)
+        {
+            tile.Fill(new Rect(0, 0, tile.Height, 1), ' ', Colors.Highlight);
+            tile.Fill(new Rect(nameRow, 0, 1, tile.Width), ' ', Colors.Highlight);
+        }
+
+        for (var row = 0; tagged && row < tile.Height; row++)
+        {
+            tile.Write(row, 0, TagMark.ToString(), isCursor ? Colors.Highlight : Colors.Tag);
+        }
+
+        tile.Write(nameRow, 1, TextCells.Truncate(entry.Name, tile.Width - 1), NameStyle(isCursor, tagged), Links?.Invoke(entry));
+        if (nameRow == 0 || tile.Width < TileWidth)
+        {
+            return; // no room for a picture: the name alone
+        }
+
+        var picture = tile.Sub(new Rect(0, 1, nameRow, tile.Width - 1));
+        if (thumbnail.Image is { } image)
+        {
+            ImageView.Draw(picture, image, Sixel, CellPixels, Colors.Normal);
+            return;
+        }
+
+        var (text, style) = thumbnail.State switch
+        {
+            PSItemThumbnailState.Reading => ("reading…", Colors.Message),
+            PSItemThumbnailState.Failed => ("no picture", Colors.Error),
+            _ => (entry.Extension, Colors.Message), // not a picture: its kind
+        };
+        text = TextCells.Truncate(text, picture.Width);
+        picture.Write(picture.Height / 2, Math.Max(0, (picture.Width - TextCells.Width(text)) / 2), text, style);
+    }
+
+    // A tile's name: the bar under the cursor, else the tag's colour when tagged.
+    private Style NameStyle(bool isCursor, bool tagged)
+    {
+        if (isCursor)
+        {
+            return Colors.Highlight;
+        }
+
+        return tagged ? Colors.Tag : Colors.Normal;
     }
 
     private void DrawEntry(Canvas canvas, int row, int left, int width, PSItemEntry entry, bool isCursor)
@@ -431,6 +617,24 @@ public sealed class PSItemListView : Element
 
     private void EnsureVisible()
     {
+        if (IsGrid)
+        {
+            // Scroll by whole rows of tiles.
+            var row = Cursor / Columns;
+            var first = Top / Columns;
+            if (row < first)
+            {
+                first = row;
+            }
+            else if (row >= first + Rows)
+            {
+                first = row - Rows + 1;
+            }
+
+            Top = first * Columns;
+            return;
+        }
+
         if (IsMultiColumn)
         {
             // Scroll by whole columns.
@@ -462,6 +666,12 @@ public sealed class PSItemListView : Element
     private int ClampTop(int top)
     {
         var count = Model.Entries.Count;
+        if (IsGrid)
+        {
+            var lastRow = Math.Max(0, (count - 1) / Columns);
+            return Math.Clamp(top / Columns, 0, Math.Max(0, lastRow - Rows + 1)) * Columns;
+        }
+
         if (IsMultiColumn)
         {
             var lastColumn = Math.Max(0, (count - 1) / Rows);
@@ -584,10 +794,10 @@ public sealed class PSItemListController
         switch (e.Action)
         {
             case NavigationAction.Up:
-                e.Handled = View.MoveBy(-1);
+                e.Handled = View.MoveRow(-1);
                 break;
             case NavigationAction.Down:
-                e.Handled = View.MoveBy(1);
+                e.Handled = View.MoveRow(1);
                 break;
             case NavigationAction.Left:
                 e.Handled = View.MoveColumn(-1);

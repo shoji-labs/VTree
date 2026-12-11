@@ -221,10 +221,22 @@ public sealed class ImageView : Element
             return;
         }
 
-        if (Sixel)
+        Draw(canvas, image, Sixel, CellPixels, background);
+    }
+
+    /// <summary>
+    /// Draws <paramref name="image"/> centred in <paramref name="canvas"/>: a
+    /// Sixel image over cells of <paramref name="cellPixels"/> when
+    /// <paramref name="sixel"/>, else half blocks. Also how the item list
+    /// draws its thumbnails.
+    /// </summary>
+    public static void Draw(Canvas canvas, TerminalImage image, bool sixel, (int Width, int Height) cellPixels, Style background)
+    {
+        ArgumentNullException.ThrowIfNull(image);
+        if (sixel)
         {
-            var columns = Math.Min(canvas.Width, Ceiling(image.Width, CellPixels.Width));
-            var rows = Math.Min(canvas.Height, Ceiling(image.Height, CellPixels.Height));
+            var columns = Math.Min(canvas.Width, Ceiling(image.Width, cellPixels.Width));
+            var rows = Math.Min(canvas.Height, Ceiling(image.Height, cellPixels.Height));
             canvas.Image(new Rect((canvas.Height - rows) / 2, (canvas.Width - columns) / 2, rows, columns), image, background);
             return;
         }

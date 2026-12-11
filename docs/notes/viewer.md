@@ -310,7 +310,7 @@ thumbnail, five full screen (user: "decode frames at 1 or 5 fps").
   `ConvertTo-Png` hands its stream over at its end: it is rewound. A
   plug-in's path is written as its parts, joined for the platform: a
   written separator broke it on Linux.
-- Not built: the Kitty and iTerm2 protocols, a thumbnail cache and the
+- Not built: the Kitty and iTerm2 protocols, a thumbnail cache on disk and the
   operating systems' caches, EXIF previews, HEIC (SkiaSharp reads it only
   where the platform's codec is built in), ffplay to play with sound.
 - **Zoom and move** (user, 2026-10-27: "+ - show zoom in and zoom out and
@@ -505,3 +505,26 @@ EXIF preview → scaled decode → full decode. Only visible items, as
 background jobs, cancelled when they scroll away; decode to the size drawn
 (a cell is 10×20 px in Windows Terminal). Output: RGBA pixels, drawn by the
 Terminal layer (Sixel where supported, half blocks otherwise).
+
+**In the file list (built 2026-12-06):** `ThumbnailFeed` feeds the item
+list's thumbnails format (`docs/notes/item-operations.md`, "Thumbnails, a
+fifth format").
+- **What makes a picture is the viewer**, as for the Info panel: the file's
+  `Show = 'Image'` viewer runs through `ImageFrames` at the tile's size
+  and its first picture is the thumbnail (the viewer is stopped there: a
+  video is one frame, not played). So SVG and video files have thumbnails
+  too, and a user's own viewer gets them for free.
+- **Only the tiles on screen**, at most 4 files at once (each read has a
+  runspace of its own, opened off the UI thread); a file that scrolled away
+  before its picture came is given up and read again when shown again.
+- **Kept in memory** once made, by path, length, last write, size and
+  background (256 pictures, the longest unseen dropped first), so scrolling
+  back and tagging redraw nothing: the renderer tells a picture by
+  reference and sends it once in its place.
+- **The viewer is chosen once an extension** when it has no `Test`
+  (choosing reads `Viewers.psd1` at every level); a changed
+  `Viewers.psd1` is seen by the next session.
+- Still not built from the order above: a cache on disk, the operating
+  systems' caches, EXIF previews. Every thumbnail is a scaled or full decode.
+- Not yet seen in a real terminal: tests draw it into a `Surface`, and
+  the feed's run real viewers on real PNG files.

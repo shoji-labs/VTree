@@ -117,6 +117,7 @@ public sealed class SessionMode : IDisposable
     private static readonly TimeSpan PreviewDelay = TimeSpan.FromMilliseconds(150); // the cursor rests first: holding Down reads nothing
     private readonly ImageView _preview = new() { IsVisible = false };
     private readonly ImageFeed _previewFeed;
+    private readonly ThumbnailFeed _thumbnails; // the file window's thumbnails format (Alt+F)
     private ImageFeed? _viewFeed;
     private string? _previewWanted; // the file under the cursor
     private DateTime _previewSince; // since when
@@ -240,6 +241,9 @@ public sealed class SessionMode : IDisposable
         _panel.Preview = _preview;
         _previewFeed = new ImageFeed(_preview, _ui, PreviewFps);
         _previewFeed.Failed += (s, message) => _status = message;
+        _thumbnails = new ThumbnailFeed(_ui, ViewerForAsync);
+        _thumbnails.Failed += (s, message) => _status = message;
+        _itemView.Thumbnails = _thumbnails;
         _browse.Add(_treeWindow, 0, 0);
         _browse.Add(infoWindow, 0, 1);
         _tiles.Add(_browse, 0, 0);
@@ -364,6 +368,7 @@ public sealed class SessionMode : IDisposable
         _promptInput?.Dispose();
         _prompts.Dispose();
         _sections.Dispose();
+        _thumbnails.Dispose();
         _viewerSpace?.Dispose();
         _configSpace?.Dispose();
         DisposeViewed();
@@ -427,6 +432,8 @@ public sealed class SessionMode : IDisposable
 
         _preview.Sixel = caps.Sixel;
         _preview.CellPixels = caps.CellPixelSize ?? _preview.CellPixels;
+        _itemView.Sixel = _preview.Sixel;
+        _itemView.CellPixels = _preview.CellPixels;
 
         var model = drive.Model;
         if (_options.LogBranch)
