@@ -115,7 +115,7 @@ terminal's indicator.
       `V` on a container mounts its drive through the `Archive` viewer entry
       here, and the item list's columns read any provider's `Length`/
       `LastWriteTime`/`Mode`.
-- [ ] Viewer: tail mode, bookmarks, gather, the hex editor; for images, Kitty and iTerm2, HEIC, a thumbnail cache.
+- [ ] Viewer: tail mode, bookmarks, gather, the hex editor; for images, Kitty and iTerm2, a thumbnail cache.
 - [x] Thumbnails in the file list (Alt+F's fifth format).
 - [ ] Autoview (F7), Megaview.
 - [ ] Decorators: git status and folder prompts in the tree.

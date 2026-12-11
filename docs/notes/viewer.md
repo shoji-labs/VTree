@@ -311,8 +311,20 @@ thumbnail, five full screen (user: "decode frames at 1 or 5 fps").
   plug-in's path is written as its parts, joined for the platform: a
   written separator broke it on Linux.
 - Not built: the Kitty and iTerm2 protocols, a thumbnail cache on disk and the
-  operating systems' caches, EXIF previews, HEIC (SkiaSharp reads it only
-  where the platform's codec is built in), ffplay to play with sound.
+  operating systems' caches, EXIF previews, ffplay to play with sound.
+- **HEIC (built 2026-12-06; user: "why we cannot preview .heic images?",
+  "But SkiaSharp is supported in macOS?").** SkiaSharp runs on macOS, but
+  its 2.88 build has no HEIC decoder there: measured on a file `sips`
+  made, `SKCodec.Create` and `SKImage.FromEncodedData` both gave
+  nothing, and `PictureDecoder` said "Not an image SkiaSharp can read".
+  So a converter stands in front (`PwrZTree.Heic.psm1`,
+  `Get-ZTreeHeicPicture`): a PNG no bigger than the size asked, read back
+  as bytes, the temporary file removed. Two entries in `Viewers.psd1`, by
+  `Requires` and without a `Test`: `Heic` (`sips`, macOS's own, reads a
+  phone's tiled pictures) first, then `HeicFfmpeg` (`ffmpeg`, which needs
+  7.0 or later for tiled pictures). A converter's own output is kept from
+  the pipeline: a path printed there would be taken for a picture. A
+  machine with neither shows HEIC as any file without a viewer.
 - **Zoom and move** (user, 2026-10-27: "+ - show zoom in and zoom out and
   arrow keys should move around the image"): in the full-screen view `+`
   (or `=`) and `-` step through 100% to 800% (`ImageView.ZoomSteps`), the

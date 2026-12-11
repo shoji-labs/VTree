@@ -15,6 +15,11 @@ public sealed class ViewerConfigurationTests : IDisposable
     private const string Image = "Image";
     private const string Svg = "Svg";
     private const string Video = "Video";
+    private const string Heic = "Heic";
+    private const string HeicFfmpeg = "HeicFfmpeg";
+
+    // A 16 by 16 picture as macOS writes HEIC (sips).
+    private const string TinyHeic = "AAAAJGZ0eXBoZWljAAAAAG1pZjFNaVBybWlhZk1pSEJoZWljAAABw21ldGEAAAAAAAAAIWhkbHIAAAAAAAAAAHBpY3QAAAAAAAAAAAAAAAAAAAAAJGRpbmYAAAAcZHJlZgAAAAAAAAABAAAADHVybCAAAAABAAAADnBpdG0AAAAAAAEAAAA4aWluZgAAAAAAAgAAABVpbmZlAgAAAAABAABodmMxAAAAABVpbmZlAgAAAQACAABFeGlmAAAAABppcmVmAAAAAAAAAA5jZHNjAAIAAQABAAAA5mlwcnAAAADFaXBjbwAAABNjb2xybmNseAACAAIABoAAAAAMY2xsaQDLAEAAAAAUaXNwZQAAAAAAAAAQAAAAEAAAAAlpcm90AAAAABBwaXhpAAAAAAMICAgAAABxaHZjQwEDcAAAALAAAAAAAB7wAPz9+PgAAAsDoAABABdAAQwB//8DcAAAAwCwAAADAAADAB5wJKEAAQAjQgEBA3AAAAMAsAAAAwAAAwAeoBQgQcCTDOIe5FlU3AgIGAKiAAEACUQBwGFyyERTZAAAABlpcG1hAAAAAAAAAAEAAQaBAgMFhoQAAAAsaWxvYwAAAABEAAACAAEAAAABAAACeQAAANMAAgAAAAEAAAH3AAAAggAAAAFtZGF0AAAAAAAAAWUAAAAGRXhpZgAATU0AKgAAAAgABAEaAAUAAAABAAAAPgEbAAUAAAABAAAARgEoAAMAAAABAAIAAIdpAAQAAAABAAAATgAAAAAAAABgAAAAAQAAAGAAAAABAAOgAQADAAAAAQABAACgAgAEAAAAAQAAABCgAwAEAAAAAQAAABAAAAAAAAAAzygBr6EWcA1BXTnRKjv/X3jSm8P0Xtm3GncESNVFbU3xkbnMSeqinuJTPx0qgBGthI4SfobKBM9zzziD5bJL4GJg9nC1KZaMZ7UvoqSAEXglt+nfWO+F2Y1zXBnm+eC3vH/T19Ii+WB1jOE2SPTPpJbUubx8ZfkJyL2RzwJHi8D0ObAVD74Vott/k4mAMBmZMaRehBuT/irLk5vkUAOAJDy1iXGlyigfp3W3qUfLfzF8f+VN4lNuFdkX6CyF70Vvr2Xv99ENwGxTMVHJ/MBTXA==";
     private const string ModuleLevel = "Module";
     private const string UserLevel = "CurrentUser";
 
@@ -42,7 +47,7 @@ public sealed class ViewerConfigurationTests : IDisposable
     {
         var viewers = new ViewerConfiguration(_engine.Session).Load();
 
-        string[] shipped = [Json, "Xml", "MSBuild", "Yaml", "Markdown", Csv, "Tsv", Sqlite, Archive, Image, Svg, Video];
+        string[] shipped = [Json, "Xml", "MSBuild", "Yaml", "Markdown", Csv, "Tsv", Sqlite, Archive, Image, Heic, HeicFfmpeg, Svg, Video];
         Assert.Equal(shipped, viewers.Select(v => v.Name));
         Assert.All(viewers, v => Assert.Equal(ModuleLevel, v.Level));
         var sqlite = viewers.Single(v => v.Name == Sqlite);
@@ -54,7 +59,7 @@ public sealed class ViewerConfigurationTests : IDisposable
         Assert.Equal("Test-Archive -Path $Path", archive.Test);    // magic bytes, never the extension alone
         Assert.Contains(".zip", archive.Extensions);
         Assert.Equal(ViewerShow.Grid, viewers.Single(v => v.Name == Csv).Show);
-        Assert.All(viewers.Where(v => v.Name is Image or Svg or Video), v => Assert.Equal(ViewerShow.Image, v.Show));
+        Assert.All(viewers.Where(v => v.Name is Image or Heic or HeicFfmpeg or Svg or Video), v => Assert.Equal(ViewerShow.Image, v.Show));
     }
 
     [Fact]
@@ -62,11 +67,49 @@ public sealed class ViewerConfigurationTests : IDisposable
     {
         var viewers = new ViewerConfiguration(_engine.Session).Load();
 
-        foreach (var plugin in viewers.Where(v => v.Name is Svg or Video))
+        foreach (var plugin in viewers.Where(v => v.Name is Svg or Video or Heic or HeicFfmpeg))
         {
             Assert.True(File.Exists(plugin.Module), $"{plugin.Name}: {plugin.Module}");
         }
     }
+
+    // Each HEIC entry whose converter this machine has (sips on macOS, ffmpeg
+    // where installed) makes a picture of a real file; one without is not run.
+    [Fact]
+    public async Task A_HEIC_picture_is_converted_by_the_converter_the_machine_has()
+    {
+        const int width = 32, height = 32;
+        var patience = TimeSpan.FromSeconds(60);
+        var folder = Directory.CreateTempSubdirectory("pwrztree-heic-").FullName;
+        try
+        {
+            var file = Path.Combine(folder, "tiny.heic");
+            File.WriteAllBytes(file, Convert.FromBase64String(TinyHeic));
+            var size = new PictureSize(width, height, ShojiTty.Terminal.Color.FromRgb(0, 0, 0));
+            var entries = new ViewerConfiguration(_engine.Session).Load().Where(v => v.Name is Heic or HeicFfmpeg);
+            foreach (var viewer in entries.Where(v => v.Requires.All(HasCommand)))
+            {
+                var pictures = new List<ShojiTty.Terminal.TerminalImage>();
+                var done = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+                using var frames = ImageFrames.Start(
+                    new ImageRequest(viewer, file, size, Fps: 1),
+                    (s, picture) => { lock (pictures) { pictures.Add(picture); } },
+                    (s, e) => done.TrySetResult());
+                await done.Task.WaitAsync(patience);
+
+                Assert.True(frames.Error is null, $"{viewer.Name}: {frames.Error}");
+                var made = Assert.Single(pictures);
+                Assert.Equal((width, height), (made.Width, made.Height));
+            }
+        }
+        finally
+        {
+            Directory.Delete(folder, recursive: true);
+        }
+    }
+
+    private bool HasCommand(string name) =>
+        _engine.Invoke<bool>($"[bool](Get-Command '{name}' -CommandType Application -ErrorAction Ignore)");
 
     [Fact]
     public void The_users_level_replaces_removes_and_adds_entries_by_name()

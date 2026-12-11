@@ -107,6 +107,24 @@
             Image      = '$Path'
         }
         @{
+            # SkiaSharp has no HEIC decoder: macOS converts these itself (sips).
+            Name       = 'Heic'
+            Extensions = '.heic', '.heif'
+            Requires   = 'sips'
+            Module     = 'Plugins', 'Heic', 'PwrZTree.Heic.psm1'
+            Show       = 'Image'
+            Image      = 'Get-ZTreeHeicPicture -Path $Path -Width $Width -Height $Height -Converter sips'
+        }
+        @{
+            # Elsewhere ffmpeg converts them, when installed (7.0 or later for a phone's pictures).
+            Name       = 'HeicFfmpeg'
+            Extensions = '.heic', '.heif'
+            Requires   = 'ffmpeg'
+            Module     = 'Plugins', 'Heic', 'PwrZTree.Heic.psm1'
+            Show       = 'Image'
+            Image      = 'Get-ZTreeHeicPicture -Path $Path -Width $Width -Height $Height -Converter ffmpeg'
+        }
+        @{
             # The PwrSvg module draws the file, when installed. Tested by its
             # folder: its manifest exports '*', so its cmdlets are found only
             # once it is imported, and Get-Module -ListAvailable takes seconds.
