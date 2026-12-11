@@ -100,7 +100,9 @@ public sealed class Operations
     // providers are not built yet: a registry key would take its values, an
     // Env: or Variable: item would go from this job's runspace); it is not a
     // link (refused: a junction's removal may ask, and nothing may go through
-    // one); a folder is still empty (one with anything in it, even hidden, is
+    // one; a hard link is not that: PowerShell's LinkType says HardLink of
+    // any file with a second name, and removing it only takes this name
+    // away, so it goes like any file); a folder is still empty (one with anything in it, even hidden, is
     // left and said: Alt-P prunes). -Force only when the user said yes to
     // removing read-only, hidden and system items. -Confirm:$false: PwrZTree's
     // own prompts are the confirmation.
@@ -116,7 +118,7 @@ public sealed class Operations
                 Write-Error "$one is not a file or folder: not deleted (other drives are not built yet)"
                 continue
             }
-            if ($item.LinkType) {
+            if ($item.LinkType -and $item.LinkType -ne 'HardLink') {
                 Write-Error "$one is a link ($($item.LinkType)): not deleted"
                 continue
             }
@@ -156,7 +158,7 @@ public sealed class Operations
             if (-not $EmptyOnly -and -not ($isTop -and $KeepTop)) {
                 foreach ($child in @(Get-ChildItem -LiteralPath $folder -Force:$Force)) {
                     if ($child.PSIsContainer) { continue }                       # a folder goes as itself, if it was logged and is empty
-                    if ($child.LinkType) { Write-Warning "$($child.PSPath) is a link: left alone"; continue }
+                    if ($child.LinkType -and $child.LinkType -ne 'HardLink') { Write-Warning "$($child.PSPath) is a link: left alone"; continue }
                     Remove-Item -LiteralPath $child.PSPath -Force:$Force -Confirm:$false
                 }
             }
