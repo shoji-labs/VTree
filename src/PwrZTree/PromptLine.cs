@@ -104,9 +104,16 @@ public sealed class PromptLine
     {
         Interrupted = false;
         LastPrompt = PromptText();
-        lock (OutputLock ?? new object())
+        if (Output is { } output)
         {
-            Console.Write(LastPrompt);
+            output(LastPrompt);
+        }
+        else
+        {
+            lock (OutputLock ?? new object())
+            {
+                Console.Write(LastPrompt);
+            }
         }
 
         if (!UsesPSReadLine)
@@ -183,6 +190,9 @@ public sealed class PromptLine
     /// frame drawn on another thread never lands in the middle of them.
     /// </summary>
     public object? OutputLock { get; set; }
+
+    /// <summary>Where the prompt's text is written (the console's pane: PSReadLine draws there too), or null for the console.</summary>
+    public Action<string>? Output { get; set; }
 
     /// <summary>The last <see cref="Read"/> was cut short by its token (it returned null).</summary>
     public bool Interrupted { get; private set; }

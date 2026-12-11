@@ -263,6 +263,31 @@ public sealed class PaneSession : IDisposable
 
     private int _posted;
 
+    /// <summary>
+    /// As <see cref="Write"/>, and from another thread returns only once the
+    /// text is in the pane, so the writer can ask where the
+    /// <see cref="Cursor"/> is next (PSReadLine drawing a prompt's line). The
+    /// UI thread must never wait for that thread.
+    /// </summary>
+    public void WriteAndWait(string text)
+    {
+        ArgumentNullException.ThrowIfNull(text);
+        var bytes = System.Text.Encoding.UTF8.GetBytes(text);
+        if (_ui.CheckAccess())
+        {
+            WriteNow(bytes, pump: false);
+            return;
+        }
+
+        _ui.InvokeAsync(() => WriteNow(bytes, pump: false)).GetAwaiter().GetResult();
+    }
+
+    /// <summary>Where the pane's output continues, in the pane (0-based row and column).</summary>
+    public (int Row, int Column) Cursor => (_proxy.Cursor.Row - 1, _proxy.Cursor.Column - 1);
+
+    /// <summary>The pane's height in rows.</summary>
+    public int Rows => _proxy.Rows;
+
     private void WriteNow(byte[] bytes, bool pump)
     {
         Remember(bytes);

@@ -4802,7 +4802,8 @@ public sealed class SessionMode : IDisposable
         _term.Flush(); // PSReadLine draws on the console next: what the UI held goes first
         var prompt = dc.Prompt!;
         string? line;
-        int cursorRow, cursorColumn;
+        int cursorRow = 0, cursorColumn = 0;
+        var drawnInPane = false;
         if (_promptInput is not { } input)
         {
             // Without PromptInput, PSReadLine reads the console itself (the mouse waits).
@@ -4835,26 +4836,37 @@ public sealed class SessionMode : IDisposable
             }
 
             dc.TypedAhead.Clear();
+            // PSReadLine draws in the pane, not on the console: the prompt and
+            // the line are placed, wrapped and scrolled at the pane's edges,
+            // wherever the pane is (beside the Directory window on 32:9), and
+            // the pane's history has them (docs/notes/consoles.md, "PSReadLine
+            // draws in the pane").
+            drawnInPane = true;
+            var promptPane = new PromptPane(paneSession);
+            var promptStart = paneSession.Cursor;
             var readTask = dc.Space.InvokeAsync(s =>
             {
                 _reading = true;
+                input.Pane = promptPane;
+                prompt.Output = promptPane.Write;
                 try
                 {
-                    var read = prompt.Read(cancel.Token);
-                    lock (input.OutputLock)
-                    {
-                        return (read, Console.CursorTop - Console.WindowTop, Console.CursorLeft);
-                    }
+                    return prompt.Read(cancel.Token);
                 }
                 finally
                 {
+                    prompt.Output = null;
+                    input.Pane = null;
                     _reading = false;
                 }
             });
             _lastRead = readTask;
-            (line, cursorRow, cursorColumn) = await readTask;
+            line = await readTask;
             if (prompt.Interrupted)
             {
+                // The prompt is read again from where it began (PSReadLine
+                // shows the line it kept): not after what it left there.
+                paneSession.WriteAndWait(PaneSequences.MoveTo(promptStart.Row, promptStart.Column));
                 if (_promptAgain == dc)
                 {
                     _promptAgain = null;
@@ -4867,9 +4879,12 @@ public sealed class SessionMode : IDisposable
 
         // PSReadLine drew the prompt and the line and moved on: the pane's
         // output continues where it left the cursor, and the history keeps
-        // what it drew for replays.
-        paneSession.Note(prompt.LastPrompt.Replace("\r\n", "\n", StringComparison.Ordinal).Replace("\n", "\r\n", StringComparison.Ordinal) + (line ?? string.Empty) + "\r\n");
-        paneSession.Place(cursorRow, cursorColumn);
+        // what it drew for replays. Drawn in the pane, both are so already.
+        if (!drawnInPane)
+        {
+            paneSession.Note(prompt.LastPrompt.Replace("\r\n", "\n", StringComparison.Ordinal).Replace("\n", "\r\n", StringComparison.Ordinal) + (line ?? string.Empty) + "\r\n");
+            paneSession.Place(cursorRow, cursorColumn);
+        }
         if (line is null || line.Trim() == "exit")
         {
             dc.Exited = line is not null;
@@ -5221,9 +5236,10 @@ public sealed class SessionMode : IDisposable
 
     // Around sending a frame (Application.PresentScope): while PSReadLine is
     // reading on a console's thread it owns the cursor, so the frame waits for
-    // whatever it is drawing, then gives the cursor back where it left it.
+    // whatever it is drawing, then gives the cursor back where it left it:
+    // the pane's cursor, since PSReadLine draws in the pane.
     private PromptCursorKept? PromptFrame() =>
-        _reading && _promptInput is { } input ? new PromptCursorKept(input.OutputLock, _term) : null;
+        _reading && _promptInput is { } input && _current?.Pane is { } pane ? new PromptCursorKept(input.OutputLock, _term, pane.TerminalCursor) : null;
 
     private sealed class PromptCursorKept : IDisposable
     {
@@ -5232,11 +5248,11 @@ public sealed class SessionMode : IDisposable
         private readonly int _row;
         private readonly int _column;
 
-        public PromptCursorKept(object outputLock, ShojiTty.Terminal.Terminal term)
+        public PromptCursorKept(object outputLock, ShojiTty.Terminal.Terminal term, (int Row, int Column) cursor)
         {
             (_lock, _term) = (outputLock, term);
             Monitor.Enter(_lock);
-            (_row, _column) = (Console.CursorTop - Console.WindowTop, Console.CursorLeft); // before the frame moves it
+            (_row, _column) = cursor;
         }
 
         public void Dispose()

@@ -441,6 +441,38 @@ be its own process in pwsh", like the Pwsh MCP server).
   never wasted and the screen keeps its bottom line. Only the console
   host's own screen (no takeover) hides it. An item prompt (`PromptBar`)
   uses the footer whatever has the focus.
+- **PSReadLine draws in the pane** (built 2026-12-06; without the
+  takeover, so Linux and macOS). User, macOS, a 32:9 terminal: "the prompt
+  window is at the right, but the echo of the commands are to the left,
+  and corrupts the console display". PSReadLine drew on the process's
+  console: by the console's columns, wrapping at its width, right only for
+  a pane as wide as the terminal, and `ArrangeTiles` puts the consoles
+  beside the Directory window on a wide screen.
+  - `PromptInput.Pane` (an `IPromptPane`, `PromptPane` over the
+    console's `PaneSession`): while a prompt reads, the stand-in console
+    answers PSReadLine's cursor, buffer and window from the pane, and what
+    it writes (`Write`, `WriteLine`, `SetCursorPosition`,
+    `BlankRestOfLine`, the cursor's visibility) goes through the pane's
+    `ViewportProxy` as a program's output (`PaneSequences`,
+    `PaneSession.WriteAndWait`). The prompt's own text too
+    (`PromptLine.Output`).
+  - The console's thread waits for the UI thread to draw each write (it
+    asks for the cursor next), outside `OutputLock`, which the UI thread
+    holds around a frame. A frame gives the cursor back at the pane's
+    cursor (`PromptCursorKept`), no longer asking `Console` for it.
+  - What PSReadLine drew is in the pane's history as it was drawn, so
+    `Note` and `Place` are only for a read without `PromptInput`. An
+    interrupted read puts the pane's cursor back where the prompt began.
+  - **A wrong first fix, reverted**: keeping the consoles below wherever
+    there is no takeover. It broke the user's rule (right on 32:9, below on
+    16:9): "The rule 32/9 vs 16/9 has been violated. The console must be to
+    the right on 32/9".
+  - Verified on macOS by running the installed module on a 240×50
+    `ShojiTty.Pty` pseudo terminal and replaying its output: the window,
+    the prompt, the typed line's second row and the command's output all
+    start at the pane's left column (119), nothing on the tree's side. Not
+    seen in a real terminal; scrolling a narrow pane still needs the
+    terminal's left/right margins (DECLRMM), as a program's output does.
 - Not yet: Unix in the module (.NET's `Console` on Unix reads a duplicate
   of fd 0 made at first use, so PSReadLine would read the real terminal:
   needs its own refresh), Ctrl-C on Unix (no controlling terminal, so no

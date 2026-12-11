@@ -1443,3 +1443,24 @@ public sealed class ViewportProxy
 
     private sealed record Saved(int Row, int Column, bool PendingWrap, bool OriginMode, char G0, string[] Rendition);
 }
+
+/// <summary>
+/// What a program writes to move around its own screen, for a writer that
+/// is not a program but draws in a pane as one (PSReadLine, its console
+/// stood in for: the pane's rows and columns, 0-based, as a console's
+/// <c>CursorTop</c> and <c>CursorLeft</c> are). Written through the pane's
+/// <see cref="ViewportProxy"/>, which places it on the real terminal.
+/// </summary>
+public static class PaneSequences
+{
+    private const string Csi = "\u001b[";
+
+    /// <summary>The cursor to a row and column of the pane (CUP).</summary>
+    public static string MoveTo(int row, int column) => $"{Csi}{row + 1};{column + 1}H";
+
+    /// <summary>Blanks from the cursor to the end of its row (EL).</summary>
+    public static string EraseToEndOfLine => Csi + "K";
+
+    /// <summary>Shows or hides the cursor (DECTCEM).</summary>
+    public static string CursorVisible(bool visible) => Csi + "?25" + (visible ? 'h' : 'l');
+}

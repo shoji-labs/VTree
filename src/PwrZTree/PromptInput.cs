@@ -43,6 +43,18 @@ public sealed class PromptInput : IDisposable
     /// </summary>
     public object OutputLock => _proxy.OutputLock;
 
+    /// <summary>
+    /// The pane PSReadLine draws in while it reads there, instead of the
+    /// console: its cursor, its size, its edges. Null: the console itself.
+    /// </summary>
+    /// <remarks>
+    /// Without it PSReadLine positions by the console's columns and wraps at
+    /// its width, right only for a pane as wide as the terminal: in a console
+    /// beside the Directory window (a 32:9 screen) its echo went to the
+    /// screen's left edge, over the tree (user, 2026-12-06, macOS).
+    /// </remarks>
+    internal IPromptPane? Pane { get => _proxy.Pane; set => _proxy.Pane = value; }
+
     /// <summary>Keys fed so far and not yet read by PSReadLine.</summary>
     public int Pending => _proxy.Keys.Count;
 
@@ -156,7 +168,9 @@ public sealed class PromptInput : IDisposable
 
 /// <summary>
 /// The stand-in console: <c>ReadKey</c> and <c>KeyAvailable</c> from the
-/// queue PwrZTree feeds, everything else from PSReadLine's real console.
+/// queue PwrZTree feeds; the cursor, the size and what is written are the
+/// <see cref="Pane"/>'s while there is one; everything else from PSReadLine's
+/// real console.
 /// Public, with a parameterless constructor, as <see cref="DispatchProxy"/> requires.
 /// </summary>
 public class PromptConsole : DispatchProxy
@@ -169,6 +183,60 @@ public class PromptConsole : DispatchProxy
     internal volatile bool Detached;
 
     internal object OutputLock { get; } = new();
+
+    // Where PSReadLine draws, or null for the real console. Set and read on different threads.
+    internal volatile IPromptPane? Pane;
+
+    // PSReadLine's console (its IConsole), member by member, as the pane:
+    // true when the pane answered. The window is the buffer (no scrollback
+    // of its own), so its top is 0; sizes cannot be set.
+    private static bool InPane(IPromptPane pane, string member, object?[] args, out object? result)
+    {
+        result = null;
+        switch (member)
+        {
+            case "get_CursorLeft":
+                result = pane.Cursor.Column;
+                return true;
+            case "get_CursorTop":
+                result = pane.Cursor.Row;
+                return true;
+            case "set_CursorLeft":
+                pane.MoveTo(pane.Cursor.Row, (int)args[0]!);
+                return true;
+            case "set_CursorTop":
+                pane.MoveTo((int)args[0]!, pane.Cursor.Column);
+                return true;
+            case "SetCursorPosition":
+                pane.MoveTo((int)args[1]!, (int)args[0]!); // (left, top)
+                return true;
+            case "get_BufferWidth" or "get_WindowWidth":
+                result = pane.Size.Columns;
+                return true;
+            case "get_BufferHeight" or "get_WindowHeight":
+                result = pane.Size.Rows;
+                return true;
+            case "get_WindowTop":
+                result = 0;
+                return true;
+            case "set_BufferWidth" or "set_BufferHeight" or "set_WindowWidth" or "set_WindowHeight" or "set_WindowTop" or "SetWindowPosition":
+                return true;
+            case "Write":
+                pane.Write((string?)args[0] ?? string.Empty);
+                return true;
+            case "WriteLine":
+                pane.Write(((string?)args[0] ?? string.Empty) + "\n");
+                return true;
+            case "BlankRestOfLine":
+                pane.EraseToEndOfLine();
+                return true;
+            case "set_CursorVisible":
+                pane.ShowCursor((bool)args[0]!);
+                return true;
+            default:
+                return false;
+        }
+    }
 
     /// <inheritdoc/>
     protected override object? Invoke(MethodInfo? targetMethod, object?[]? args)
@@ -188,6 +256,10 @@ public class PromptConsole : DispatchProxy
                 return targetMethod.Invoke(Target, args);
             case "get_KeyAvailable" when !Detached:
                 return Keys.Count > 0;
+            // Not under OutputLock: the pane is drawn by the UI thread, which
+            // takes that lock around a frame, and this thread waits for it.
+            case var member when !Detached && Pane is { } pane && InPane(pane, member, args ?? [], out var answered):
+                return answered;
             default:
                 lock (OutputLock)
                 {

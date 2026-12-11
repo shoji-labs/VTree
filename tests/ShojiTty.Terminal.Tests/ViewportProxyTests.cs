@@ -38,6 +38,17 @@ public class ViewportProxyTests
     }
 
     [Fact]
+    public void A_console_row_and_column_written_as_a_pane_sequence_lands_in_the_pane()
+    {
+        const int row = 1, column = 2; // 0-based, as a console's CursorTop and CursorLeft
+        var proxy = Pane();
+
+        Run(proxy, PaneSequences.MoveTo(row, column));
+
+        Assert.Equal((proxy.Top + row, proxy.Left + column), proxy.TerminalCursor);
+    }
+
+    [Fact]
     public void Positions_beyond_the_viewport_stop_at_its_edge()
     {
         var proxy = Pane();
