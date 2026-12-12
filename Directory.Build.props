@@ -8,8 +8,8 @@
     <Deterministic>true</Deterministic>
     <!-- Bumped by release-please (generic updater): keep the marker on this line. -->
     <Version>0.17.0</Version> <!-- x-release-please-version -->
-    <Authors>Oscar Calvo</Authors>
-    <Copyright>Copyright (C) 2026 Oscar Calvo</Copyright>
+    <Authors>ShojiLabs</Authors>
+    <Copyright>Copyright (C) 2026 Shoji Labs</Copyright>
     <PackageLicenseExpression>MIT</PackageLicenseExpression>
     <!-- The ShojiTty packages (shoji-labs/ShojiTty), one version for all of them. -->
     <ShojiTtyVersion>0.3.0</ShojiTtyVersion>

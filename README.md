@@ -106,7 +106,7 @@ product of Zedtek Inc. PwrZTree is not affiliated with either.
 
 ## License
 
-[MIT](LICENSE), © 2026 Oscar Calvo: use, copy, modify and distribute
+[MIT](LICENSE), © 2026 Shoji Labs: use, copy, modify and distribute
 freely, as long as the copyright notice goes with it. The repository
 itself is private.
 
