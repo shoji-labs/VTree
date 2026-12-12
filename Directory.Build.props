@@ -12,6 +12,6 @@
     <Copyright>Copyright (C) 2026 Oscar Calvo</Copyright>
     <PackageLicenseExpression>MIT</PackageLicenseExpression>
     <!-- The ShojiTty packages (shoji-labs/ShojiTty), one version for all of them. -->
-    <ShojiTtyVersion>0.1.0</ShojiTtyVersion>
+    <ShojiTtyVersion>0.2.0</ShojiTtyVersion>
   </PropertyGroup>
 </Project>
