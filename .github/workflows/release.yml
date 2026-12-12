@@ -13,6 +13,8 @@ on:
 permissions:
   contents: write
   pull-requests: write
+  # The ShojiTty packages come from the organisation's GitHub Packages feed.
+  packages: read
 
 jobs:
   release:
