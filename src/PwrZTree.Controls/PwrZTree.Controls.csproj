@@ -14,8 +14,8 @@
   </PropertyGroup>
 
   <ItemGroup>
-    <ProjectReference Include="..\ShojiTty.Controls\ShojiTty.Controls.csproj" />
-    <ProjectReference Include="..\ShojiTty.Terminal\ShojiTty.Terminal.csproj" />
+    <PackageReference Include="ShojiTty.Controls" Version="$(ShojiTtyVersion)" />
+    <PackageReference Include="ShojiTty.Terminal" Version="$(ShojiTtyVersion)" />
     <InternalsVisibleTo Include="PwrZTree.Controls.Tests" />
   </ItemGroup>
 

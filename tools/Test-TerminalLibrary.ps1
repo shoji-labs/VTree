@@ -11,7 +11,7 @@
 #>
 [CmdletBinding()]
 param(
-    [string]$Assembly = (Join-Path $PSScriptRoot '..\src\ShojiTty.Terminal\bin\Debug\net10.0\ShojiTty.Terminal.dll'),
+    [string]$Assembly = (Join-Path $PSScriptRoot '..\lib\ShojiTty.Terminal.dll'),
     [int]$Lines = 50,
     [int]$HeaderRows = 3
 )

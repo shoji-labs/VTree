@@ -249,20 +249,9 @@ notes.
 
 | Path | Contents |
 |---|---|
-| `src/ShojiTty.Terminal/` | The Terminal library (net8.0 + net10.0): transactions, scopes, terminal model, Vt layer. Independent of PwrZTree and PowerShell; meant to become its own NuGet package. |
-| `src/ShojiTty.Pty/` | Portable pseudo console library (net8.0 + net10.0): ConPTY on Windows, `posix_openpt` + `posix_spawn` on Unix, no native binaries. Independent of PwrZTree and PowerShell. |
-| `tests/ShojiTty.Pty.Tests/` | Real programs on real pseudo consoles, on every CI platform. |
-| `tests/ShojiTty.Terminal.Tests/` | xUnit tests: one per design rule, plus the architecture check (no escape sequences outside `Vt.cs`). |
-| `src/ShojiTty.Controls/` | The UI framework (net8.0 + net10.0): element tree, input dispatch, `LogicalFocus`, `UiThread`, commands, themes, windows, generic controls. No PowerShell, never writes to the terminal. |
+| `ShojiTty.*` packages | Terminal, Pty, Controls, Hosting, Syntax and Markdown live in shoji-labs/ShojiTty and come in as NuGet packages (`ShojiTtyVersion` in `Directory.Build.props`, feed in `nuget.config`). A change there needs a ShojiTty release before PwrZTree can use it. |
 | `src/PwrZTree.Controls/` | PwrZTree's own controls on it (net8.0 + net10.0): ZTW's tree, item list, panel, menu, prompts, viewer. |
 | `tests/PwrZTree.Controls.Tests/` | Tests of those controls, drawn into a `Surface`. |
-| `tests/ShojiTty.Controls.Tests/` | xUnit tests for the element tree, routing, focus and the UI thread, plus the layering check. |
-| `src/ShojiTty.Hosting/` | The `Application` host (net8.0 + net10.0): terminal, UI thread, input thread, frames, resize. No PowerShell; PwrZTree's session mode and future console apps run on it. |
-| `tests/ShojiTty.Hosting.Tests/` | The host on a recorded output and typed input. |
-| `src/ShojiTty.Syntax/` | Source colours from TextMate grammars (TextMateSharp, net8.0 + net10.0): `SyntaxCatalog`, `TextMateColorizer`. No PowerShell. |
-| `tests/ShojiTty.Syntax.Tests/` | Real grammars on real lines: C#, PowerShell, MSBuild, Gradle, state across lines. |
-| `src/ShojiTty.Markdown/` | Markdown documents (Markdig, net8.0 + net10.0): `MarkdownSource`, laid out to a width as Controls' `DocumentLayout`. No PowerShell. |
-| `tests/ShojiTty.Markdown.Tests/` | Markdown laid out: headings, wrapping, lists, quotes, tables, coloured fences, links. |
 | `src/PwrZTree/` | The PowerShell module (net10.0, pwsh 7.6+): `PwrZTree.psd1`, provider-backed models (`ProviderTreeSource`), `$PWD` sync (`LocationSync`), later the session mode and cmdlet-running controllers. |
 | `tests/PwrZTree.Tests/` | Module tests against a real engine (`Microsoft.PowerShell.SDK`): FileSystem, PSDrives, Env:, Registry, `$PWD` and `LocationChangedAction`, thread-job operations and the live tree. |
 | `docs/notes/` | Design notes by area (table above). |

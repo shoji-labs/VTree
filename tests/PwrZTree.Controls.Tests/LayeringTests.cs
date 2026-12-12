@@ -1,10 +1,8 @@
-namespace ShojiTty.Controls.Tests;
+namespace PwrZTree.Controls.Tests;
 
 /// <summary>
-/// The low-level terminal write component (ShojiTty.Terminal) stays separate
-/// from the UI component (ShojiTty.Controls): Controls → Terminal only, and
-/// Controls draws into a Canvas but never writes to the terminal; PwrZTree's
-/// own controls (PwrZTree.Controls) build on ShojiTty, never the other way.
+/// PwrZTree's controls, like ShojiTty's own, draw into a Canvas and never
+/// write to the terminal: the host does that.
 /// </summary>
 public class LayeringTests
 {
@@ -13,36 +11,9 @@ public class LayeringTests
         ["BeginWrite", "SurfaceRenderer", "ForConsole", "new Terminal(", "UseAlternateScreen", "SetScrollRegion", "EnableMouse", "Console."];
 
     [Fact]
-    public void Terminal_does_not_depend_on_the_controls()
+    public void Controls_never_write_to_the_terminal()
     {
-        var terminal = typeof(Terminal.Surface).Assembly;
-        Assert.DoesNotContain(terminal.GetReferencedAssemblies(), a => a.Name == "ShojiTty.Controls");
-
-        var offenders = SourceLines("ShojiTty.Terminal")
-            .Where(l => l.Text.Contains("ShojiTty.Controls", StringComparison.Ordinal))
-            .ToList();
-        Assert.True(offenders.Count == 0, "Terminal mentions the controls:" + Environment.NewLine + string.Join(Environment.NewLine, offenders));
-    }
-
-    [Fact]
-    public void ShojiTty_does_not_depend_on_pwrztrees_own_controls()
-    {
-        const string pwrZTreeControls = "PwrZTree.Controls";
-        var framework = typeof(Screen).Assembly;
-        Assert.DoesNotContain(framework.GetReferencedAssemblies(), a => a.Name == pwrZTreeControls);
-
-        var offenders = SourceLines("ShojiTty.Controls")
-            .Where(l => l.Text.Contains(pwrZTreeControls, StringComparison.Ordinal))
-            .ToList();
-        Assert.True(offenders.Count == 0, "ShojiTty is the framework; PwrZTree's controls build on it, never the other way:" + Environment.NewLine + string.Join(Environment.NewLine, offenders));
-    }
-
-    [Theory]
-    [InlineData("ShojiTty.Controls")]
-    [InlineData("PwrZTree.Controls")]
-    public void Controls_never_write_to_the_terminal(string project)
-    {
-        var offenders = SourceLines(project)
+        var offenders = SourceLines("PwrZTree.Controls")
             .Where(l => !l.Text.TrimStart().StartsWith("///", StringComparison.Ordinal))
             .Where(l => TerminalWriteApis.Any(api => l.Text.Contains(api, StringComparison.Ordinal)))
             .ToList();

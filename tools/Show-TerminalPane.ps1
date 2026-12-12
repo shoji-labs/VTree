@@ -34,8 +34,8 @@
 #>
 [CmdletBinding()]
 param(
-    [string]$Bin = (Join-Path $PSScriptRoot '..\src\ShojiTty.Terminal\bin\Debug\net10.0'),
-    [string]$PtyBin = (Join-Path $PSScriptRoot '..\src\ShojiTty.Pty\bin\Debug\net10.0'),
+    [string]$Bin = (Join-Path $PSScriptRoot '..\lib'),
+    [string]$PtyBin = (Join-Path $PSScriptRoot '..\lib'),
     [string]$Program = '',
     [string[]]$Arguments = @()
 )
