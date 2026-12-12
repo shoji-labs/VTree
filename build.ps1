@@ -80,11 +80,6 @@ param(
     # may live in a synced folder), and a failed build leaves lib/ as it was.
     $temp = [System.IO.Path]::GetTempPath()
     $out = Join-Path $temp ('PwrZTree.build-' + [guid]::NewGuid().ToString('N'))
-    # The ShojiTty packages come from GitHub Packages, which wants a token even to
-    # read (nuget.config): the GitHub CLI's, for the length of the build only.
-    $hadToken = [bool]$env:GITHUB_PACKAGES_TOKEN
-    $gh = (Get-Command gh -CommandType Application -ErrorAction Ignore | Select-Object -First 1).Source
-    if (-not $hadToken -and $gh) { $env:GITHUB_PACKAGES_TOKEN = & $gh auth token 2>$null }
     try {
         # Every line goes to Write-Verbose (`& build.ps1 -Verbose -Force` shows them:
         # Import-Module -Verbose does not reach a ScriptsToProcess script), and a
@@ -95,9 +90,6 @@ param(
         if ($LASTEXITCODE -ne 0) {
             $errors = @($log | Where-Object { $_ -match ': error ' } | Select-Object -Unique)
             $shown = if ($errors.Count -gt 0) { $errors | Select-Object -First 10 } else { $log | Select-Object -Last 20 }
-            if ($log -match 'nuget\.pkg\.github\.com.*(401|403)|NU1301') {
-                $shown = @("The ShojiTty packages could not be read from GitHub Packages. Sign the GitHub CLI in with the read:packages scope (gh auth refresh -s read:packages), or set GITHUB_PACKAGES_TOKEN.") + $shown
-            }
             throw "dotnet build failed with exit code $LASTEXITCODE (& '$PSCommandPath' -Verbose -Force shows the whole build):`n$($shown -join "`n")"
         }
 
@@ -107,7 +99,6 @@ param(
         if ($commit) { Set-Content -LiteralPath $stamp -Value $commit }
         Write-Verbose "Built PwrZTree into $lib."
     } finally {
-        if (-not $hadToken) { Remove-Item Env:GITHUB_PACKAGES_TOKEN -ErrorAction Ignore }
         Remove-Item -LiteralPath $out -Recurse -Force -ErrorAction SilentlyContinue
     }
 }

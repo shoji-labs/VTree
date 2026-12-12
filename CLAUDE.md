@@ -249,7 +249,7 @@ notes.
 
 | Path | Contents |
 |---|---|
-| `ShojiTty.*` packages | Terminal, Pty, Controls, Hosting, Syntax and Markdown live in shoji-labs/ShojiTty and come in as NuGet packages (`ShojiTtyVersion` in `Directory.Build.props`, feed in `nuget.config`). A change there needs a ShojiTty release before PwrZTree can use it. |
+| `ShojiTty.*` packages | Terminal, Pty, Controls, Hosting, Syntax and Markdown live in shoji-labs/ShojiTty and come in as NuGet packages (`ShojiTtyVersion` in `Directory.Build.props`), from nuget.org. A change there needs a ShojiTty release before PwrZTree can use it. |
 | `src/PwrZTree.Controls/` | PwrZTree's own controls on it (net8.0 + net10.0): ZTW's tree, item list, panel, menu, prompts, viewer. |
 | `tests/PwrZTree.Controls.Tests/` | Tests of those controls, drawn into a `Surface`. |
 | `src/PwrZTree/` | The PowerShell module (net10.0, pwsh 7.6+): `PwrZTree.psd1`, provider-backed models (`ProviderTreeSource`), `$PWD` sync (`LocationSync`), later the session mode and cmdlet-running controllers. |

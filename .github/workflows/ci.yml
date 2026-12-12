@@ -7,8 +7,6 @@ on:
 
 permissions:
   contents: read
-  # The ShojiTty packages come from the organisation's GitHub Packages feed.
-  packages: read
 
 jobs:
   ci:
