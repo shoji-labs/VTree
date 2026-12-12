@@ -108,8 +108,9 @@ public sealed class ViewerConfigurationTests : IDisposable
         }
     }
 
+    // Not Get-Command: a command it does not find marks the pipeline as failed even with -ErrorAction Ignore.
     private bool HasCommand(string name) =>
-        _engine.Invoke<bool>($"[bool](Get-Command '{name}' -CommandType Application -ErrorAction Ignore)");
+        _engine.Invoke<bool>($"[bool]$ExecutionContext.InvokeCommand.GetCommand('{name}', 'Application')");
 
     [Fact]
     public void The_users_level_replaces_removes_and_adds_entries_by_name()
