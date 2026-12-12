@@ -1,5 +1,22 @@
 # Changelog
 
+## [0.17.0](https://github.com/shoji-labs/PwrZTree/compare/v0.16.0...v0.17.0) (2026-12-12)
+
+
+### Features
+
+* show HEIC pictures, converted by sips on macOS or by ffmpeg ([#65](https://github.com/shoji-labs/PwrZTree/issues/65)) ([b44b4a4](https://github.com/shoji-labs/PwrZTree/commit/b44b4a45022e0d1a81c54009834924c5a59b5297))
+* thumbnails in the file window, as Alt+F's fifth format ([#63](https://github.com/shoji-labs/PwrZTree/issues/63)) ([48b8f87](https://github.com/shoji-labs/PwrZTree/commit/48b8f877309d97d2d01d4114fed747b7f241bfd0))
+
+
+### Bug Fixes
+
+* build the configuration into lib/Configuration when the clone is behind a symbolic link ([#66](https://github.com/shoji-labs/PwrZTree/issues/66)) ([d1afbc7](https://github.com/shoji-labs/PwrZTree/commit/d1afbc76f3754859b7c96bb3c300e1fabe0d5ad4))
+* delete and prune files that have hard links ([#61](https://github.com/shoji-labs/PwrZTree/issues/61)) ([817cc25](https://github.com/shoji-labs/PwrZTree/commit/817cc25ddeaa5a4f0e4b58e1f063db3a76d5080a))
+* get the build green again after a new advisory and a failing HEIC test ([#68](https://github.com/shoji-labs/PwrZTree/issues/68)) ([9637d71](https://github.com/shoji-labs/PwrZTree/commit/9637d718a2615247238f4c7a94fc0e7cac7d09e9))
+* keep the prompt's echo inside a console beside the tree on macOS and Linux ([#62](https://github.com/shoji-labs/PwrZTree/issues/62)) ([04025ac](https://github.com/shoji-labs/PwrZTree/commit/04025ac174c167c1a9e6888e17130d3fdeac319f))
+* untag items once Delete or Prune has removed them ([#64](https://github.com/shoji-labs/PwrZTree/issues/64)) ([812554a](https://github.com/shoji-labs/PwrZTree/commit/812554a47ba9001687a3808001dd888ea243fcff))
+
 ## [0.16.0](https://github.com/shoji-labs/PwrZTree/compare/v0.15.0...v0.16.0) (2026-11-25)
 
 
