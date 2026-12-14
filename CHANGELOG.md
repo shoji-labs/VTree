@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.22.1](https://github.com/shoji-labs/VTree/compare/v0.22.0...v0.22.1) (2026-12-14)
+
+
+### Bug Fixes
+
+* the built module does not try to rebuild itself when it is kept inside another git repository ([#13](https://github.com/shoji-labs/VTree/issues/13)) ([042d5b6](https://github.com/shoji-labs/VTree/commit/042d5b6138e4fa47a74886a2622f9a7f7fd544d4))
+
 ## [0.22.0](https://github.com/shoji-labs/VTree/compare/v0.21.0...v0.22.0) (2026-12-14)
 
 
