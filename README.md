@@ -48,12 +48,13 @@ where you were looking.
 
 ## Getting started
 
-VTree needs PowerShell 7.6 or later and the .NET 10 SDK (to build
+VTree comes as a PowerShell module, PwrVTree, for Windows, Linux and
+macOS. It needs PowerShell 7.6 or later and the .NET 10 SDK (to build
 itself on its first import).
 
 ```powershell
 git clone git@github.com:shoji-labs/VTree.git
-Import-Module ./VTree/VTree.psd1   # builds lib/ the first time
+Import-Module ./VTree/PwrVTree.psd1   # builds lib/ the first time
 ztw                                      # Enter-VTree; q leaves
 ```
 

@@ -15,11 +15,11 @@ Design notes moved out of `CLAUDE.md` (2026-11-25): decisions, measurements and 
   `System.Security.Cryptography.Pkcs`/`.Xml` versions with advisories
   (NU1902/NU1903, errors here). They are pinned to patched versions:
   compile-only in the module, real in the tests.
-- **Versioning.** release-please bumps `ModuleVersion` in `VTree.psd1`
+- **Versioning.** release-please bumps `ModuleVersion` in `PwrVTree.psd1`
   (generic updater, `# x-release-please-version`).
 - **A clone is the module; it builds on its first import** (2026-10-24,
   the user's pattern, as in PwrSearch and PwrSqlite): the one manifest is
-  `VTree.psd1` at the repository root (`RootModule` `VTree.psm1`,
+  `PwrVTree.psd1` at the repository root (`RootModule` `PwrVTree.psm1`,
   `ScriptsToProcess` `build.ps1`, `NestedModules` `lib/VTree.dll`).
   `build.ps1` builds into `lib/` (ignored) when it is missing or the clone
   is on another commit than the last build (`lib/.commit`), intermediates
@@ -27,7 +27,12 @@ Design notes moved out of `CLAUDE.md` (2026-11-25): decisions, measurements and 
   and that build is used. One portable assembly: the same build runs on
   Windows, Linux and macOS. The build output carries no manifest (the demo
   imports `VTree.dll`). The user keeps VTree as a submodule of their
-  profile repo (MyPowerShell, `Modules/VTree`).
+  profile repo (MyPowerShell, `Modules/PwrVTree`).
+- **The module is PwrVTree; the product is VTree** (user, 2026-12-14). The
+  module's name, manifest and folder are PwrVTree; the repository, the
+  assemblies, the namespaces, `Enter-VTree` and the `VTree` configuration
+  folder keep the product's name. It is to be delivered through winget and
+  as a module package on nuget.org, for Windows, Linux and macOS.
   **Gotcha (macOS, 2026-12-06): a clone reached through a symbolic link**
   (`~/.config/powershell` linked into OneDrive) built its configuration
   files beside the assembly, not in `lib/Configuration`: MSBuild took the

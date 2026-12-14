@@ -1,5 +1,5 @@
 @{
-    RootModule           = 'VTree.psm1'
+    RootModule           = 'PwrVTree.psm1'
 
     # Built by build.ps1 on the first import (ScriptsToProcess runs before NestedModules loads it).
     # One portable assembly: the same build runs on Windows, Linux and macOS.
