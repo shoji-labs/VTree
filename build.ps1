@@ -23,7 +23,10 @@ param(
     $lib = Join-Path $root 'lib'
     $target = Join-Path $lib 'VTree.dll'
     $stamp = Join-Path $lib '.commit'
-    $commit = if (Get-Command git -CommandType Application -ErrorAction Ignore) { git -C $root rev-parse HEAD 2>$null }
+    # The built module (the Gallery's, or a copy kept in another repository)
+    # has no source: the commit git reports there is that repository's, not ours.
+    $isClone = Test-Path -LiteralPath (Join-Path $root 'VTree.slnx')
+    $commit = if ($isClone -and (Get-Command git -CommandType Application -ErrorAction Ignore)) { git -C $root rev-parse HEAD 2>$null }
     $built = if (Test-Path $stamp) { (Get-Content $stamp -Raw).Trim() }
 
     if (-not $Force -and (Test-Path $target) -and (-not $commit -or $commit -eq $built)) {
