@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.21.0](https://github.com/shoji-labs/VTree/compare/v0.20.0...v0.21.0) (2026-12-14)
+
+
+### Features
+
+* xtree enters VTree, as vtree and ztw do ([#8](https://github.com/shoji-labs/VTree/issues/8)) ([d76d925](https://github.com/shoji-labs/VTree/commit/d76d925e39bfa7d9835fc208f2c4d8bd8e336e6d))
+
 ## [0.20.0](https://github.com/shoji-labs/VTree/compare/v0.19.0...v0.20.0) (2026-12-14)
 
 
