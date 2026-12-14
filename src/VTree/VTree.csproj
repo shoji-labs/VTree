@@ -19,13 +19,13 @@
   </PropertyGroup>
 
   <ItemGroup>
-    <PackageReference Include="System.Management.Automation" Version="7.6.0" PrivateAssets="all" ExcludeAssets="runtime;native" />
+    <PackageReference Include="System.Management.Automation" PrivateAssets="all" ExcludeAssets="runtime;native" />
     <!--
       Compile-time only, like the engine: pins patched versions of packages
       the 7.6.0 SDK pulls in with known advisories (NU1902/NU1903). At run
       time the host pwsh provides its own.
     -->
-    <PackageReference Include="System.Security.Cryptography.Pkcs" Version="10.0.13" PrivateAssets="all" ExcludeAssets="runtime" />
+    <PackageReference Include="System.Security.Cryptography.Pkcs" PrivateAssets="all" ExcludeAssets="runtime" />
     <!--
       Pictures for the image viewer and the Info panel's thumbnail: decoding
       (scaled while reading a JPEG), orientation and resizing (MIT). The
@@ -34,8 +34,8 @@
       ships per platform under lib/runtimes (NativeLibraries finds it); on
       Linux the build without fontconfig, since no text is drawn.
     -->
-    <PackageReference Include="SkiaSharp" Version="2.88.9" />
-    <PackageReference Include="SkiaSharp.NativeAssets.Linux.NoDependencies" Version="2.88.9" />
+    <PackageReference Include="SkiaSharp" />
+    <PackageReference Include="SkiaSharp.NativeAssets.Linux.NoDependencies" />
     <!--
       Onigwrap's host (NativeLibraries): the grammars' engine is TextMateSharp,
       which the project names directly (NativeLibraries.cs) - so it is a direct
@@ -43,17 +43,17 @@
       `artifacts path` drops (observed: CS0246 only under that layout). The
       version is Syntax's.
     -->
-    <PackageReference Include="TextMateSharp.Grammars" Version="2.0.4" />
+    <PackageReference Include="TextMateSharp.Grammars" />
   </ItemGroup>
 
   <ItemGroup>
-    <PackageReference Include="ShojiTty.Hosting" Version="$(ShojiTtyVersion)" />
-    <PackageReference Include="ShojiTty.Markdown" Version="$(ShojiTtyVersion)" />
-    <PackageReference Include="ShojiTty.Syntax" Version="$(ShojiTtyVersion)" />
+    <PackageReference Include="ShojiTty.Hosting" />
+    <PackageReference Include="ShojiTty.Markdown" />
+    <PackageReference Include="ShojiTty.Syntax" />
     <ProjectReference Include="..\VTree.Controls\VTree.Controls.csproj" />
-    <PackageReference Include="ShojiTty.Controls" Version="$(ShojiTtyVersion)" />
-    <PackageReference Include="ShojiTty.Terminal" Version="$(ShojiTtyVersion)" />
-    <PackageReference Include="ShojiTty.Pty" Version="$(ShojiTtyVersion)" />
+    <PackageReference Include="ShojiTty.Controls" />
+    <PackageReference Include="ShojiTty.Terminal" />
+    <PackageReference Include="ShojiTty.Pty" />
     <InternalsVisibleTo Include="VTree.Tests" />
   </ItemGroup>
 
