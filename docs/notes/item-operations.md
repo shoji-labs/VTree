@@ -217,6 +217,22 @@ so design taking this into consideration".
   -PassThru`, `Move-Item -PassThru`, `Rename-Item -PassThru`), in the
   user's `Get-Job`, followed by the live tree (and by another logged
   drive's tree when the destination is on it).
+- **Copy takes items out of another provider** (an archive): `Copy-Item`
+  refuses a source and a destination on different providers, so
+  `Operations`' copy script reads such an item's bytes through its
+  provider (`Get-Content -AsByteStream -Raw`) and writes a file, a
+  container as a folder with everything below it, with the item's
+  `LastWriteTime`. The destination must be the file system. An item is
+  read whole into memory (a content reader gives no stream). A provider
+  without `-AsByteStream` (`Env:`, the registry) has no bytes: the item is
+  reported and the others are still copied.
+- **A read-only drive refuses changes before anything is asked**
+  (`ReadOnlyDrives`): a viewer entry with `ReadOnly = $true` (the shipped
+  `Archive`) marks its provider, and Rename, Move, Delete, Prune, Make,
+  Graft, New date, Attributes and a Copy or Move *to* it stop at the
+  status line ("Delete: Tools: is read-only (PwrArchive); Copy takes
+  items out of it"). The provider's own error came only after the
+  prompts and the job.
 - **Progress is the cmdlet's own** (`ItemOperation`): the latest progress
   record that is not a completion. Measured, pwsh 7.6.8: `Copy-Item
   -Recurse` of a folder puts "Copied 343 of 400 files" in the *activity*

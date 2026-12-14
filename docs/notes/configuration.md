@@ -50,7 +50,8 @@ directory".
   `$Path`; it runs on the UI thread, so it must be quick), `Module` (its
   plug-in), `Show` (`Tree`, `Grid`, `Drive`, `Image`), `Records` (with
   `$Path`), `Mount` (with `$Path`, `$Name`) or `Image` (see "Images in the
-  viewer"). Read again at every `V`. **A file is
+  viewer"), `ReadOnly` (nothing can be changed on the drive `Mount`
+  makes: changes are refused before they are asked). Read again at every `V`. **A file is
   checked with the parser before `Import-PowerShellDataFile`**, which fails
   a file with code in it (`(Get-Date)`, or `$Path` in a double-quoted
   string) by a terminating error: only constants, arrays and hashtables

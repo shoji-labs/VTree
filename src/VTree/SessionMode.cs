@@ -82,6 +82,7 @@ public sealed class SessionMode : IDisposable
 
     private string _status;
     private bool _expanded;
+    private readonly ReadOnlyDrives _readOnly = new();
     private LoggedDrive? _active;
 
     private ScrollRegion? _region; // the reading console's (opened after the application's scopes, closed before them)
@@ -1383,6 +1384,11 @@ public sealed class SessionMode : IDisposable
             return;
         }
 
+        if (RefusedReadOnly(dates ? "New date" : "Attributes", targets.Select(t => t.Path)))
+        {
+            return;
+        }
+
         if (dates)
         {
             AskNewDate(targets, tagged);
@@ -1851,6 +1857,11 @@ public sealed class SessionMode : IDisposable
             return false;
         }
 
+        if (viewer.ReadOnly)
+        {
+            _readOnly.Add(mounted.Provider);
+        }
+
         var root = DriveRoot(mounted);
         var parentPath = _session.Path.ParseParent(entry.Path, string.Empty);
         var parent = await drive.Model.RevealAsync(parentPath, PathComparison);
@@ -1887,6 +1898,21 @@ public sealed class SessionMode : IDisposable
     // A folder's prompt decoration; none for a file opened in the tree: its
     // prompt differs from its container's only by the drive's path.
     private ForeignText? DecorationFor(TreeNode node) => _source.IsGraft(node.Item.Path) ? null : _prompts.DecorationFor(node);
+
+    // What would change a read-only drive is refused before anything is
+    // asked, with the reason on the status line. True when it was refused.
+    private bool RefusedReadOnly(string what, IEnumerable<string> paths, string hint = "")
+    {
+        if (_readOnly.Refusal(_session, what, paths, hint) is not { } refusal)
+        {
+            return false;
+        }
+
+        _status = refusal;
+        return true;
+    }
+
+    private const string CopyOutHint = "; Copy takes items out of it";
 
     private static bool IsSamePath(string a, string b) =>
         string.Equals(a.TrimEnd('\\', '/'), b.TrimEnd('\\', '/'), PathComparison);
@@ -3546,7 +3572,15 @@ public sealed class SessionMode : IDisposable
     // is ZTW's list for files or directories; the rename goes into
     // PowerShell's history as the command it is (`source` | New-ItemName |
     // Rename-Item), so it can be repeated at a prompt.
-    private void AskRename(string title, string subject, List<string> paths, string initial, string list, string source) =>
+    private void AskRename(string title, string subject, List<string> paths, string initial, string list, string source)
+    {
+        if (!RefusedReadOnly("Rename", paths))
+        {
+            AskRenameTo(title, subject, paths, initial, list, source);
+        }
+    }
+
+    private void AskRenameTo(string title, string subject, List<string> paths, string initial, string list, string source) =>
         Ask(new ItemPrompt(title, subject, "to:", line => RenameAsync(title, subject, paths, line, source))
         {
             Initial = initial,
@@ -3618,6 +3652,11 @@ public sealed class SessionMode : IDisposable
     // D, Del in the file window: the item under the cursor.
     private async Task DeleteItemAsync(string path, string name, object? data)
     {
+        if (RefusedReadOnly("Delete", [path], CopyOutHint))
+        {
+            return;
+        }
+
         if ((data as PSObject)?.BaseObject is not FileSystemInfo info)
         {
             _status = $"D deletes files and folders: {name} is not one (other drives are not built yet)";
@@ -3658,6 +3697,10 @@ public sealed class SessionMode : IDisposable
         if (node.Parent is null)
         {
             _status = "D deletes a folder: a drive's root is not one to delete";
+            return;
+        }
+        if (RefusedReadOnly("Delete", [node.Item.Path], CopyOutHint))
+        {
             return;
         }
 
@@ -3715,6 +3758,10 @@ public sealed class SessionMode : IDisposable
         if (tagged.Count == 0)
         {
             _status = "Ctrl+D deletes the tagged items: none are tagged";
+            return;
+        }
+        if (RefusedReadOnly("Delete", tagged.Select(o => o.Properties["PSPath"]?.Value as string).OfType<string>(), CopyOutHint))
+        {
             return;
         }
 
@@ -3840,6 +3887,10 @@ public sealed class SessionMode : IDisposable
         if (node.Parent is null)
         {
             _status = "Alt+P prunes a folder: not a drive's root";
+            return;
+        }
+        if (RefusedReadOnly("Prune", [node.Item.Path], CopyOutHint))
+        {
             return;
         }
 
@@ -4142,6 +4193,11 @@ public sealed class SessionMode : IDisposable
             return;
         }
 
+        if (RefusedReadOnly("Make", [node.Item.Path]))
+        {
+            return;
+        }
+
         var goThere = false;
         string Subject() => $"{node.Item.Name}   F4 go to it after: {(goThere ? "yes" : "no")}";
         var prompt = Ask(new ItemPrompt("MAKE folder in", Subject(), "name:", name => MakeFolderAsync(node.Item.Path, name, goThere))
@@ -4192,6 +4248,11 @@ public sealed class SessionMode : IDisposable
     private void AskGraft()
     {
         var node = View.Cursor;
+        if (RefusedReadOnly("Graft", [node.Item.Path], CopyOutHint))
+        {
+            return;
+        }
+
         Task To(string typed) => GraftAsync(node, typed);
         Ask(new ItemPrompt("GRAFT", node.Item.Name, "to:", To)
         {
@@ -4263,7 +4324,17 @@ public sealed class SessionMode : IDisposable
 
     // C, M, Ctrl-C: ZTW's "as:" (a rename line: the items' names in the
     // destination; unchanged, they keep theirs), then "to:" (the destination).
-    private void AskCopy(string title, string subject, List<string> paths, string initial, bool move) =>
+    private void AskCopy(string title, string subject, List<string> paths, string initial, bool move)
+    {
+        if (move && RefusedReadOnly("Move", paths, CopyOutHint))
+        {
+            return; // a move would delete its source
+        }
+
+        AskCopyTo(title, subject, paths, initial, move);
+    }
+
+    private void AskCopyTo(string title, string subject, List<string> paths, string initial, bool move) =>
         Ask(new ItemPrompt(title, subject, "as:", asLine =>
         {
             var renaming = asLine != initial;
@@ -4286,6 +4357,11 @@ public sealed class SessionMode : IDisposable
     private async Task CopyAsync(string title, List<string> paths, string subject, string? asLine, string typed, bool move)
     {
         var destination = TypedPath.Resolve(_session, typed);
+        if (RefusedReadOnly($"{(move ? "Move" : "Copy")} to {typed}", [destination]))
+        {
+            return;
+        }
+
         List<string>? names = null;
         if (asLine is not null)
         {
