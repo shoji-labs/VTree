@@ -49,8 +49,15 @@ where you were looking.
 ## Getting started
 
 VTree comes as a PowerShell module, PwrVTree, for Windows, Linux and
-macOS. It needs PowerShell 7.6 or later and the .NET 10 SDK (to build
-itself on its first import).
+macOS. It needs PowerShell 7.6 or later.
+
+```powershell
+Install-PSResource PwrVTree
+vtree                                    # Enter-VTree; q leaves
+```
+
+From a clone it builds itself on its first import, which needs the
+.NET 10 SDK:
 
 ```powershell
 git clone git@github.com:shoji-labs/VTree.git

@@ -111,7 +111,7 @@ terminal's indicator.
 - [ ] Split screen (F8), compare, macros, mirror and graft.
 - [ ] Delete on other providers (registry, Env:), the Recycle Bin.
 - [x] Archives as a PowerShell provider (1.1): shipped as the separate
-      **PwrArchive** module (2026-11-25, [ocalvo/PwrArchive](https://github.com/ocalvo/PwrArchive));
+      **PwrArchive** module (2026-11-25);
       `V` on a container mounts its drive through the `Archive` viewer entry
       here, and the item list's columns read any provider's `Length`/
       `LastWriteTime`/`Mode`.
