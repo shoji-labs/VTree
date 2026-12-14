@@ -9,6 +9,13 @@ name: Release
 on:
   push:
     branches: [main]
+  # Publishes the module of a release that already exists, and nothing else.
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: 'Existing release tag whose module to publish again, for example v0.19.0.'
+        required: true
+        type: string
 
 permissions:
   contents: write
@@ -17,3 +24,36 @@ permissions:
 jobs:
   release:
     uses: shoji-labs/infrastructure/.github/workflows/dotnet-release.yml@main
+    with:
+      republish-tag: ${{ inputs.tag }}
+
+  # The module goes to the PowerShell Gallery as PwrVTree, already built, so
+  # installing it needs no .NET SDK. One package serves Windows, Linux and
+  # macOS. Without PSGALLERY_API_KEY the job does nothing, so a release never
+  # fails because publishing is not set up.
+  gallery:
+    name: Publish to the PowerShell Gallery
+    needs: release
+    if: needs.release.outputs.tag_name != ''
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    env:
+      PSGALLERY_API_KEY: ${{ secrets.PSGALLERY_API_KEY }}
+    steps:
+      - uses: actions/checkout@v4
+        if: env.PSGALLERY_API_KEY != ''
+        with:
+          ref: ${{ needs.release.outputs.tag_name }}
+
+      - uses: actions/setup-dotnet@v4
+        if: env.PSGALLERY_API_KEY != ''
+        with:
+          dotnet-version: 10.0.x
+
+      - name: Publish PwrVTree
+        if: env.PSGALLERY_API_KEY != ''
+        shell: pwsh
+        run: |
+          $module = ./tools/New-ModulePackage.ps1 -Destination $env:RUNNER_TEMP
+          Publish-PSResource -Path $module.FullName -Repository PSGallery -ApiKey $env:PSGALLERY_API_KEY

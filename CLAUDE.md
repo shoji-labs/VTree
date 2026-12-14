@@ -207,7 +207,7 @@ leaves a visible result:
 ## Working with the user's machines
 
 - **Their installed copy** is a submodule of their profile repo
-  (ocalvo/MyPowerShell): `~\OneDrive\Documents\PowerShell\Modules\PwrVTree`,
+  (MyPowerShell): `~\OneDrive\Documents\PowerShell\Modules\PwrVTree`,
   tracking `main`. It rebuilds itself on the next import (`build.ps1`
   compares `lib/.commit` with HEAD). After a change merges: pull that clone,
   commit the submodule pointer in MyPowerShell on `main`, push. Leave every

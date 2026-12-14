@@ -8,7 +8,7 @@ Design notes moved out of `CLAUDE.md` (2026-11-25): decisions, measurements and 
 |---|---|---|
 | Implementation | **C# binary module** for pwsh 7 (one assembly, all platforms). Cmdlets, rendering, input and tree scanning in C#; configuration may be `.psd1`. | 2026-10-14 |
 | History | Commands: PowerShell's history. VTree's own prompts: ZTreeWin's lists in `ZTW.HST` format at `$VTreeHistoryPath` (rule 5) | 2026-10-14, revised 2026-10-26 |
-| Repository | **Private** GitHub repo `HomeOps/VTree` | 2026-10-14 |
+| Repository | Public GitHub repo `shoji-labs/VTree` | 2026-10-14, revised 2026-12-14 |
 | Tag set | Global variable `$Tagged` (live VTree collection) | 2026-10-14 |
 | Interaction model | **Session mode** entered by hotkey, with the live pwsh prompt at the bottom; no `Show-`/`Start-` cmdlet | 2026-10-14 |
 | v1 scope | Core browser (tree + item list on any PSDrive, navigation, filespec, tagging, copy/move/delete/rename, eXecute with pwsh completion, tagged items to the pipeline, ZTW look) **plus the viewer** (user, 2026-10-24: text and hex at any size, structured JSON/XML through `Convert-FromJson`/`Convert-FromXml`, databases through PwrSqlite). Compare, F9 menu, macros, mirror/graft come later. | 2026-10-14, viewer added 2026-10-24 |
@@ -27,7 +27,7 @@ point inside an archive like anywhere else (rule 4), and `Set-Location`,
 from the plain prompt, with or without the UI. VTree's UI uses the
 provider like any other; it has no archive code of its own.
 
-Resolved when PwrArchive shipped (2026-11-25, [ocalvo/PwrArchive](https://github.com/ocalvo/PwrArchive)),
+Resolved when PwrArchive shipped (2026-11-25),
 mounted from `Viewers.psd1`'s `Archive` entry:
 - **Addressing:** a mounted PSDrive per archive (`Mount-Archive` names it
   after the file); VTree works on any PSDrive, so the tree, `L` and
