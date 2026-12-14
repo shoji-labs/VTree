@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.20.0](https://github.com/shoji-labs/VTree/compare/v0.19.0...v0.20.0) (2026-12-14)
+
+
+### Features
+
+* PwrVTree installs from the PowerShell Gallery, already built ([#6](https://github.com/shoji-labs/VTree/issues/6)) ([155c191](https://github.com/shoji-labs/VTree/commit/155c191fc8ff330ef669a816100414f89b318ed5))
+
 ## [0.19.0](https://github.com/shoji-labs/VTree/compare/v0.18.0...v0.19.0) (2026-12-14)
 
 
