@@ -249,7 +249,7 @@ notes.
 
 | Path | Contents |
 |---|---|
-| `ShojiTty.*` packages | Terminal, Pty, Controls, Hosting, Syntax and Markdown live in shoji-labs/ShojiTty and come in as NuGet packages (`ShojiTtyVersion` in `Directory.Build.props`), from nuget.org. A change there needs a ShojiTty release before VTree can use it. |
+| `ShojiTty.*` packages | Terminal, Pty, Controls, Hosting, Syntax and Markdown live in shoji-labs/ShojiTty and come in as NuGet packages (`ShojiTtyVersion` in `Directory.Packages.props`, which holds every package version), from nuget.org. A change there needs a ShojiTty release before VTree can use it. |
 | `src/VTree.Controls/` | VTree's own controls on it (net8.0 + net10.0): ZTW's tree, item list, panel, menu, prompts, viewer. |
 | `tests/VTree.Controls.Tests/` | Tests of those controls, drawn into a `Surface`. |
 | `src/VTree/` | The PowerShell module (net10.0, pwsh 7.6+): `VTree.psd1`, provider-backed models (`ProviderTreeSource`), `$PWD` sync (`LocationSync`), later the session mode and cmdlet-running controllers. |

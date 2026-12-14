@@ -11,7 +11,5 @@
     <Authors>ShojiLabs</Authors>
     <Copyright>Copyright (C) 2026 Shoji Labs</Copyright>
     <PackageLicenseExpression>MIT</PackageLicenseExpression>
-    <!-- The ShojiTty packages (shoji-labs/ShojiTty), one version for all of them. -->
-    <ShojiTtyVersion>0.3.3</ShojiTtyVersion>
   </PropertyGroup>
 </Project>

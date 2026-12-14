@@ -14,8 +14,8 @@
   </PropertyGroup>
 
   <ItemGroup>
-    <PackageReference Include="ShojiTty.Controls" Version="$(ShojiTtyVersion)" />
-    <PackageReference Include="ShojiTty.Terminal" Version="$(ShojiTtyVersion)" />
+    <PackageReference Include="ShojiTty.Controls" />
+    <PackageReference Include="ShojiTty.Terminal" />
     <InternalsVisibleTo Include="VTree.Controls.Tests" />
   </ItemGroup>
 
