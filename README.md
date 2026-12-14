@@ -14,7 +14,7 @@ which plays `tools\demo.play` or `tools\demo-linux.play` into VTree (no
 keys are sent to the desktop), so they can be made again after any change.
 
 VTree is not a program you start from PowerShell. It is a way of using
-the PowerShell prompt itself: press a hotkey, or type `vtree` (or `ztw`), and the
+the PowerShell prompt itself: press a hotkey, or type `vtree` (`xtree` and `ztw` work too), and the
 console shows the directory tree, the file window and the statistics panel
 of XTree and ZTreeWin. The prompt follows the cursor, so leaving puts you
 where you were looking.

@@ -19,7 +19,7 @@
 
     CmdletsToExport      = @('Convert-FromJson', 'Convert-FromXml', 'Enter-VTree', 'New-ItemName')
     FunctionsToExport    = @()
-    AliasesToExport      = @('vtree', 'ztw')
+    AliasesToExport      = @('vtree', 'xtree', 'ztw')
     VariablesToExport    = @()
 
     PrivateData          = @{

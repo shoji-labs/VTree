@@ -8,7 +8,7 @@ only**; Gallery publishing is delayed. Spec references are to
 
 ## Done
 
-- [x] Session mode: `Alt+z` and `Enter-VTree` (`vtree`, `ztw`), `$PWD` following the
+- [x] Session mode: `Alt+z` and `Enter-VTree` (`vtree`, `xtree`, `ztw`), `$PWD` following the
       cursor, the user's prompt on leaving.
 - [x] Tree and file window on any PSDrive; Log (`L`) of `Get-PSDrive`;
       `+` `*` `-` logging; the statistics panel.

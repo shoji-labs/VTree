@@ -45,6 +45,7 @@ public sealed class SessionHotKeyTests
 
     [Theory]
     [InlineData("vtree")]
+    [InlineData("xtree")] // what an XTree user types
     [InlineData("ztw")] // what a ZTreeWin user types
     public void Its_short_names_are_Enter_VTree(string alias)
     {
