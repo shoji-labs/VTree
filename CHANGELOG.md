@@ -1,5 +1,16 @@
 # Changelog
 
+## [0.18.0](https://github.com/shoji-labs/VTree/compare/v0.17.0...v0.18.0) (2026-12-14)
+
+
+### ⚠ BREAKING CHANGES
+
+* the module is imported as VTree. Enter-ZTree is Enter-VTree, $PwrZTree* variables are $VTree*, PWRZTREE_* environment variables are VTREE_*, and a PwrZTree folder beside the profile or under the application data folder is read as VTree.
+
+### Features
+
+* PwrZTree is now VTree ([#1](https://github.com/shoji-labs/VTree/issues/1)) ([d1216b5](https://github.com/shoji-labs/VTree/commit/d1216b50a3e72deb5f71df3dd43c83c1d705894e))
+
 ## [0.17.0](https://github.com/shoji-labs/VTree/compare/v0.16.0...v0.17.0) (2026-12-12)
 
 
