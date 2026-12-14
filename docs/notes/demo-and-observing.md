@@ -13,7 +13,7 @@ showing the PSDrives, the registry and the environment.
   PrintWindow at 8 frames a second (scaled to 1600 px), and makes the GIF
   with ffmpeg (one palette, `diff_mode=rectangle`); about 3 MB for two
   minutes. Re-run it after a UI change.
-- **Keys are played inside PwrZTree** (`SessionModeOptions.Play`,
+- **Keys are played inside VTree** (`SessionModeOptions.Play`,
   `PlayScript`: keys, `type`, `wait`, `say` captions, `expect`): nothing is
   sent to the desktop.
 - **`expect <text>` before every `type`** (lesson, 2026-10-26): the first
@@ -22,9 +22,9 @@ showing the PSDrives, the registry and the environment.
   on the user's desktop. Chords are now sent in lower case, as a terminal
   sends them, and a failed `expect` stops the play and ends the session.
 - **Nothing of the user's is filmed:** no profile; the sandbox and a demo
-  home under `C:\Users\Public\PwrZTreeDemo` (no user name in a path); a
+  home under `C:\Users\Public\VTreeDemo` (no user name in a path); a
   made-up environment (Env: is shown) in a child pwsh; a registry key of its
-  own (`HKCU:\Software\PwrZTreeDemo`, mounted as `Reg:`, deleted after);
+  own (`HKCU:\Software\VTreeDemo`, mounted as `Reg:`, deleted after);
   the demo's own history files. pwsh puts the personal module folder (the
   user's Documents) back into `PSModulePath` whenever a runspace opens, so
   a timer in the demo process keeps taking it out.
@@ -52,7 +52,7 @@ showing the PSDrives, the registry and the environment.
   does not.
 - **Zoom on what matters** (user: "magnify the screenshots in the areas of
   interest ... determine the rects of interest"): `zoom <target>` in the
-  play; PwrZTree knows where each element is, so it writes the rectangle
+  play; VTree knows where each element is, so it writes the rectangle
   (cells, and the screen's size) as the `zoom` signal, and the recorder
   notes the time. Targets: a window by title, with parts that chain
   (`/title`, `/status`, `/top N`, `/left N`), `footer`, `taskbar`, `files`,
@@ -105,14 +105,14 @@ The user's Windows Terminal now defaults to **CaskaydiaCove NFM**
 `settings.json.before-nerd-font-2026-10-16` next to it): oh-my-posh's icons
 showed as `�` in Cascadia Mono.
 
-**Driving PwrZTree demos through wmux** (`wmux kill NAME`, not `-t`):
+**Driving VTree demos through wmux** (`wmux kill NAME`, not `-t`):
 - **`wmux capture` trims trailing blanks and breaks lines only after a
   short row**: full-width rows run together. Split each line into
   screen-width chunks; never re-chunk the joined text (that made correct
   output look like `HolaHolaHola` on one row).
-- Debug logs of the demo: `PWRZTREE_INPUT_LOG` (every input as it arrives,
-  `prompt` when PSReadLine was reading), `PWRZTREE_OUTPUT_LOG` (every
-  frame written), `PWRZTREE_DEBUG` (exceptions of commands).
+- Debug logs of the demo: `VTREE_INPUT_LOG` (every input as it arrives,
+  `prompt` when PSReadLine was reading), `VTREE_OUTPUT_LOG` (every
+  frame written), `VTREE_DEBUG` (exceptions of commands).
 - `wmux send` **appends Enter** unless given `--no-enter`. In a menu,
   that Enter chose the first item (it looked like a right-click bug).
 - Mouse input works by sending SGR reports as text:

@@ -4,30 +4,30 @@ Design notes moved out of `CLAUDE.md` (2026-11-25): decisions, measurements and 
 
 ## The module project (2026-10-15)
 
-- **Build references.** `src/PwrZTree` compiles against
+- **Build references.** `src/VTree` compiles against
   **System.Management.Automation 7.6.0** with
   `PrivateAssets=all ExcludeAssets=runtime;native`, so it loads on any 7.6.x
   and ships no engine. Without `native`, `libpsl-native` for every RID
-  landed in the output. The output holds `PwrZTree.dll`, `.Widgets`,
+  landed in the output. The output holds `VTree.dll`, `.Widgets`,
   `.Terminal`, `.Pty`, SkiaSharp with its native library for every
   platform (`runtimes/`, see "Images in the viewer") and the configuration.
 - **Advisories.** The 7.6 SDKs pull in
   `System.Security.Cryptography.Pkcs`/`.Xml` versions with advisories
   (NU1902/NU1903, errors here). They are pinned to patched versions:
   compile-only in the module, real in the tests.
-- **Versioning.** release-please bumps `ModuleVersion` in `PwrZTree.psd1`
+- **Versioning.** release-please bumps `ModuleVersion` in `VTree.psd1`
   (generic updater, `# x-release-please-version`).
 - **A clone is the module; it builds on its first import** (2026-10-24,
   the user's pattern, as in PwrSearch and PwrSqlite): the one manifest is
-  `PwrZTree.psd1` at the repository root (`RootModule` `PwrZTree.psm1`,
-  `ScriptsToProcess` `build.ps1`, `NestedModules` `lib/PwrZTree.dll`).
+  `VTree.psd1` at the repository root (`RootModule` `VTree.psm1`,
+  `ScriptsToProcess` `build.ps1`, `NestedModules` `lib/VTree.dll`).
   `build.ps1` builds into `lib/` (ignored) when it is missing or the clone
   is on another commit than the last build (`lib/.commit`), intermediates
   outside the clone; when another pwsh holds the previous build it warns
   and that build is used. One portable assembly: the same build runs on
   Windows, Linux and macOS. The build output carries no manifest (the demo
-  imports `PwrZTree.dll`). The user keeps PwrZTree as a submodule of their
-  profile repo (MyPowerShell, `Modules/PwrZTree`).
+  imports `VTree.dll`). The user keeps VTree as a submodule of their
+  profile repo (MyPowerShell, `Modules/VTree`).
   **Gotcha (macOS, 2026-12-06): a clone reached through a symbolic link**
   (`~/.config/powershell` linked into OneDrive) built its configuration
   files beside the assembly, not in `lib/Configuration`: MSBuild took the
@@ -153,7 +153,7 @@ Three change sources, merged into one stream of "container X changed"
 2. **Watching (push, FileSystem only).** A `FileSystemWatcher` on the
    containers the UI shows (logged and visible), which works on Windows,
    Linux (inotify) and macOS, and over SSH since it runs on the remote side.
-   This catches changes made outside PwrZTree (another program, a build,
+   This catches changes made outside VTree (another program, a build,
    the user's own `Copy-Item` at the prompt). Watching is not something a
    provider cmdlet does, so it does not break rule 2; it is a FileSystem
    feature that other providers lack. Its overflow event (too many changes)
@@ -197,7 +197,7 @@ Open:
 
 User: "we need a nice way to have indications of running jobs, and a way
 to maximize a job and drill into it". Since background work is PowerShell
-jobs, the UI shows **the session's jobs** (`Get-Job`): PwrZTree's own and
+jobs, the UI shows **the session's jobs** (`Get-Job`): VTree's own and
 the user's (`Start-ThreadJob`, `Start-Job`, `-AsJob`), the same list.
 
 - **Indicators, always visible.** A compact jobs strip (in the statistics
@@ -219,7 +219,7 @@ the user's (`Start-ThreadJob`, `Start-Job`, `-AsJob`), the same list.
   - any finished with errors or warnings: `4` (orange), kept likewise;
   - all succeeded: green (`1;100`), then cleared (`0`).
   The jobs strip uses the same states and colours, so the console's
-  indicator and PwrZTree's always agree. A job that is maximised drives
+  indicator and VTree's always agree. A job that is maximised drives
   the indicator alone while it is maximised.
 - **Maximise a job.** Selecting a job and maximising it gives it the
   output region (or the whole UI area), like maximising the output pane:
@@ -258,7 +258,7 @@ move update the tree, and a job on a user-created PSDrive gets that drive.
 Gotchas found:
 - **`Start-ThreadJob` is not in the Microsoft.PowerShell.SDK package, and
   not on NuGet.** In a real pwsh it autoloads from `$PSHOME/Modules`. The
-  tests (`tests/PwrZTree.Tests/InstalledPwsh.cs`, a module initializer) have
+  tests (`tests/VTree.Tests/InstalledPwsh.cs`, a module initializer) have
   the installed pwsh copy the module into the test output and put that copy
   first on `PSModulePath`; CI runners have pwsh.
 - **A Store-installed pwsh lives under `WindowsApps`**, whose assemblies

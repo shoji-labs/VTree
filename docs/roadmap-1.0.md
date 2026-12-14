@@ -1,6 +1,6 @@
 # Roadmap to 1.0
 
-What is left before PwrZTree's first release. Scope and priorities are the
+What is left before VTree's first release. Scope and priorities are the
 user's (CLAUDE.md, "Decisions", 2026-10-24): the core browser plus the
 viewer; file operations are low priority; **1.0 is tested on Windows
 only**; Gallery publishing is delayed. Spec references are to
@@ -8,7 +8,7 @@ only**; Gallery publishing is delayed. Spec references are to
 
 ## Done
 
-- [x] Session mode: `Alt+z` and `Enter-ZTree` (`ztw`), `$PWD` following the
+- [x] Session mode: `Alt+z` and `Enter-VTree` (`vtree`, `ztw`), `$PWD` following the
       cursor, the user's prompt on leaving.
 - [x] Tree and file window on any PSDrive; Log (`L`) of `Get-PSDrive`;
       `+` `*` `-` logging; the statistics panel.
@@ -24,7 +24,7 @@ only**; Gallery publishing is delayed. Spec references are to
       under the cursor at the Info panel's foot, full screen on `V`; Sixel,
       else half blocks; SVG through PwrSvg and video through ffmpeg as
       plug-ins named in `Viewers.psd1`; a video plays at 1 or 5 frames a second.
-- [x] A closed terminal window ends PwrZTree (it ran on unseen before).
+- [x] A closed terminal window ends VTree (it ran on unseen before).
 
 ## Must have for 1.0
 
@@ -68,7 +68,7 @@ terminal's indicator.
 - [x] **Delete** (`D`, Del; a folder only when empty), Ctrl-D on the tagged
       items, **Prune** (Alt-P): tested by the user (2026-10-26). Files and
       folders only; no Recycle Bin.
-- [x] PwrZTree's own prompts keep ZTW's history lists (`ZTW.HST`), with
+- [x] VTree's own prompts keep ZTW's history lists (`ZTW.HST`), with
       the history window (marks, filters, Tab between lists).
 - [x] **Make dir** (`M` in the tree): levels with `\` or `/`, colon pairs
       for dates, F4 goes to it after.

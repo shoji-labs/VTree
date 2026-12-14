@@ -102,7 +102,7 @@ Design notes moved out of `CLAUDE.md` (2026-11-25): decisions, measurements and 
     (`PSItemListModel.ReloadAsync`: the same folder or scope).
   - **Alt-F3** re-logs: the listed items' tags go first.
   - Ctrl-F3 (continuous refresh) is not built: the live tree covers
-    PwrZTree's own jobs, and changes from outside wait for F3.
+    VTree's own jobs, and changes from outside wait for F3.
 - Not built yet:
   - fixed highlight mode (line 4);
   - Ctrl-arrows, Shift-arrows, Ctrl-Backspace;
@@ -195,7 +195,7 @@ default (not installed everywhere, and private-use code points).
   two, which breaks alignment.
 - The Surface already places wide characters (right half = `""`), but
   `CellWidth` is a small hand table (its TODO). Before any wide mark ships,
-  generate it from `EastAsianWidth.txt` + `emoji-data.txt` so PwrZTree's
+  generate it from `EastAsianWidth.txt` + `emoji-data.txt` so VTree's
   idea of a width matches the terminal's.
 - A wide mark makes the badge two cells, so it is a per-glyph-set choice
   (the ASCII and narrow sets stay one cell).
@@ -220,7 +220,7 @@ prompt for any folder without changing location (oh-my-posh 29.2.0):
 - **`POSH_SESSION_ID` must be unset for the call**: while it is set (it is,
   in a session where oh-my-posh is initialised), oh-my-posh ignores
   `--config` and renders the session's cached theme.
-- PwrZTree would ship a small **folder config** (git segment, and any
+- VTree would ship a small **folder config** (git segment, and any
   segment that makes sense per folder: node/.NET project version,
   terraform workspace, ...). Better still, build it from the user's own
   theme (`oh-my-posh config export`), taking their segment templates,
@@ -254,7 +254,7 @@ Starship, posh-git, hand-written). Measured with the real profile
 - **Suspend `LocationChangedAction` during the render**: it fired twice
   per folder (in and out), 8 times for 4 folders; set it to `$null` and
   restore it in `finally` (verified: 0 calls). Otherwise hooks that record
-  visits (zoxide and similar) would log every row PwrZTree decorates.
+  visits (zoxide and similar) would log every row VTree decorates.
 - `Push-Location -LiteralPath`, and `Pop-Location` in `finally`, so a
   throwing prompt cannot leave the session elsewhere.
 - **It runs off the UI thread** (fixed 2026-10-26; user: "the integration
@@ -461,7 +461,7 @@ Module: `InfoSections` composes the panel for the cursor.
 
 **Links: only an OSC 8 escape sequence; the terminal opens it** (user:
 "all you need is a hyperlink escape sequence, the terminal will handle the
-URL"). PwrZTree opens no link itself: no Ctrl+Enter, no `Invoke-Item` for
+URL"). VTree opens no link itself: no Ctrl+Enter, no `Invoke-Item` for
 links. **The `O` command is a different thing** (user, 2026-10-25: "the open
 command and the left-click operation are different things"):
 `Start-Process` on the current item (the file in the file window, else the
@@ -473,7 +473,7 @@ that is a `FileSystemInfo` (Parent, Root, Directory) or a full path on a
 FileSystem item (a link's `Target`); web addresses too. Linked values are
 underlined. Windows Terminal shows them with a dotted underline even while
 mouse reporting is on (verified in a screenshot); whether its Ctrl+click
-still opens them while PwrZTree reports the mouse is TODO(verify).
+still opens them while VTree reports the mouse is TODO(verify).
 **A file link is `file:///` and the full path, no host** (user,
 2026-10-24: "it should only be file:// and then fullpath"): with the
 machine's name as the host (`file://HOST/C:/…`, as OSC 8's spec suggests),
@@ -481,4 +481,4 @@ Windows Terminal's menu showed it as an invalid link, since Windows reads
 it as a share. Windows Terminal Preview 1.26.2734 crashed when its link
 menu was used (event log: `Windows.UI.Xaml.dll`, stowed exception
 `0x800401D0` CLIPBRD_E_CANT_OPEN, an unhandled clipboard failure):
-Terminal's own bug, not something a link PwrZTree writes can cause.
+Terminal's own bug, not something a link VTree writes can cause.

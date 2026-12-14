@@ -30,7 +30,7 @@ function Trace([string]$text) { Add-Content -LiteralPath $trace -Value ("{0:HH:m
 Set-Content -LiteralPath $trace -Value 'start'
 trap { Trace "ERROR: $_ at $($_.InvocationInfo.ScriptLineNumber)"; break }
 
-$shadow = Join-Path ([IO.Path]::GetTempPath()) ('PwrZTree.Probe-' + [guid]::NewGuid().ToString('N'))
+$shadow = Join-Path ([IO.Path]::GetTempPath()) ('VTree.Probe-' + [guid]::NewGuid().ToString('N'))
 New-Item -ItemType Directory $shadow | Out-Null
 Copy-Item (Join-Path $Bin '*') $shadow -Recurse
 Add-Type -Path (Join-Path $shadow 'ShojiTty.Pty.dll')
@@ -45,7 +45,7 @@ public static Microsoft.Win32.SafeHandles.SafeFileHandle OpenConOut() { return n
 '@
 
 # 1. The relay, on the real console.
-$pipeName = 'pwrztree-probe-' + [guid]::NewGuid().ToString('N')
+$pipeName = 'vtree-probe-' + [guid]::NewGuid().ToString('N')
 $relay = @"
 `$p = [IO.Pipes.NamedPipeClientStream]::new('.', '$pipeName', [IO.Pipes.PipeDirection]::In)
 `$p.Connect(10000)
@@ -136,7 +136,7 @@ $all = [Text.Encoding]::UTF8.GetString($sink.ToArray())
 Trace "captured: $($all.Length) chars; relay alive: $(-not $relayProcess.HasExited)"
 Set-Content -LiteralPath $Log -Value ($all -replace "`e", '^[')
 Draw ("relay: captured {0} chars; START={1} AMP={2} SP={3}`r`n" -f $all.Length, $all.Contains('CHILD-PROCESS-START'), $all.Contains('CHILD-SIZE'), $all.Contains('CHILD-START-PROCESS'))
-# 6. Back on the real console (leaving PwrZTree): attach to the relay's,
+# 6. Back on the real console (leaving VTree): attach to the relay's,
 # standard handles again, then the host must work as before.
 [Probe.Con]::FreeConsole() | Out-Null
 $back = [Probe.Con]::AttachConsole([uint32]$relayProcess.Id)

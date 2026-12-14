@@ -28,7 +28,7 @@ function Trace([string]$text) { Add-Content -LiteralPath $trace -Value ("{0:HH:m
 Set-Content -LiteralPath $trace -Value 'start'
 trap { Trace "ERROR: $_ at $($_.InvocationInfo.ScriptLineNumber)"; break }
 
-$shadow = Join-Path ([IO.Path]::GetTempPath()) ('PwrZTree.Probe-' + [guid]::NewGuid().ToString('N'))
+$shadow = Join-Path ([IO.Path]::GetTempPath()) ('VTree.Probe-' + [guid]::NewGuid().ToString('N'))
 New-Item -ItemType Directory $shadow | Out-Null
 Copy-Item (Join-Path $Bin '*') $shadow -Recurse
 Add-Type -Path (Join-Path $shadow 'ShojiTty.Pty.dll')

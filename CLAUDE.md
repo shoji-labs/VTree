@@ -1,4 +1,4 @@
-# PwrZTree — Claude Code Directives
+# VTree — Claude Code Directives
 
 A PowerShell-native, XTreeGold-style file manager: a full-screen tree +
 item browser with tagging and batch operations, modelled on the look and
@@ -10,7 +10,7 @@ the file system.
 These come from the user and override any convenience. A change that breaks
 one of them is wrong even if it works.
 
-1. **PowerShell-native.** PwrZTree is cmdlets and objects, not a program that
+1. **PowerShell-native.** VTree is cmdlets and objects, not a program that
    happens to be launched from PowerShell. Navigation, operations, and output
    go through PowerShell's own machinery, and results come back to the caller
    as objects on the pipeline.
@@ -40,7 +40,7 @@ one of them is wrong even if it works.
    `[Console]::ReadKey`. Paths are case-sensitive on Linux; there are no drive
    letters on Unix; Unix permissions replace Windows attributes.
    **Must work over SSH.** In an interactive SSH session (`ssh host`, then
-   pwsh with a terminal; Windows' OpenSSH server uses ConPTY), PwrZTree runs
+   pwsh with a terminal; Windows' OpenSSH server uses ConPTY), VTree runs
    on the remote machine and draws through the SSH terminal exactly as
    locally. That rules out anything that assumes a local desktop:
    - no local-only APIs: clipboard via **OSC 52** (works across SSH), not the
@@ -85,7 +85,7 @@ one of them is wrong even if it works.
    - **`$PWD` is always in sync with the UI**, live, not just on exit.
      Whenever the current container changes (cursor moves in the tree, the
      File Window's current item is in another directory, Showall/Branch
-     moves between directories, a drive switch), PwrZTree sets the session
+     moves between directories, a drive switch), VTree sets the session
      location through the engine (`SessionState.Path.SetLocation`) so
      `$ExecutionContext.InvokeCommand.LocationChangedAction` and other
      location hooks fire as usual. The reverse also holds: a command run
@@ -101,27 +101,27 @@ one of them is wrong even if it works.
      including Ctrl-C and exceptions. The prompt, scrollback and anything
      oh-my-posh drew must be untouched afterwards.
    - Never redefine `prompt` or PSReadLine options. The only key handlers
-     PwrZTree installs are its mode hotkey (configurable, and never taking a
+     VTree installs are its mode hotkey (configurable, and never taking a
      chord the user has already bound) and, while the mode is active, its
      navigation keys. The user's handlers for those keys are saved and
      restored when the mode is left.
    - Expose state prompts can show (e.g. tagged count, active filespec)
      through a cmdlet and an environment variable, so an oh-my-posh or
-     Starship segment can display it without PwrZTree knowing about either.
+     Starship segment can display it without VTree knowing about either.
 5. **The command line is PowerShell's command line.** ZTW's eXecute prompt,
    and every prompt that takes a command, path or name, behaves like the
    pwsh prompt:
-   - **Commands use PowerShell's history; PwrZTree's own prompts keep
+   - **Commands use PowerShell's history; VTree's own prompts keep
      ZTreeWin's lists** (revised 2026-10-26). eXecute, and every line that is
      a command, reads and writes the session's `Get-History` plus
      PSReadLine's history file, via
      `[Microsoft.PowerShell.PSConsoleReadLine]::AddToHistory`.
-   - The prompts of PwrZTree's own commands have per-prompt lists in
-     `ZTW.HST`'s format, at `$PwrZTreeHistoryPath` (spec §3.6.2, built in
+   - The prompts of VTree's own commands have per-prompt lists in
+     `ZTW.HST`'s format, at `$VTreeHistoryPath` (spec §3.6.2, built in
      `ZtwHistory`): rename (`ws`, directories `dn`), Copy/Move "as:" (`ws`)
      and "to:" (`dp`), filespec (`fs`).
    - The first rule, PowerShell's history for every prompt, was the user's
-     until a rename's Up showed PowerShell commands ("this is a PwrZTree
+     until a rename's Up showed PowerShell commands ("this is a VTree
      specific history", "Yes, this was a mistake"). A rename still goes into
      PowerShell's history as the command it is.
    - **Tab completion is PowerShell's completion** (`TabExpansion2` /
@@ -147,7 +147,7 @@ one of them is wrong even if it works.
 ## Nothing happens silently (design rule, 2026-10-15)
 
 User: "I want the user to always know what is going on." Every piece of
-work PwrZTree does, or sees happening, is visible while it happens and
+work VTree does, or sees happening, is visible while it happens and
 leaves a visible result:
 
 - **Background work is visible.** Every operation is a job in the user's
@@ -173,8 +173,8 @@ leaves a visible result:
 ## Standing rules (digest; the notes have the detail)
 
 - **Session mode, not a cmdlet.** No `Show-`/`Start-` command: the hotkey
-  (Alt+z) or `Enter-ZTree` / `ztw` enters; `q` and Esc ask, then return
-  `$PWD` to where PwrZTree was entered; Alt+Q and the hotkey leave it at the
+  (Alt+z) or `Enter-VTree` / `vtree` / `ztw` enters; `q` and Esc ask, then return
+  `$PWD` to where VTree was entered; Alt+Q and the hotkey leave it at the
   UI's location.
 - **Familiar to ZTreeWin users**: same layout and default keys; a departure
   needs a reason. The keymap, glyph sets, themes and viewers are data.
@@ -198,7 +198,7 @@ leaves a visible result:
   one write to the real console per frame.
 - **Native code** only with `[LibraryImport]`, `[SupportedOSPlatform]` and
   `OperatingSystem.Is…()` guards; never `#if`.
-- **Testing.** Drive PwrZTree through wmux or play files, on a throwaway
+- **Testing.** Drive VTree through wmux or play files, on a throwaway
   sandbox; never with the user's real mouse or keys sent to the desktop.
   Delete and Prune are tested by the user only: no test or probe runs them.
 - **Too many parameters is an anti-pattern**: pass a record
@@ -207,7 +207,7 @@ leaves a visible result:
 ## Working with the user's machines
 
 - **Their installed copy** is a submodule of their profile repo
-  (ocalvo/MyPowerShell): `~\OneDrive\Documents\PowerShell\Modules\PwrZTree`,
+  (ocalvo/MyPowerShell): `~\OneDrive\Documents\PowerShell\Modules\VTree`,
   tracking `main`. It rebuilds itself on the next import (`build.ps1`
   compares `lib/.commit` with HEAD). After a change merges: pull that clone,
   commit the submodule pointer in MyPowerShell on `main`, push. Leave every
@@ -215,7 +215,7 @@ leaves a visible result:
 - "Commit and push straight to main" from the user overrides the PR policy
   for that change; while they test a fix, keep doing that and updating the
   submodule until they say it works.
-- A pwsh that imported PwrZTree locks its DLLs (the build warns and keeps
+- A pwsh that imported VTree locks its DLLs (the build warns and keeps
   the old one). Never close the user's pwsh windows.
 - **The Mac is reachable**: `ssh mac-studio` (user, 2026-11-25), for
   diagnosing macOS failures there.
@@ -233,8 +233,8 @@ notes.
 
 | File | Covers |
 |---|---|
-| `docs/notes/session-mode.md` | The hotkey and `Enter-ZTree`, how the UI is entered and left, ZTW familiarity, command letters as cmdlets, `$Tagged`, browse and prompt focus |
-| `docs/notes/ui-framework.md` | MVC, element tree, routed events, focus, navigation, `RoutedCommand`, mouse text selection, the UI thread and its three-thread rule, no item I/O on the UI thread, layers, `Application`, `PwrZTree.Controls`, windows, taskbar, `Grid`, Measure/Arrange, resize, one write per frame, `PromptInput` |
+| `docs/notes/session-mode.md` | The hotkey and `Enter-VTree`, how the UI is entered and left, ZTW familiarity, command letters as cmdlets, `$Tagged`, browse and prompt focus |
+| `docs/notes/ui-framework.md` | MVC, element tree, routed events, focus, navigation, `RoutedCommand`, mouse text selection, the UI thread and its three-thread rule, no item I/O on the UI thread, layers, `Application`, `VTree.Controls`, windows, taskbar, `Grid`, Measure/Arrange, resize, one write per frame, `PromptInput` |
 | `docs/notes/tree-and-marks.md` | `TreeModel`/`TreeView`/`TreeController`, bookmarks, F3/F5/F6/F9, glyph safety research, marks and heavy paths, git and prompt decorations, `BusyRing`, `ProgressBar`, the Info panel, links (OSC 8) |
 | `docs/notes/module-and-background.md` | Build references, build-on-import, `ProviderTreeSource`, `LocationSync`, `ProviderSpace`, measured runspace sharing hazards, thread jobs, live views, jobs in the UI, `LiveTree` |
 | `docs/notes/terminal.md` | Cell widths and `ForeignText`, scroll margins, cursor discipline, transactions and scopes, targeted SGR resets, OSC 9;4 progress, mouse reporting, lend/verify/repair, terminal queries, Windows Terminal measurements, API at a glance and its gotchas |
@@ -243,17 +243,17 @@ notes.
 | `docs/notes/configuration.md` | Configuration levels and merging, `Viewers.psd1`, themes and roles, F1 and help topics, plug-in rules, terminal graphics |
 | `docs/notes/viewer.md` | Text/hex viewer, structured tree and grid, `Convert-FromJson`/`Convert-FromXml`, images (SkiaSharp, Sixel), syntax colours (TextMate), Markdown, thumbnails |
 | `docs/notes/decisions.md` | The decisions table, 1.0 scope and priorities, platforms verified, archives (1.1), provider mapping |
-| `docs/notes/demo-and-observing.md` | Recording the demo (`Record-Demo.ps1`, play files), driving ZTreeWin in a legacy wmux session, driving PwrZTree demos through wmux, debug logs |
+| `docs/notes/demo-and-observing.md` | Recording the demo (`Record-Demo.ps1`, play files), driving ZTreeWin in a legacy wmux session, driving VTree demos through wmux, debug logs |
 
 ## Repository layout
 
 | Path | Contents |
 |---|---|
-| `ShojiTty.*` packages | Terminal, Pty, Controls, Hosting, Syntax and Markdown live in shoji-labs/ShojiTty and come in as NuGet packages (`ShojiTtyVersion` in `Directory.Build.props`), from nuget.org. A change there needs a ShojiTty release before PwrZTree can use it. |
-| `src/PwrZTree.Controls/` | PwrZTree's own controls on it (net8.0 + net10.0): ZTW's tree, item list, panel, menu, prompts, viewer. |
-| `tests/PwrZTree.Controls.Tests/` | Tests of those controls, drawn into a `Surface`. |
-| `src/PwrZTree/` | The PowerShell module (net10.0, pwsh 7.6+): `PwrZTree.psd1`, provider-backed models (`ProviderTreeSource`), `$PWD` sync (`LocationSync`), later the session mode and cmdlet-running controllers. |
-| `tests/PwrZTree.Tests/` | Module tests against a real engine (`Microsoft.PowerShell.SDK`): FileSystem, PSDrives, Env:, Registry, `$PWD` and `LocationChangedAction`, thread-job operations and the live tree. |
+| `ShojiTty.*` packages | Terminal, Pty, Controls, Hosting, Syntax and Markdown live in shoji-labs/ShojiTty and come in as NuGet packages (`ShojiTtyVersion` in `Directory.Build.props`), from nuget.org. A change there needs a ShojiTty release before VTree can use it. |
+| `src/VTree.Controls/` | VTree's own controls on it (net8.0 + net10.0): ZTW's tree, item list, panel, menu, prompts, viewer. |
+| `tests/VTree.Controls.Tests/` | Tests of those controls, drawn into a `Surface`. |
+| `src/VTree/` | The PowerShell module (net10.0, pwsh 7.6+): `VTree.psd1`, provider-backed models (`ProviderTreeSource`), `$PWD` sync (`LocationSync`), later the session mode and cmdlet-running controllers. |
+| `tests/VTree.Tests/` | Module tests against a real engine (`Microsoft.PowerShell.SDK`): FileSystem, PSDrives, Env:, Registry, `$PWD` and `LocationChangedAction`, thread-job operations and the live tree. |
 | `docs/notes/` | Design notes by area (table above). |
 | `docs/spec/` | The functional spec, in our words. Source of truth for behaviour. |
 | `tools/` | Helper scripts and prototypes (driving ZTreeWin through wmux, scroll-region and library smoke tests, runspace and thread-job probes, status-glyph measurements). Exempt from the Vt rule. |
@@ -271,7 +271,7 @@ CI (`.github/workflows/ci.yml`) builds and tests on Windows and Ubuntu for
 pull requests, and also on macOS for pushes to `main` (user, 2026-10-16).
 **Why:** the repo is private, so Actions minutes come from the plan's
 2,000-minute quota, and a macOS minute counts as ten (Windows as two).
-PwrZTree's macOS runs used most of October's quota, and GitHub then
+VTree's macOS runs used most of October's quota, and GitHub then
 refused to start any job ("payments have failed or your spending limit
 needs to be increased"). A macOS failure therefore shows up after merge,
 on `main`: fix it on a new branch.
@@ -284,8 +284,8 @@ deleted automatically on merge (repo setting `delete_branch_on_merge`).
 
 **Every PR has an image** (user, 2026-10-16: "every pr from now on have
 an image"). Commit it under `docs/design/` on the branch and embed it at the
-top of the PR body (`![...](https://github.com/shoji-labs/PwrZTree/blob/<branch>/docs/design/<file>.png?raw=true)`),
-and send it to the user too. Prefer a capture of PwrZTree itself running
+top of the PR body (`![...](https://github.com/shoji-labs/VTree/blob/<branch>/docs/design/<file>.png?raw=true)`),
+and send it to the user too. Prefer a capture of VTree itself running
 (wmux `capture --format json`, rendered to PNG); for docs or research PRs, a
 mockup or diagram. Never a ZTreeWin capture (rule 6): those stay in
 `reference/`. Take captures in a **real Windows Terminal** with

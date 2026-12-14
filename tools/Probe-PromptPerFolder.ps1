@@ -1,5 +1,5 @@
 # Run with the user's profile: renders the real prompt for several folders by pushd / cd / prompt / popd.
-$folders = 'X:\source\HomeOps\PwrZTree', 'X:\source\HomeOps\PwrZTree\src', 'X:\source\wmux', $env:TEMP
+$folders = 'X:\source\HomeOps\VTree', 'X:\source\HomeOps\VTree\src', 'X:\source\wmux', $env:TEMP
 Set-Location $env:USERPROFILE
 $global:hookCalls = 0
 $userHook = $ExecutionContext.InvokeCommand.LocationChangedAction

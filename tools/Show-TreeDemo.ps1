@@ -1,6 +1,6 @@
 <#
 .SYNOPSIS
-    Interactive demo of the TreeView (PwrZTree.Controls) in the real terminal.
+    Interactive demo of the TreeView (VTree.Controls) in the real terminal.
 
 .DESCRIPTION
     Hosts a Screen with a framed TreeView over a directory, the way the
@@ -16,15 +16,15 @@
 [CmdletBinding()]
 param(
     [string]$Path = (Get-Location).ProviderPath,
-    [string]$Bin = (Join-Path $PSScriptRoot '..\src\PwrZTree.Controls\bin\Debug\net10.0')
+    [string]$Bin = (Join-Path $PSScriptRoot '..\src\VTree.Controls\bin\Debug\net10.0')
 )
 
-$shadowDir = Join-Path ([IO.Path]::GetTempPath()) ("PwrZTree.Demo-" + [guid]::NewGuid().ToString('N'))
+$shadowDir = Join-Path ([IO.Path]::GetTempPath()) ("VTree.Demo-" + [guid]::NewGuid().ToString('N'))
 New-Item -ItemType Directory $shadowDir | Out-Null
-Copy-Item (Join-Path $Bin 'ShojiTty.Terminal.dll'), (Join-Path $Bin 'ShojiTty.Controls.dll'), (Join-Path $Bin 'PwrZTree.Controls.dll') $shadowDir
+Copy-Item (Join-Path $Bin 'ShojiTty.Terminal.dll'), (Join-Path $Bin 'ShojiTty.Controls.dll'), (Join-Path $Bin 'VTree.Controls.dll') $shadowDir
 $terminalDll = Join-Path $shadowDir 'ShojiTty.Terminal.dll'
 $widgetsDll = Join-Path $shadowDir 'ShojiTty.Controls.dll'
-$controlsDll = Join-Path $shadowDir 'PwrZTree.Controls.dll'
+$controlsDll = Join-Path $shadowDir 'VTree.Controls.dll'
 Add-Type -Path $terminalDll, $widgetsDll, $controlsDll
 
 $references = $terminalDll, $widgetsDll, $controlsDll, 'System.Runtime', 'System.Linq', 'System.Collections', 'System.Threading', 'System.Console'
@@ -36,7 +36,7 @@ using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
 using ShojiTty.Terminal;
-using PwrZTree.Controls;
+using VTree.Controls;
 using ShojiTty.Controls;
 
 public sealed class DemoDirectorySource : ITreeSource

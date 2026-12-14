@@ -1,0 +1,22 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!--
+    VTree's own controls, on the ShojiTty framework: ZTreeWin's tree and
+    item list, statistics panel, command menu, prompts, history and browse
+    windows, and the viewer. No PowerShell dependency (the module gives
+    them their sources). See CLAUDE.md, "VTree's controls".
+  -->
+  <PropertyGroup>
+    <TargetFrameworks>net8.0;net10.0</TargetFrameworks>
+    <RootNamespace>VTree.Controls</RootNamespace>
+    <GenerateDocumentationFile>true</GenerateDocumentationFile>
+    <IsPackable>false</IsPackable>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <PackageReference Include="ShojiTty.Controls" Version="$(ShojiTtyVersion)" />
+    <PackageReference Include="ShojiTty.Terminal" Version="$(ShojiTtyVersion)" />
+    <InternalsVisibleTo Include="VTree.Controls.Tests" />
+  </ItemGroup>
+
+</Project>

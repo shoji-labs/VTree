@@ -28,7 +28,7 @@ Rows that do not apply are omitted. Pure navigation keys (cursor movement, scrol
 
 **IDs:** `DN-` Directory/Normal, `DC-` Directory/Ctrl, `DA-` Directory/Alt, `FN-` File/Normal, `FC-` File/Ctrl, `FA-` File/Alt, `IL-` input line, `NAV-` navigation tables.
 
-**Menu vs hidden:** ZTW shows most commands in a 2-line menu at the bottom of the screen; a minority are "hidden" (work but are not shown). PwrZTree keeps the same split so the menu stays readable. The hot key is the capitalised letter in the menu label (e.g. `sHortcut` → **H**, `eXecute` → **X**, `nuMber` → **M**).
+**Menu vs hidden:** ZTW shows most commands in a 2-line menu at the bottom of the screen; a minority are "hidden" (work but are not shown). VTree keeps the same split so the menu stays readable. The hot key is the capitalised letter in the menu label (e.g. `sHortcut` → **H**, `eXecute` → **X**, `nuMber` → **M**).
 
 ### 0.2 Windows and modes (glossary)
 
@@ -42,14 +42,14 @@ Rows that do not apply are omitted. Pure navigation keys (cursor movement, scrol
 | **Tags-Only mode** | Any file window restricted to tagged items only. |
 | **Split screen** (F8) | Two independent panels side by side; many defaults (destination, compare target) come from the opposite panel. |
 | **Matching** | An item passes the current *filespec* filter (see the Filespec spec). Almost every bulk command acts only on matching items. |
-| **Logged** | The item/container has been read from the provider into PwrZTree's in-memory model (§8). Unlogged things are invisible to bulk commands. |
+| **Logged** | The item/container has been read from the provider into VTree's in-memory model (§8). Unlogged things are invisible to bulk commands. |
 | **Tagged** | Persistent selection flag on an item (§10). |
 | **Current item** | The item under the highlight bar. |
 | **Current container** | Directory Window: highlighted container. Branch/Showall/Global: the container that *holds the current item* (for eXecute, `.`) or the container that was current when the window was entered (for archive/batch defaults) — each command says which. |
 
 ### 0.3 Provider capability model
 
-PwrZTree runs on any PSDrive. Each command declares the provider capabilities it needs. At startup and whenever the current drive changes, PwrZTree computes a capability set for the drive's provider; commands whose needs are not met are **greyed in the menu** and, if their key is pressed, show a one-line status message "Not supported on <Provider>" (no prompt, no side effects).
+VTree runs on any PSDrive. Each command declares the provider capabilities it needs. At startup and whenever the current drive changes, VTree computes a capability set for the drive's provider; commands whose needs are not met are **greyed in the menu** and, if their key is pressed, show a one-line status message "Not supported on <Provider>" (no prompt, no side effects).
 
 | Cap | Meaning | Detected by |
 |---|---|---|
@@ -106,27 +106,27 @@ These keys apply at **every** prompt opened by a command. Individual command blo
 |---|---|
 | Enter | Accept the input line / take the default marked with the "↵" glyph / finish the command. |
 | Esc | Abandon the command. No changes are made by a command that has not yet started executing. (Mid-run behaviour of bulk commands: §1.4.) |
-| F1 | Context help for the prompt that is open. PwrZTree: show `Get-Help`-style help for the command (our own text). |
+| F1 | Context help for the prompt that is open. VTree: show `Get-Help`-style help for the command (our own text). |
 
-### IL-00 · Prompt engine: the input line *is* a pwsh prompt (PwrZTree design rule)
+### IL-00 · Prompt engine: the input line *is* a pwsh prompt (VTree design rule)
 
 Every input line that takes a **command, path, name, mask or filespec** (eXecute, Alt-Batch, Ctrl-Batch line mask, Copy/Move "as:" and "to:", Graft/Mirror destination, Make, Rename, Filespec, Treespec, Log drive/path, Edit/View name, Compare target) behaves like the PowerShell prompt:
 
-- **Implementation (preferred):** host PSReadLine's `[Microsoft.PowerShell.PSConsoleReadLine]::ReadLine()` positioned on the prompt row of the TUI. PwrZTree installs its own key handlers (`Set-PSReadLineKeyHandler`) for the duration of the prompt only and restores the user's bindings afterwards, so the user's edit mode (Windows/Emacs/Vi), colours, predictions and custom bindings otherwise apply unchanged. Fallback when PSReadLine is not loaded/available: a built-in line editor implementing IL-05 plus completion via `TabExpansion2`. TODO(verify): PSReadLine renders from the current cursor and assumes it may scroll; confirm it can be confined to one row (or a small pop-up region) without corrupting the TUI, and that calling `ReadLine` while PwrZTree runs inside a pipeline of the caller is safe (not re-entrant with the outer prompt).
+- **Implementation (preferred):** host PSReadLine's `[Microsoft.PowerShell.PSConsoleReadLine]::ReadLine()` positioned on the prompt row of the TUI. VTree installs its own key handlers (`Set-PSReadLineKeyHandler`) for the duration of the prompt only and restores the user's bindings afterwards, so the user's edit mode (Windows/Emacs/Vi), colours, predictions and custom bindings otherwise apply unchanged. Fallback when PSReadLine is not loaded/available: a built-in line editor implementing IL-05 plus completion via `TabExpansion2`. TODO(verify): PSReadLine renders from the current cursor and assumes it may scroll; confirm it can be confined to one row (or a small pop-up region) without corrupting the TUI, and that calling `ReadLine` while VTree runs inside a pipeline of the caller is safe (not re-entrant with the outer prompt).
 - **Completion:** Tab / Shift-Tab / Ctrl-Space are PowerShell completion (`TabExpansion2` / `CommandCompletion.CompleteInput`): commands, parameters, provider paths on any PSDrive, variables, registered argument completers. On path prompts the completion is relative to the current container, which needs no extra step because `$PWD` is always the UI's location (CLAUDE.md rule 4).
 - **History:** PowerShell's own history — PSReadLine's history (and its `HistorySavePath` file) plus `Get-History` of the caller's runspace. Commands run from eXecute/Alt-Batch are added to both (they are real pipelines run with `-AddToHistory` semantics in the caller's runspace). See IL-02 for non-command prompts.
 - **Execution context:** commands run in the **caller's runspace** (same variables, modules, `$PWD`), with current/tagged items bound as variables (§15.6).
 
 What happens to ZTW's own prompt keys under this rule:
 
-| ZTW behaviour | PwrZTree | Notes |
+| ZTW behaviour | VTree | Notes |
 |---|---|---|
-| Up/Down history pick list, F3 = last entry | **Replaced** by PSReadLine history (Up/Down, F8/Shift-F8 search, Ctrl-R). F3 additionally bound to "recall previous entry" during PwrZTree prompts. | per-prompt lists: see IL-02 |
+| Up/Down history pick list, F3 = last entry | **Replaced** by PSReadLine history (Up/Down, F8/Shift-F8 search, Ctrl-R). F3 additionally bound to "recall previous entry" during VTree prompts. | per-prompt lists: see IL-02 |
 | Tab cycles destination candidates (IL-04) | **Replaced** by PowerShell completion. ZTW's candidate list is *kept* by contributing it as completion results: Tab on an empty or untouched-default line offers the candidate sequence first (current container, Desktop, previous target, opposite panel, item's container). | TODO(verify) UX: alternatively bind candidates to Ctrl-T |
 | Tab / Ctrl-Tab case cycling on name prompts (IL-03) | **Moved** to Alt-C (whole name / base) and Alt-Shift-C (extension); Tab is completion. | TODO(verify) Alt-C does not collide with the user's Vi/Emacs bindings; make configurable |
-| F2 Browse window | **Kept** (PwrZTree overrides PSReadLine's default F2 `SwitchPredictionView` while a PwrZTree prompt is open). | |
+| F2 Browse window | **Kept** (VTree overrides PSReadLine's default F2 `SwitchPredictionView` while a VTree prompt is open). | |
 | F11 bookmarks, `.` and `..` shortcuts | **Kept**. `.`/`..` are only special when they are the entire line; otherwise they are ordinary path text, which PowerShell resolves the same way. | |
-| Alt-. inserts `*.*` | **Replaced**: PSReadLine binds Alt-. to YankLastArg in Emacs mode; PwrZTree binds Alt-* to insert `*` instead. TODO(verify) | |
+| Alt-. inserts `*.*` | **Replaced**: PSReadLine binds Alt-. to YankLastArg in Emacs mode; VTree binds Alt-* to insert `*` instead. TODO(verify) | |
 | F4/F5/F6/F12 prompt toggles (Recycle, attributes, reset...) | **Kept**: bound as temporary key handlers that update the prompt's option state and redraw the option line, without touching the buffer. | |
 | Highlighted default replaced by first keystroke | **Kept**: default inserted into the buffer selected (PSReadLine selection), so typing replaces it. | |
 
@@ -138,14 +138,14 @@ What happens to ZTW's own prompt keys under this rule:
 | F3 | Recall the most recent entry for this prompt onto the line. |
 | F8 / Ctrl-R | PSReadLine prefix / incremental history search (user bindings apply). |
 
-ZTW keeps a separate history list per prompt type (filespecs, destinations, commands, ...). **PwrZTree decision (product owner): one history, PowerShell's; invent nothing new.** Every prompt (commands, paths, names, filespecs, masks) reads and writes the real pwsh history, shared with the user's shell in both directions: what the user typed at the pwsh prompt is recallable in any PwrZTree prompt and vice versa. There are no per-prompt lists and no PwrZTree history store.
-- **Operations as commands:** every operation PwrZTree performs (Copy, Move, Rename, Delete, New date ...) may optionally be appended to the pwsh history as the equivalent cmdlet line (e.g. `Copy-Item -LiteralPath 'C:\a\x.txt' -Destination 'D:\b'`), so the user can repeat or script it later. Setting `RecordOperationsInHistory` (default off — TODO(verify) default).
+ZTW keeps a separate history list per prompt type (filespecs, destinations, commands, ...). **VTree decision (product owner): one history, PowerShell's; invent nothing new.** Every prompt (commands, paths, names, filespecs, masks) reads and writes the real pwsh history, shared with the user's shell in both directions: what the user typed at the pwsh prompt is recallable in any VTree prompt and vice versa. There are no per-prompt lists and no VTree history store.
+- **Operations as commands:** every operation VTree performs (Copy, Move, Rename, Delete, New date ...) may optionally be appended to the pwsh history as the equivalent cmdlet line (e.g. `Copy-Item -LiteralPath 'C:\a\x.txt' -Destination 'D:\b'`), so the user can repeat or script it later. Setting `RecordOperationsInHistory` (default off — TODO(verify) default).
 
 ### IL-03 · Name input lines (rename, make, copy "as:")
 
-(ZTW binds this to Tab; PwrZTree moves it to Alt-C / Alt-Shift-C per IL-00 — Tab is PowerShell completion.) The key cycles the *case* of the name part through four states: ALL UPPER → all lower → Word Caps (capital after space or punctuation) → unchanged. `Ctrl-Tab` does the same for the extension part only. A setting decides whether plain Tab affects the whole name or just the base name. In the tagged-rename variant the fourth state instead restores the highlighted item's own name. TODO(verify) exact order of the cycle after the first press.
+(ZTW binds this to Tab; VTree moves it to Alt-C / Alt-Shift-C per IL-00 — Tab is PowerShell completion.) The key cycles the *case* of the name part through four states: ALL UPPER → all lower → Word Caps (capital after space or punctuation) → unchanged. `Ctrl-Tab` does the same for the extension part only. A setting decides whether plain Tab affects the whole name or just the base name. In the tagged-rename variant the fourth state instead restores the highlighted item's own name. TODO(verify) exact order of the cycle after the first press.
 
-On case-sensitive providers a case-only rename is a real rename; on case-insensitive ones PwrZTree must do it in two steps (rename to temp, rename to final) if the provider rejects a case-only `Rename-Item` (TODO(verify) for pwsh 7 on Windows FileSystem — it currently works directly).
+On case-sensitive providers a case-only rename is a real rename; on case-insensitive ones VTree must do it in two steps (rename to temp, rename to final) if the provider rejects a case-only `Rename-Item` (TODO(verify) for pwsh 7 on Windows FileSystem — it currently works directly).
 
 ### IL-04 · Destination input lines (copy/move "to:", graft, mirror, shortcut)
 
@@ -153,7 +153,7 @@ On case-sensitive providers a case-only rename is a real rename; on case-insensi
 - Not split: blank if no earlier destination this session; otherwise the previous destination. For the sHortcut commands the default is the user's Desktop (FileSystem only; on other providers there is no Desktop default).
 - Split: always the container shown in the opposite panel.
 
-**Candidate cycle.** In ZTW, Tab cycles forward through candidate paths, skipping any already offered (except the first press). In PwrZTree these candidates are offered as the first completion results when Tab is pressed on an empty/untouched line (IL-00); once the user has typed path text, Tab is ordinary provider-path completion. Candidate order:
+**Candidate cycle.** In ZTW, Tab cycles forward through candidate paths, skipping any already offered (except the first press). In VTree these candidates are offered as the first completion results when Tab is pressed on an empty/untouched line (IL-00); once the user has typed path text, Tab is ordinary provider-path completion. Candidate order:
 1. the current container (the one that was current when the file window was opened);
 2. Desktop (sHortcut only);
 3. previous destination;
@@ -170,11 +170,11 @@ On case-sensitive providers a case-only rename is a real rename; on case-insensi
 | `.` | Typed alone: the current item's container. |
 | `..` | The parent of the current item's container; in Branch/Showall/Global windows the parent of the window's *base* container instead. |
 
-PwrZTree extension: destinations may be any provider path (`HKCU:\Software\X`, `Env:`, `/tmp`), including on a different provider than the source. Cross-provider copy/move is attempted via the provider cmdlets and fails per item into the error log if the providers cannot interoperate.
+VTree extension: destinations may be any provider path (`HKCU:\Software\X`, `Env:`, `/tmp`), including on a different provider than the source. Cross-provider copy/move is attempted via the provider cmdlets and fails per item into the error log if the providers cannot interoperate.
 
 ### IL-05 · Editing the input line
 
-Under IL-00 these are provided by PSReadLine (user's edit mode wins where it differs); the table records ZTW's set so the fallback editor and the Windows-mode defaults match. When an input line opens with a highlighted default, typing a printable character replaces the default; a navigation key or Backspace keeps it for editing. If the "highlight defaults" setting is off, the line opens empty and Enter on an empty line uses the default. Maximum input length 255 characters in ZTW; PwrZTree: no hard limit, but keep 255 as the default for compatibility (TODO(verify) whether to lift).
+Under IL-00 these are provided by PSReadLine (user's edit mode wins where it differs); the table records ZTW's set so the fallback editor and the Windows-mode defaults match. When an input line opens with a highlighted default, typing a printable character replaces the default; a navigation key or Backspace keeps it for editing. If the "highlight defaults" setting is off, the line opens empty and Enter on an empty line uses the default. Maximum input length 255 characters in ZTW; VTree: no hard limit, but keep 255 as the default for compatibility (TODO(verify) whether to lift).
 
 | Key | Action |
 |---|---|
@@ -189,8 +189,8 @@ Under IL-00 these are provided by PSReadLine (user's edit mode wins where it dif
 | Ctrl-Ins (or Ctrl-C when not used by the prompt) | copy selection (or the whole line if nothing selected) to clipboard |
 | Shift-Del (or Ctrl-X likewise) | cut selection / whole line |
 | Shift-Ins (or Ctrl-V likewise) | paste |
-| Alt+numpad digits | insert a character by code (Windows console convention; not portable — PwrZTree: accept whatever `[Console]::ReadKey` delivers) |
-| Alt-. | insert `*.*` (PwrZTree: insert `*`, plus `*.*` on FileSystem for compatibility — TODO(verify) preferred) |
+| Alt+numpad digits | insert a character by code (Windows console convention; not portable — VTree: accept whatever `[Console]::ReadKey` delivers) |
+| Alt-. | insert `*.*` (VTree: insert `*`, plus `*.*` on FileSystem for compatibility — TODO(verify) preferred) |
 
 Clipboard: use `Get-Clipboard`/`Set-Clipboard` (pwsh 7 supports Windows, macOS, and Linux with xclip/wl-clipboard). If unavailable, keep an internal clipboard.
 
@@ -229,19 +229,19 @@ Single item: "Delete <name>? Y/N". **F4** toggles Recycle Bin vs permanent (only
 - *Provider:* `REMOVE`. Registry values → `Remove-ItemProperty`. Cert: offers an extra "also delete private key" toggle (`-DeleteKey`).
 
 #### P-SORT · sort menu (one keypress applies immediately)
-Sort keys: **N**ame (then ext), **E**xt (then name), **D**ate (then time, name, ext), **T**ime (then date, name, ext), **L**ength of name+ext, **A**lpha (ignore leading digits/punctuation), nu**M**ber (digit runs at the same column compared numerically), **S**ize, **U**nsorted (provider order), **V**alue (first digit run, numerically). Modifiers that may be toggled first: **C**harset (OEM/ANSI — PwrZTree: ordinal vs culture-aware comparison), **O**rder asc/desc (also Up/`>` asc, Down/`<` desc), **P**ath first (Branch/Showall/Global), **X** on-exit keep/lose (file-window variant only), **F8** apply same order to other panel, **F12** reset to defaults. Enter forces a re-sort even if nothing changed. In multi-container windows, drive+path is the final tie-breaker. Current order is shown on the menu.
+Sort keys: **N**ame (then ext), **E**xt (then name), **D**ate (then time, name, ext), **T**ime (then date, name, ext), **L**ength of name+ext, **A**lpha (ignore leading digits/punctuation), nu**M**ber (digit runs at the same column compared numerically), **S**ize, **U**nsorted (provider order), **V**alue (first digit run, numerically). Modifiers that may be toggled first: **C**harset (OEM/ANSI — VTree: ordinal vs culture-aware comparison), **O**rder asc/desc (also Up/`>` asc, Down/`<` desc), **P**ath first (Branch/Showall/Global), **X** on-exit keep/lose (file-window variant only), **F8** apply same order to other panel, **F12** reset to defaults. Enter forces a re-sort even if nothing changed. In multi-container windows, drive+path is the final tie-breaker. Current order is shown on the menu.
 - *Provider:* `UI`; Date/Time/Size keys greyed when the provider has no such properties.
 
 #### P-RELEASE · release (unlog) menu
-**A**ll other drives · **B**ranch · **C**urrent container's items only · **D**rive(s) (pick one, Shift to multi-select) · **F**iles in branch (containers stay) · **N**on-current containers · **O**ther branches · **T**his drive · **F4** OS "disconnect network drive" dialog (Windows only; PwrZTree: `Remove-PSDrive` for non-FileSystem or mapped drives). File-window variant resolves "current" as the container of the current item. TODO(verify) exact hot letters.
+**A**ll other drives · **B**ranch · **C**urrent container's items only · **D**rive(s) (pick one, Shift to multi-select) · **F**iles in branch (containers stay) · **N**on-current containers · **O**ther branches · **T**his drive · **F4** OS "disconnect network drive" dialog (Windows only; VTree: `Remove-PSDrive` for non-FileSystem or mapped drives). File-window variant resolves "current" as the container of the current item. TODO(verify) exact hot letters.
 
 #### P-CLIP · copy-to-clipboard menu
 Content choices (one key): directory variant — **B**ase, **E**xt, **N**ame, full **P**ath, path **I**nfo (name+attrs+date); file variant — file**N**ame, **B**ase, **E**xt, full **P**ath only (container), path and **F**ile, **I**nfo, **T**agged items list. Toggles first: `\` or `/` separator, **C**ase keep/upper/lower, **L**ong vs **S**hort (8.3, Windows only) names, **U**NC instead of mapped letter (Windows), file variant adds **D**elimiter (CR/LF, space, comma, semicolon, Tab — the delimiter key itself also selects), **W**ith paths / n**O** paths. **F12** reset. Output via `Set-Clipboard`.
-- PwrZTree extension: "provider-qualified" toggle (`Microsoft.PowerShell.Core\Registry::HKEY_...` vs `HKCU:\...`).
+- VTree extension: "provider-qualified" toggle (`Microsoft.PowerShell.Core\Registry::HKEY_...` vs `HKCU:\...`).
 
 #### P-PRINT · print options
 Options: ASA carriage-control (file contents only), Headers on/off (path, size, attrs, timestamp, page no.), Lines/page (0 = no page breaks), Margin (1 = 8-column left margin), Wrap off/75/80/132, Print to: device, file (append), `CLIP:`, or OS printer dialog; Tab cycles installed printers.
-- PwrZTree: printing is not portable. Default target is a file or the clipboard (`Out-File -Append`, `Set-Clipboard`); `Out-Printer` only when available (Windows PowerShell module / Windows). TODO(verify) whether to keep Print at all in v1.
+- VTree: printing is not portable. Default target is a file or the clipboard (`Out-File -Append`, `Set-Clipboard`); `Out-Printer` only when available (Windows PowerShell module / Windows). TODO(verify) whether to keep Print at all in v1.
 
 #### P-COMPARE · container compare options
 Toggles: **I**dentical (same size and/or date — sub-choice), **U**nique (name absent in target), **N**ewer, **O**lder, **S**ize (smaller/larger/different), **B**inary (contents same/different), **C**ase (names differing only by case count as different). Identical/Unique/Newer/Older/Size combine with OR. Binary combines with AND against Identical/Newer/Older/Size, OR with Unique. Timestamp comparison uses full precision; settings allow ±2 s and ±1 h tolerance. **F12** resets to the configured defaults. Matching items in the *current* side get **tagged**.
@@ -325,15 +325,15 @@ Purpose: change the current container's timestamps.  Flow: P-DATE (Set/Adjust). 
 
 #### DN-13 · O — Oops!  [menu]
 Purpose: open the OS Recycle Bin to restore items, or run a user-supplied "oops" hook instead if one is configured.
-Provider: `WIN`. PwrZTree: if a `$PwrZTree.Hooks.Oops` script block is set, run it; else on Windows open the Recycle Bin shell folder; on Unix open the Trash folder if known; else greyed.
+Provider: `WIN`. VTree: if a `$VTree.Hooks.Oops` script block is set, run it; else on Windows open the Recycle Bin shell folder; on Unix open the Trash folder if known; else greyed.
 After: no automatic refresh (asynchronous window) — user should F3.
 
 #### DN-14 · P — Print  [menu]
 Purpose: print directory information. Menu: **C**atalog (tagged items in visible containers of the drive), **P**athnames (all logged containers), **T**ree (indented tree). Then P-PRINT options; Enter prints.
 
 #### DN-15 · Q — Quit  [menu]
-Purpose: leave PwrZTree. Confirmation Y or Q (setting can disable). Esc/N stays.
-PwrZTree: see §15 for return values and `-PassThru`.
+Purpose: leave VTree. Confirmation Y or Q (setting can disable). Esc/N stays.
+VTree: see §15 for return values and `-PassThru`.
 
 #### DN-16 · R — Rename  [menu]
 Purpose: rename the current container.
@@ -358,20 +358,20 @@ Flow: prompt for file name → open viewer. Provider: `READ`.
 #### DN-21 · X — eXecute  [menu]
 Purpose: open a command-line prompt to run a command.
 Flow (ZTW): 1. A shell window opens with a command input line and command history. Working directory = current container (or the current item's container in Branch/Showall/Global). Batch-parameter tokens expand to info about the current container. 2. Enter runs the command and keeps the shell prompt for another; **Ctrl-Enter** runs it and returns straight to the file manager. 3. Esc returns.
-Flow (PwrZTree):
-1. Focus moves from browse focus to the user's **real pwsh prompt** (their `prompt` function, oh-my-posh, Starship...), not a PwrZTree-specific prompt. How the screen is shared between the UI and command output is an open design question (see CLAUDE.md, "Input: browse focus and prompt focus").
+Flow (VTree):
+1. Focus moves from browse focus to the user's **real pwsh prompt** (their `prompt` function, oh-my-posh, Starship...), not a VTree-specific prompt. How the screen is shared between the UI and command output is an open design question (see CLAUDE.md, "Input: browse focus and prompt focus").
 2. Input is read with PSReadLine (IL-00): pwsh history, completion, predictions, syntax colouring.
-3. **No location change is needed:** `$PWD` is always the UI's current container (CLAUDE.md rule 4, on any provider, e.g. `HKCU:\Software`, `Env:\`), so the command already runs there. PwrZTree binds `$_`/`$PSItem` to the current item; tagged items are the global `$Tagged`.
-4. The line is run in the **caller's runspace** (not a child process), exactly as if typed at the plain prompt, and goes into PowerShell history. Output is formatted with `Out-Default`; errors go to `$Error` *and* the PwrZTree error log.
+3. **No location change is needed:** `$PWD` is always the UI's current container (CLAUDE.md rule 4, on any provider, e.g. `HKCU:\Software`, `Env:\`), so the command already runs there. VTree binds `$_`/`$PSItem` to the current item; tagged items are the global `$Tagged`.
+4. The line is run in the **caller's runspace** (not a child process), exactly as if typed at the plain prompt, and goes into PowerShell history. Output is formatted with `Out-Default`; errors go to `$Error` *and* the VTree error log.
 5. Enter → run and show the prompt again (persistent, as in ZTW); **Ctrl-Enter** → run then return to browse focus immediately after completion (TODO(verify) whether to pause on error output); Esc on an empty line → return to browse focus. If the command changed location (`cd`, `Push-Location`), the UI follows it (rule 4); nothing is popped on return.
 6. Legacy `%`-style batch tokens (Batch Parameters spec) are expanded before parsing only when the line starts with `cmd /c` or setting `ExpandBatchTokens` is on.
-Provider: none (works everywhere). Native executables need a FileSystem working directory; when `$PWD` is not FileSystem (e.g. `HKCU:\`), pwsh itself starts them in the process's current directory, which is pwsh's normal behaviour and not something PwrZTree changes (TODO(verify) what that directory is in practice).
+Provider: none (works everywhere). Native executables need a FileSystem working directory; when `$PWD` is not FileSystem (e.g. `HKCU:\`), pwsh itself starts them in the process's current directory, which is pwsh's normal behaviour and not something VTree changes (TODO(verify) what that directory is in practice).
 Launch mode: synchronous (§11). Alt-X variant: background (`Start-ThreadJob` / new terminal).
 After: on return, refresh logged containers whose provider reports changes; at minimum the current container and the panels' containers are re-read, keeping tags.
 
 #### DN-22 · Y — Assist  [hidden]
 Purpose: plug-in hook. ZTW passes a command string plus the highlighted container name to an external helper chosen by the first letter of the string; only active when enabled at startup.
-PwrZTree: plug-in registry — `Register-PwrZTreeAssist -Letter q -ScriptBlock {...}`; the block receives the rest of the string and the container item. Disabled unless at least one plug-in is registered.
+VTree: plug-in registry — `Register-VTreeAssist -Letter q -ScriptBlock {...}`; the block receives the rest of the string and the container item. Disabled unless at least one plug-in is registered.
 
 #### DN-23 · Function keys and symbols (Directory/Normal)
 
@@ -441,8 +441,8 @@ Like DN-09 but tag inversion covers every matching logged item on the current dr
 Log a drive; if it is already logged just switch to it instead of re-reading. Swappable with L. §8.
 
 #### DC-06 · Ctrl-Q — Quit to new shell  [menu]
-Exit and open a new interactive shell positioned at the current container (for when PwrZTree was started from a shortcut, not a shell).
-PwrZTree: if hosted in an interactive pwsh session, just `Set-Location` the caller and exit (same as Alt-Q). If launched standalone (`pwsh -c Show-PwrZTree`), start a fresh `pwsh -NoExit -WorkingDirectory <path>` in the same terminal. For non-FileSystem locations the new shell does `Set-Location <provider path>`.
+Exit and open a new interactive shell positioned at the current container (for when VTree was started from a shortcut, not a shell).
+VTree: if hosted in an interactive pwsh session, just `Set-Location` the caller and exit (same as Alt-Q). If launched standalone (`pwsh -c Show-VTree`), start a fresh `pwsh -NoExit -WorkingDirectory <path>` in the same terminal. For non-FileSystem locations the new shell does `Set-Location <provider path>`.
 
 #### DC-07 · Ctrl-S — Showall, tags only  [menu]
 Showall in Tags-Only mode. `DRIVE`+`TAG`.
@@ -460,7 +460,7 @@ Flow: prompt prefilled with current label → Enter applies; Esc cancels.
 
 #### DC-11 · Ctrl-Z — Zlist  [menu]
 Run a script of log/release/tag/untag actions from a list file (default name `ZLIST.ZLS`; prompt allows another file).
-PwrZTree: the list file is a `.ps1` executed against the session API object (`$zt.Log('HKCU:\Software')`, `$zt.Tag('*.tmp')`, `$zt.Release(...)`). Legacy `.zls` import is out of scope (TODO(verify)).
+VTree: the list file is a `.ps1` executed against the session API object (`$zt.Log('HKCU:\Software')`, `$zt.Tag('*.tmp')`, `$zt.Release(...)`). Legacy `.zls` import is out of scope (TODO(verify)).
 
 #### DC-12 · Ctrl-F7 / Ctrl-F8 / Ctrl-F9 — Tag / Untag / Invert branch  [menu]
 Tag, untag, or invert tags of all matching logged items in the current branch. `BRANCH`.
@@ -521,8 +521,8 @@ After: subtree reattached under the new parent in the in-memory tree (keeps logg
 Toggle the Hidden attribute of the current container. Provider: `FS`+`WIN`; on Unix: greyed (hidden = dot prefix → use Rename). TODO(verify) whether to offer the rename on Unix.
 
 #### DA-07 · Alt-I — Info  [menu]
-Show a detail panel for the container: all timestamps, attributes (extended letters: r a s h, c compressed, e encrypted, i not-indexed, j junction/reparse, n normal, o offline, p sparse, t temporary), short (8.3) name, name length, owner. Navigation keys move the highlight and update the panel live; **N** toggles a network-specific owner lookup (Novell — dropped in PwrZTree).
-PwrZTree: panel shows `Get-Item | Select-Object *` filtered to interesting properties per provider; owner via `Get-Acl` (FS/Registry, Windows) or `UnixFileMode`+`User`/`Group` (Unix). Esc closes.
+Show a detail panel for the container: all timestamps, attributes (extended letters: r a s h, c compressed, e encrypted, i not-indexed, j junction/reparse, n normal, o offline, p sparse, t temporary), short (8.3) name, name length, owner. Navigation keys move the highlight and update the panel live; **N** toggles a network-specific owner lookup (Novell — dropped in VTree).
+VTree: panel shows `Get-Item | Select-Object *` filtered to interesting properties per provider; owner via `Get-Acl` (FS/Registry, Windows) or `UnixFileMode`+`User`/`Group` (Unix). Esc closes.
 
 #### DA-08 · Alt-K — KByte totals  [menu]
 Show a number to the right of each logged tree node. One-key commands: **S**ize (sum of sizes), **C**ount (number of items), **N**one (off). Toggles before choosing: **A**ll items vs **T**agged only; **B**ranch totals vs **D**irectory-only. Bracketing convention: directory-only values in `( )`, branch values in `[ ]`; suffix `k` = size of all, `t` = size of tagged, `#` = count of all, `♦` = count of tagged; a partially logged branch shows a leading `{`; empty containers show no brackets. Size unit kB, configurable as 1024 or 1000.
@@ -549,11 +549,11 @@ Flow:
 2. Options: **F2** force-delete Read-only/System/Hidden (when such items are displayed); **F4** Recycle Bin on/off (Windows local fixed disks; default from settings); **F3** (recycling only) recycle the branch as one object; **F5** (not single-object) keep the current container's own items; **F6** (not single-object) delete empty containers only, no items.
 3. Confirmation by typing a configured word: `prune`, `y`, or the container's name (case-insensitive).
 Esc: cancels with nothing deleted. After: subtree removed; stats updated; error log on failures.
-Provider: `REMOVE`+`TREE` (`Remove-Item -Recurse` per sub-container — PwrZTree should delete bottom-up per logged item so that unlogged content is never removed implicitly). ShouldProcess impact High.
+Provider: `REMOVE`+`TREE` (`Remove-Item -Recurse` per sub-container — VTree should delete bottom-up per logged item so that unlogged content is never removed implicitly). ShouldProcess impact High.
 
 #### DA-12 · Alt-Q — Quit to current directory  [menu]
 Exit and leave the calling shell positioned at the current container (ZTW needs a wrapper batch file for this).
-PwrZTree: native — `Show-PwrZTree` runs in the caller's runspace, so it simply `Set-Location`s to the current container (any provider) before returning.
+VTree: native — `Show-VTree` runs in the caller's runspace, so it simply `Set-Location`s to the current container (any provider) before returning.
 
 #### DA-13 · Alt-R — Release  [menu]
 Unlog from memory. P-RELEASE. After: released items lose their tags (they no longer exist in the model); tree nodes collapse; stats update.
@@ -572,21 +572,21 @@ As DN-20 using the alternate viewer setting.
 
 #### DA-18 · Alt-W — Wash  [menu]
 Overwrite a disk's free space to defeat undelete. **F2** chooses pattern: zeros / random / multi-pass government-style sanitise. Esc interrupts; **F3** "keep temp files" lets a later run in the same session continue. Caveat: some recycle-bin tools may capture the temp files.
-PwrZTree: `FS` only. Implementation by writing filler files via `Set-Content`/streams in a temp folder, or delegating to `cipher /w` on Windows. TODO(verify) whether to include in v1 (low value on SSDs).
+VTree: `FS` only. Implementation by writing filler files via `Set-Content`/streams in a temp folder, or delegating to `cipher /w` on Windows. TODO(verify) whether to include in v1 (low value on SSDs).
 
 #### DA-19 · Alt-X — Alt-eXecute  [menu]
 As DN-21 but always launched asynchronously as a separate task (§11).
 
 #### DA-20 · Alt-Z — ZLog save/load  [hidden]
 Save or restore the whole logged state. Commands: **L**oad (replace all logged data from file), **M**erge (load file; drives not in the file keep their current data), save and **Q**uit, save and **R**esume. Each prompts for a file name; holding Alt with the sub-command skips the prompt and uses the default file. Alt-Z at the sub-menu = save-and-quit (so Alt-Z, Alt-Z quits quickly). The default file, if found next to the settings at startup, is loaded automatically and then deleted. Overwriting a non-default existing file asks for confirmation. A startup switch can force a specific file (or suppress autoload by naming a non-existent file); when autoload happens, startup macros are ignored.
-PwrZTree: state = `Export-Clixml` of the model (drives, logged containers, tags, filespec, panel state). TODO(verify) whether to snapshot item properties or just paths + re-log on load.
+VTree: state = `Export-Clixml` of the model (drives, logged containers, tags, filespec, panel state). TODO(verify) whether to snapshot item properties or just paths + re-log on load.
 
 #### DA-21 · Alt-F1 — About  [hidden]
 Version information. (Website / build date sub-keys not needed.)
 
 #### DA-22 · Alt-F2 — Format  [menu]
 Confirm, then open the OS format dialog for the current disk, or run a user hook instead; refuses for drives it deems unsafe.
-PwrZTree: `FS`+`WIN` only, behind a typed confirmation; recommend omit from v1 — TODO(verify).
+VTree: `FS`+`WIN` only, behind a typed confirmation; recommend omit from v1 — TODO(verify).
 
 #### DA-23 · Alt-F3 — Relog  [menu]
 Like F3 but **re-reads** the current container's items from scratch, so their tags are lost; tags in sub-containers are kept; new sub-containers appear unlogged; restores hidden branches.
@@ -596,7 +596,7 @@ Toggle between the colour-rule scheme (reloaded from its file each time) and mon
 
 #### DA-25 · Alt-F7 / Alt-F8 / Alt-F9 — Zoom / width / height  [menu]
 ZTW maximises the console and cycles column/row counts.
-PwrZTree: terminal size is owned by the terminal; these become no-ops or resize hints (`ESC[8;r;ct`, honoured by some terminals). TODO(verify) keep or drop.
+VTree: terminal size is owned by the terminal; these become no-ops or resize hints (`ESC[8;r;ct`, honoured by some terminals). TODO(verify) keep or drop.
 
 #### DA-26 · Alt-F10 — Configuration  [menu]
 Open settings editor (Configuration spec).
@@ -636,15 +636,15 @@ Open the current item in the configured editor (DN-05 rules). Registry/Env/Varia
 As DN-06, plus **Tab** cycles five suggestions built from the current item: exact `name.ext`, `name.*`, `*.ext`, `=s<size>`, `=d<date>` (date in the configured format). Under IL-00 these suggestions are presented as the first completion results on an untouched line. **F4** pulls the current filespec.
 
 #### FN-06 · H — sHortcut  [menu]
-Create a shortcut to the current item. Name default = item name with `.lnk` (or `.pif`) replacing the extension; the extension is added automatically; Alt-. (PwrZTree: Alt-*) helps keep the original extension. Then destination prompt with Desktop in the candidates. Provider: as DN-08.
+Create a shortcut to the current item. Name default = item name with `.lnk` (or `.pif`) replacing the extension; the extension is added automatically; Alt-. (VTree: Alt-*) helps keep the original extension. Then destination prompt with Desktop in the candidates. Provider: as DN-08.
 
 #### FN-07 · I — Invert  [menu]
 Menu: **T** or **I** = flip tag of the current item; **F** = invert the filespec.
 
 #### FN-08 · J — JFC compare  [menu]
 Compare two files with the configured external diff tool (default a bundled text compare).
-Flow: prompt for the other file. Default: not split → `*.BAK`-style backup name; split → same name on the opposite side if it exists, else blank. Candidates (Tab in ZTW; first completion results in PwrZTree): opposite panel's current item → backup pattern (split) → same name → the single other tagged item on this side → original default; reverse order puts the tagged item first.
-Provider: `READ` on both. PwrZTree default diff: `Compare-Object (Get-Content a) (Get-Content b)` rendered in the viewer; external tool configurable (`code --diff`, `git diff --no-index`).
+Flow: prompt for the other file. Default: not split → `*.BAK`-style backup name; split → same name on the opposite side if it exists, else blank. Candidates (Tab in ZTW; first completion results in VTree): opposite panel's current item → backup pattern (split) → same name → the single other tagged item on this side → original default; reverse order puts the tagged item first.
+Provider: `READ` on both. VTree default diff: `Compare-Object (Get-Content a) (Get-Content b)` rendered in the viewer; external tool configurable (`code --diff`, `git diff --no-index`).
 
 #### FN-09 · L — Log  [menu]
 As DN-10.
@@ -657,15 +657,15 @@ P-DATE for the current item (Set/Adjust).
 
 #### FN-12 · O — Open  [menu]
 Open the current item, choosing the first rule that applies:
-1. a user handler for the item's extension (ZTW: `ext.BAT`; PwrZTree: `$PwrZTree.OpenHandlers['.ext']` script block);
+1. a user handler for the item's extension (ZTW: `ext.BAT`; VTree: `$VTree.OpenHandlers['.ext']` script block);
 2. a Zlist file → run Ctrl-Z with it;
 3. an application-menu file → open it as the F9 menu;
 4. a saved-state file → ZLog Load;
-5. a database file → bundled viewer (dropped in PwrZTree);
+5. a database file → bundled viewer (dropped in VTree);
 6. an executable → run it;
 7. an OS file association → launch associated app.
 Launch mode: mostly asynchronous; console programs run by extension handlers are synchronous (§11).
-PwrZTree: FS → `Invoke-Item` (Windows: shell association; macOS `open`; Linux `xdg-open`), executables/scripts via `&`. Non-FS: Open = drill in (containers) or View (leaves); Registry value → Edit. TODO(verify).
+VTree: FS → `Invoke-Item` (Windows: shell association; macOS `open`; Linux `xdg-open`), executables/scripts via `&`. Non-FS: Open = drill in (containers) or View (leaves); Registry value → Edit. TODO(verify).
 
 #### FN-13 · P — Print  [menu]
 Print the current item's content. P-PRINT incl. ASA option. Provider: `READ`.
@@ -698,7 +698,7 @@ As DN-22 but passes the current item.
 | FN-21a | F1 | Help | menu | |
 | FN-21b | F3 | Refresh | hidden | Re-read the items of the window's container(s), keep tags; does not add/remove sub-containers; restores items hidden with Shift-Numpad-minus. |
 | FN-21c | F4 | Menu cycle | hidden | As DN-23d. |
-| FN-21d | F5 | Archive | menu | Add the current item to an archive. Sub-keys: **A**/Shift-A cycle archiver (from the archiver definitions); **P** cycles path mode relative/current/full/none, or **R C F N** select directly; **B** background, **D** display output, **E** encrypt. In Branch/Showall/Global the default archive folder is the container current before entering. The final archiver command line is shown for editing before it runs. PwrZTree: `FS` only; built-in archiver = `Compress-Archive` (zip); others configurable as command templates. |
+| FN-21d | F5 | Archive | menu | Add the current item to an archive. Sub-keys: **A**/Shift-A cycle archiver (from the archiver definitions); **P** cycles path mode relative/current/full/none, or **R C F N** select directly; **B** background, **D** display output, **E** encrypt. In Branch/Showall/Global the default archive folder is the container current before entering. The final archiver command line is shown for editing before it runs. VTree: `FS` only; built-in archiver = `Compress-Archive` (zip); others configurable as command templates. |
 | FN-21e | F7 | Autoview | menu | As DN-23g. |
 | FN-21f | F8 | Split | menu | |
 | FN-21g | Shift-F8 | Split options | hidden | As DN-23i. |
@@ -741,9 +741,9 @@ P-ATTR applied to every tagged item. Provider: `FS`. After: attributes refreshed
 
 #### FC-02 · Ctrl-B — Batch file  [menu]
 Write a text file containing one generated line per tagged item — either a script to run later or a plain data list.
-Flow: 1. File name prompt; may include a path; in Branch/Showall/Global the default folder is the container that was current before entering. 2. Line-mask prompt: literal text mixed with per-item parameters (Batch Parameters spec). **F4** cycles output encoding OEM / ANSI / Unicode (PwrZTree: UTF-8 / UTF-8-BOM / UTF-16LE / system ANSI).
+Flow: 1. File name prompt; may include a path; in Branch/Showall/Global the default folder is the container that was current before entering. 2. Line-mask prompt: literal text mixed with per-item parameters (Batch Parameters spec). **F4** cycles output encoding OEM / ANSI / Unicode (VTree: UTF-8 / UTF-8-BOM / UTF-16LE / system ANSI).
 Esc: cancel at either prompt. After: file written (appended or overwritten? TODO(verify)); tags unchanged.
-PwrZTree: default output is a `.ps1`; the mask is an expandable string where `$_` is the item (e.g. `Copy-Item -LiteralPath '$($_.PSPath)' -Destination X:\bak`). Classic `%`-tokens supported when the extension is `.bat`/`.cmd`/`.txt`.
+VTree: default output is a `.ps1`; the mask is an expandable string where `$_` is the item (e.g. `Copy-Item -LiteralPath '$($_.PSPath)' -Destination X:\bak`). Classic `%`-tokens supported when the extension is `.bat`/`.cmd`/`.txt`.
 
 #### FC-03 · Ctrl-C — Copy (tagged)  [menu]
 P-COPY tagged variant, all into **one** destination container. After: copies untagged in the destination; source tags remain (TODO(verify)). Errors → error log.
@@ -792,7 +792,7 @@ Search the content of every tagged item; **untag** every item that does not cont
 Flow: 1. Search string prompt. `*` inside the string matches any run of characters within one line; a leading/trailing `*` is literal, and a leading `*` makes all `*` literal. **F2** case-sensitive on/off; **F4** text / hex (space-separated byte pairs) / Unicode (UTF-16); **F5** only search the table of contents of zip archives. 2. Run. 3. On a read error: **C**ancel the search, **R**etry, **T**ag / **U**ntag this item and continue, **K**eep / **L**ose = skip all further errors of this type keeping/dropping their tags (up to five error types remembered).
 Limitation: matches never span line breaks.
 Esc: interrupts; already-searched items keep their result (TODO(verify)).
-Provider: `READ`. PwrZTree: text search via `Select-String -SimpleMatch` (with the `*` rule translated to a regex), hex via byte stream; on non-content providers search the item's string representation/`Value` (Env, Variable, Registry value data). Unicode mode = `-Encoding Unicode`.
+Provider: `READ`. VTree: text search via `Select-String -SimpleMatch` (with the `*` rule translated to a regex), hex via byte stream; on non-content providers search the item's string representation/`Value` (Env, Variable, Registry value data). Unicode mode = `-Encoding Unicode`.
 
 #### FC-18 · Ctrl-T — Tag all  [menu]
 Tag every item in this window's list.
@@ -813,11 +813,11 @@ As DC-11.
 
 | ID | Key | Name | Menu | Behaviour |
 |---|---|---|---|---|
-| FC-23a | Ctrl-F3 | Auto-refresh | hidden | Toggle a once-per-second refresh of the list. Highlight returns to the top only if the "restore position after refresh" setting is off. PwrZTree: FS uses `FileSystemWatcher`-free polling (portable); other providers poll `Get-ChildItem`. |
+| FC-23a | Ctrl-F3 | Auto-refresh | hidden | Toggle a once-per-second refresh of the list. Highlight returns to the top only if the "restore position after refresh" setting is off. VTree: FS uses `FileSystemWatcher`-free polling (portable); other providers poll `Get-ChildItem`. |
 | FC-23b | Ctrl-F4 / Ctrl-Enter | Tags-Only toggle | menu | If some (not all) items are tagged → switch to (or narrow) Tags-Only view. If in Tags-Only and all or none are tagged → back to the normal list. |
 | FC-23c | Ctrl-F5 | Archive (tagged) | menu | As FN-21d for tagged items; the highlighted item's name is the default archive name, and if it is itself an archive its type selects the archiver. The archive path must remain the last token on the edited command line. |
 | FC-23d | Ctrl-F6 | Merge tags | menu | Split only: copy this panel's tags onto same-named items in the same container on the other side (even if not displayed there). The other panel shows them after it is refreshed (Tab to it). |
-| FC-23e | Ctrl-F7 | Megaview | menu | Toggle a one-line-per-item description column: version info for executables, URL for internet shortcuts, tag data for audio files, `<title>` for HTML, first text for Word docs, else first printable bytes. PwrZTree: pluggable describers per extension/provider (Registry value → data; Env → value; Function → first line of definition). |
+| FC-23e | Ctrl-F7 | Megaview | menu | Toggle a one-line-per-item description column: version info for executables, URL for internet shortcuts, tag data for audio files, `<title>` for HTML, first text for Word docs, else first printable bytes. VTree: pluggable describers per extension/provider (Registry value → data; Env → value; Function → first line of definition). |
 | FC-23f | Ctrl-F8 | Partial untag | menu | After an interrupted tagged operation, untag the items that were processed, leaving the unprocessed ones tagged. Setting: also leave tagged items whose operation failed. |
 | FC-23g | Ctrl-F12 | Record macro | hidden | |
 | FC-23h | Ctrl-\ Ctrl-; | Recent treespec | hidden | |
@@ -837,7 +837,7 @@ As DC-11.
 ## 7. File Windows — Alt layer (manual 2.7)
 
 #### FA-01 · Alt-B — Run for current item  [menu]
-Run a command line for the current item directly (no intermediate batch file); parameters as in Ctrl-B. PwrZTree: a pwsh line run in the caller's runspace with `$_` = current item (IL-00 prompt).
+Run a command line for the current item directly (no intermediate batch file); parameters as in Ctrl-B. VTree: a pwsh line run in the caller's runspace with `$_` = current item (IL-00 prompt).
 
 #### FA-02 · Alt-C — Copy with structure  [menu]
 Copy tagged items into the destination re-creating their relative container structure (destination containers created as needed). P-COPY with the Full/Current/Relative step (in Normal/Branch windows outside a root; Showall/Global/root always Full). Differences from Mirror: only tagged items; no empty containers; no container attributes or container timestamps; replace prompt always available; no sync.
@@ -849,7 +849,7 @@ Edit current item with the alternate editor.
 As DA-04; Shift-Left/Right adjust the extension split.
 
 #### FA-05 · Alt-G — Goto shortcut target  [menu]
-On a shortcut item, jump to its target item or container; if the target item is gone, go to its container; if that is gone too, stay put. PwrZTree: `.lnk` (Windows), symlinks/junctions everywhere (`LinkTarget`), `.url` no. Non-FS: greyed.
+On a shortcut item, jump to its target item or container; if the target item is gone, go to its container; if that is gone too, stay put. VTree: `.lnk` (Windows), symlinks/junctions everywhere (`LinkTarget`), `.url` no. Non-FS: greyed.
 
 #### FA-06 · Alt-H — Hide  [menu]
 Toggle Hidden on the current item (as DA-06).
@@ -899,8 +899,8 @@ As DA-20.
 | FA-20a | Alt-F1 | About | hidden | |
 | FA-20b | Alt-F2 | Format | menu | As DA-22. |
 | FA-20c | Alt-F3 | Relog | menu | Re-read the current container's items; tags lost. |
-| FA-20d | Alt-F4 | Compare | menu | Normal window: same as Directory Compare (DN-03), tagging matches. Branch/Showall/Global: a *compare filter* that reduces the list to: duplicate names; duplicates with identical / newest / oldest dates; unique names; same si**Z**e; same **C**ontents regardless of name/date (Compare Filter spec). PwrZTree: `Group-Object Name`, `Get-FileHash` for contents (FS) / value equality elsewhere. |
-| FA-20e | Alt-F5 / Alt-Shift-F5 | Open archive | menu | Browse an archive as if it were a drive: tree view when the archive has folders, flat file list otherwise; archive path shown at the root/path line. Unknown types open in the viewer. Copy inside the archive acts as Extract. An external archiver may block waiting for a password. PwrZTree: mount zip as a temporary PSDrive via a bundled read-only provider or SHiPS (TODO(verify)), so all browsing commands work through the provider model. |
+| FA-20d | Alt-F4 | Compare | menu | Normal window: same as Directory Compare (DN-03), tagging matches. Branch/Showall/Global: a *compare filter* that reduces the list to: duplicate names; duplicates with identical / newest / oldest dates; unique names; same si**Z**e; same **C**ontents regardless of name/date (Compare Filter spec). VTree: `Group-Object Name`, `Get-FileHash` for contents (FS) / value equality elsewhere. |
+| FA-20e | Alt-F5 / Alt-Shift-F5 | Open archive | menu | Browse an archive as if it were a drive: tree view when the archive has folders, flat file list otherwise; archive path shown at the root/path line. Unknown types open in the viewer. Copy inside the archive acts as Extract. An external archiver may block waiting for a password. VTree: mount zip as a temporary PSDrive via a bundled read-only provider or SHiPS (TODO(verify)), so all browsing commands work through the provider model. |
 | FA-20f | Alt-F6 | Colour toggle | hidden | |
 | FA-20g | Alt-F7/F8/F9 | Zoom / width / height | menu | As DA-25. |
 | FA-20h | Alt-F10 | Config | hidden | |
@@ -914,7 +914,7 @@ As DA-20.
 
 ## 8. Logging model (manual 2.8)
 
-**What logging means.** PwrZTree never lists the provider live on every keystroke. It holds an in-memory model of drives → containers → items. *Logging* reads part of a drive into that model; only logged containers appear in the tree and only logged items take part in file windows, tagging, statistics and bulk commands. *Releasing* (unlogging) drops part of the model; released items lose their tags.
+**What logging means.** VTree never lists the provider live on every keystroke. It holds an in-memory model of drives → containers → items. *Logging* reads part of a drive into that model; only logged containers appear in the tree and only logged items take part in file windows, tagging, statistics and bulk commands. *Releasing* (unlogging) drops part of the model; released items lose their tags.
 
 Logging levels for a container:
 - **unlogged** — known to exist (appears in the tree as a child of a logged parent) but its children/items have not been read;
@@ -930,11 +930,11 @@ Prompt options:
 - **F2** method: *Full* (all containers and items) → *Root only* (first level containers, fastest) → *Tree only* (all containers, no items, low memory).
 - **F3** "all" scope for the `*` key: local / local fixed / all fixed + network / network / all.
 - `*` logs every drive in the chosen scope.
-- **F4** OS dialog to map a network drive (Windows). PwrZTree: prompt for `New-PSDrive` parameters instead (Name, PSProvider, Root, Credential) — works for any provider.
+- **F4** OS dialog to map a network drive (Windows). VTree: prompt for `New-PSDrive` parameters instead (Name, PSProvider, Root, Credential) — works for any provider.
 - **Up** opens a drive list with free space and label/real path (network/SUBST show targets); Enter picks; Insert marks several; a final "all marked" entry logs them all.
 - Errors during logging: **S** skip this container; with several drives **N** next drive, **S** skip all further errors.
 Other logged drives stay in memory; `<`/`>` cycle between them.
-PwrZTree: the prompt accepts any PSDrive name (`HKCU:`, `Env:`, `Cert:`) **or any provider path** (`/var/log`, `HKLM:\SOFTWARE\Microsoft`) — a path logs that container as the root of a "virtual drive". Drive list = `Get-PSDrive` grouped by provider. Root-only/Tree-only map to `Get-ChildItem -Depth 0` / `-Directory`-equivalent (`Where-Object PSIsContainer`). Registry "items" = `Get-ItemProperty` value names; key enumeration of HKLM may hit access-denied → error log, logging continues.
+VTree: the prompt accepts any PSDrive name (`HKCU:`, `Env:`, `Cert:`) **or any provider path** (`/var/log`, `HKLM:\SOFTWARE\Microsoft`) — a path logs that container as the root of a "virtual drive". Drive list = `Get-PSDrive` grouped by provider. Root-only/Tree-only map to `Get-ChildItem -Depth 0` / `-Directory`-equivalent (`Where-Object PSIsContainer`). Registry "items" = `Get-ItemProperty` value names; key enumeration of HKLM may hit access-denied → error log, logging continues.
 
 #### LOG-02 · Ctrl-L — Log without relog
 Same, but a drive already in memory is just switched to. Setting swaps L and Ctrl-L.
@@ -968,7 +968,7 @@ Useful when drives are logged root-only or tree-only. Only logged items can be w
 | **1–9** levels | Log N levels down, release anything deeper. |
 | **T**ree only | Log the branch's container structure; release all its items. |
 | **U**nlogged branches only | Log only containers in the branch not yet logged and whose parent is not collapsed (F5/F6); ignores the exclusion list. |
-| *(PwrZTree)* **S**pecial folders | ZTW also offers the user's special directories (Desktop, Documents…). PwrZTree: `[Environment]::GetFolderPath` list on FS plus `$HOME`, `$PSHOME`, `$PROFILE` folders. TODO(verify) exact ZTW list. |
+| *(VTree)* **S**pecial folders | ZTW also offers the user's special directories (Desktop, Documents…). VTree: `[Environment]::GetFolderPath` list on FS plus `$HOME`, `$PSHOME`, `$PROFILE` folders. TODO(verify) exact ZTW list. |
 
 TODO(verify) hot letters for each option.
 
@@ -976,7 +976,7 @@ TODO(verify) hot letters for each option.
 
 ## 10. Tagging model (manual 2.10)
 
-**Definition.** A tag is a boolean flag stored on an item in the in-memory model (displayed as a ♦ before the name). Tags persist across window changes, filespec changes, drive switches and operations until the user untags, or the item is relogged (Alt-F3, relog) or released. Tags may span many containers and many drives (and in PwrZTree, many providers).
+**Definition.** A tag is a boolean flag stored on an item in the in-memory model (displayed as a ♦ before the name). Tags persist across window changes, filespec changes, drive switches and operations until the user untags, or the item is relogged (Alt-F3, relog) or released. Tags may span many containers and many drives (and in VTree, many providers).
 
 **Matching rule.** All bulk tag commands affect only items matching the current filespec; tags on non-matching items are preserved but those items are hidden and excluded from tagged operations.
 
@@ -1010,16 +1010,16 @@ Entered by Ctrl-B/Ctrl-S/Ctrl-G/Ctrl-Enter in the tree or Ctrl-F4/Ctrl-Enter in 
 ### 10.5 Statistics
 The Statistics panel shows tagged count and size for the current scope; it is drawn in the configured "tag stats" colour whenever any tagged items exist in the current window. Every tag change updates it immediately.
 
-### 10.6 PwrZTree additions
+### 10.6 VTree additions
 - Tags key on provider path (`PSPath`), so identical names on different providers never collide; on case-sensitive providers, `a.txt` and `A.txt` are distinct.
-- Tags survive F3 refresh by path match; when an item is renamed/moved by PwrZTree its tag moves with it.
-- Programmatic: `$zt.Tagged` returns tagged items; `Show-PwrZTree -Tag <paths>` pre-tags; on exit tagged items are written to the pipeline (§15.9).
+- Tags survive F3 refresh by path match; when an item is renamed/moved by VTree its tag moves with it.
+- Programmatic: `$zt.Tagged` returns tagged items; `Show-VTree -Tag <paths>` pre-tags; on exit tagged items are written to the pipeline (§15.9).
 
 ---
 
 ## 11. Launching programs (manual 2.11)
 
-**Two program kinds:** console (text) programs and GUI programs. **Two modes:** *synchronous* — the program runs as a child; PwrZTree waits, and can refresh its model when the child ends (console programs take over the screen; a synchronous GUI program makes PwrZTree look frozen); *asynchronous* — the program is started detached; PwrZTree continues immediately but cannot know when to refresh.
+**Two program kinds:** console (text) programs and GUI programs. **Two modes:** *synchronous* — the program runs as a child; VTree waits, and can refresh its model when the child ends (console programs take over the screen; a synchronous GUI program makes VTree look frozen); *asynchronous* — the program is started detached; VTree continues immediately but cannot know when to refresh.
 
 **Launch routes:** Open / Alt-Open (and extension handlers); eXecute / Alt-eXecute (tree and file windows); F9 application menu entries; configured editor / viewer / compare tools.
 
@@ -1027,11 +1027,11 @@ The Statistics panel shows tagged count and size for the current scope; it is dr
 | | Rule | Exceptions |
 |---|---|---|
 | GUI | asynchronous, own window | synchronous when started from an extension handler, an F9 menu entry or the eXecute prompt |
-| Console | synchronous, in PwrZTree's terminal | asynchronous (own window) when started directly by Open, by Open via an association, or by Alt-Open / Alt-eXecute |
+| Console | synchronous, in VTree's terminal | asynchronous (own window) when started directly by Open, by Open via an association, or by Alt-Open / Alt-eXecute |
 
 Users can force a mode in their command: `start` to detach, `start /wait` to block (with the quirk that the first quoted argument of `start` is the window title).
 
-**PwrZTree mapping:**
+**VTree mapping:**
 - *Synchronous* = run in the caller's runspace (pwsh commands) or `& native.exe` / `Start-Process -Wait -NoNewWindow` (native) after suspending the TUI (leave alternate screen buffer, restore cooked mode); resume and refresh afterwards.
 - *Asynchronous* = `Start-Process` (GUI / new window, where the platform supports it), or `Start-ThreadJob` for pwsh script blocks (output collected; a status indicator shows running jobs; job completion triggers a refresh of affected containers — improvement over ZTW). On Linux/macOS there may be no "new window": async console programs run as background jobs with output captured, viewable from a jobs list (TODO(verify) UX).
 - GUI detection: Windows PE subsystem via `Get-Command` / file header; on Unix treat `xdg-open`/`open` targets as GUI.
@@ -1045,9 +1045,9 @@ Some commands use an unshifted US punctuation key with Ctrl or Alt (`\` `;` `[` 
 
 Affected functions: previous-treespec toggle (Ctrl-\ / Ctrl-;), jump to ordinal (Alt-\ / Alt-;), delete bookmark (Ctrl-[), delete all bookmarks (Ctrl-]), filespec group begin/end markers (Alt-[ / Alt-]).
 
-PwrZTree:
+VTree:
 - Read keys with `[Console]::ReadKey($true)`. Match commands on `ConsoleKeyInfo.Key` + `Modifiers` for letters/function keys, and on `KeyChar` for punctuation; accept both forms.
-- Every binding lives in a key map (`$PwrZTree.KeyMap`) the user can edit; ship layout presets (de, fr, fr-CA, sv/fi) equivalent in purpose to ZTW's table, each command reachable without AltGr.
+- Every binding lives in a key map (`$VTree.KeyMap`) the user can edit; ship layout presets (de, fr, fr-CA, sv/fi) equivalent in purpose to ZTW's table, each command reachable without AltGr.
 - Every Ctrl/Alt command is also reachable via the F4 menu-cycle key (DN-23d), which is the universal fallback for terminals that do not deliver a combo (common on Linux/macOS: Alt arrives as ESC prefix; Ctrl-punctuation often arrives as nothing). TODO(verify) per-terminal matrix (Windows Terminal, conhost, iTerm2, GNOME Terminal, tmux).
 - AltGr on Windows arrives as Ctrl+Alt: never bind a command to Ctrl+Alt+printable.
 
@@ -1064,8 +1064,8 @@ Flow: when such an operation finishes with ≥1 error, a dialog shows the error 
 - **F5** tag every item that failed in the last operation (so the user can retry with the same Ctrl command after fixing the cause);
 - Esc closes.
 
-PwrZTree:
-- Each failure is a real `System.Management.Automation.ErrorRecord` captured from the provider cmdlet (`-ErrorAction Continue -ErrorVariable`), with `TargetObject` = source item, `CategoryInfo.Activity` = PwrZTree operation, plus an operation id. Stored in `$zt.ErrorLog` (session) and also appended to the caller's `$Error` (setting).
+VTree:
+- Each failure is a real `System.Management.Automation.ErrorRecord` captured from the provider cmdlet (`-ErrorAction Continue -ErrorVariable`), with `TargetObject` = source item, `CategoryInfo.Activity` = VTree operation, plus an operation id. Stored in `$zt.ErrorLog` (session) and also appended to the caller's `$Error` (setting).
 - View = formatted table (`Item`, `Operation`, `Category`, `Message`); Enter on a row shows `Format-List * -Force`.
 - Save = `Export-Clixml` (`.clixml`, round-trippable) or text log; default name kept.
 - F5 tags by `TargetObject` path.
@@ -1121,8 +1121,8 @@ PwrZTree:
 ## 15. PowerShell integration notes
 
 ### 15.1 Entry point and runspace
-- `Show-PwrZTree [-Path <provider path[]>] [-Tag <string[]>] [-Filespec <string>] [-PassThru] [-WhatIf] [-Confirm]` runs **in the caller's runspace** (no child process). All provider work uses the caller's session state, so the caller's PSDrives, modules, credentials and `$PWD` are visible; eXecute commands see and modify the caller's variables.
-- A scriptable API object (`$zt` / `Get-PwrZTreeSession`) exposes `Log`, `Release`, `Tag`, `Untag`, `Tagged`, `ErrorLog`, `Current`, used by Zlist scripts, Assist plug-ins and tests.
+- `Show-VTree [-Path <provider path[]>] [-Tag <string[]>] [-Filespec <string>] [-PassThru] [-WhatIf] [-Confirm]` runs **in the caller's runspace** (no child process). All provider work uses the caller's session state, so the caller's PSDrives, modules, credentials and `$PWD` are visible; eXecute commands see and modify the caller's variables.
+- A scriptable API object (`$zt` / `Get-VTreeSession`) exposes `Log`, `Release`, `Tag`, `Untag`, `Tagged`, `ErrorLog`, `Current`, used by Zlist scripts, Assist plug-ins and tests.
 
 ### 15.2 Provider operation mapping (per command family)
 
@@ -1133,7 +1133,7 @@ PwrZTree:
 | Move / Graft | `Move-Item` | `Move-ItemProperty`; keys `Move-Item` | greyed | `Move-Item` between stores | same |
 | Rename | `Rename-Item -NewName` | `Rename-ItemProperty` | `Rename-Item` | greyed | case-only rename is a plain rename |
 | Delete / Prune | `Remove-Item [-Recurse]`; Recycle Bin via `Microsoft.VisualBasic.FileIO.FileSystem` on Windows only (documented exception) | `Remove-ItemProperty` / `Remove-Item` key | `Remove-Item` | `Remove-Item [-DeleteKey]` | Trash: optional, freedesktop spec (TODO(verify)) |
-| Make | `New-Item -ItemType Directory` | `New-Item` (key) ; new value = `New-ItemProperty` (extra command in file window, PwrZTree-only, TODO(verify) key) | `New-Item -Name -Value` | greyed | same |
+| Make | `New-Item -ItemType Directory` | `New-Item` (key) ; new value = `New-ItemProperty` (extra command in file window, VTree-only, TODO(verify) key) | `New-Item -Name -Value` | greyed | same |
 | Attributes | `Set-ItemProperty -Name Attributes` | greyed (show value kind) | greyed | greyed | mode string (`UnixMode`); setting mode: `chmod` or `[IO.File]::SetUnixFileMode` (documented exception) |
 | New date | `Set-ItemProperty -Name LastWriteTime/CreationTime/LastAccessTime` | greyed | greyed | greyed | CreationTime not settable on most Linux FS → removed from F4 cycle |
 | View / Search / Print / JFC | `Get-Content -Raw`/`-AsByteStream`; `Select-String`; `Compare-Object` | value data rendered as text (REG_BINARY as hex) | `Get-Content` (Env/Function/Variable support it) | properties sheet only | same |
@@ -1147,15 +1147,15 @@ PwrZTree:
 Capability probing: on first use of an operation on a provider, failures with `PSNotSupportedException` / `NotSupported` category mark that capability unavailable for that provider for the session, so the menu greys it from then on.
 
 ### 15.3 -WhatIf / -Confirm semantics
-- Every mutating operation is executed via the provider cmdlet with `-WhatIf:$WhatIfPreference -Confirm:$false`; PwrZTree's own prompts (P-COPY, P-DEL, Prune word) **are** the confirmation layer, so cmdlet-level confirmation is suppressed to avoid double prompts.
-- `Show-PwrZTree -WhatIf`: session-wide dry run. Mutating commands run their full prompt chain, then *report* each would-be action (in the error/activity log view, as `What if: Performing the operation "Copy File" on target ...`) instead of executing; the model is not changed. Menu status line shows "WHATIF".
+- Every mutating operation is executed via the provider cmdlet with `-WhatIf:$WhatIfPreference -Confirm:$false`; VTree's own prompts (P-COPY, P-DEL, Prune word) **are** the confirmation layer, so cmdlet-level confirmation is suppressed to avoid double prompts.
+- `Show-VTree -WhatIf`: session-wide dry run. Mutating commands run their full prompt chain, then *report* each would-be action (in the error/activity log view, as `What if: Performing the operation "Copy File" on target ...`) instead of executing; the model is not changed. Menu status line shows "WHATIF".
 - `-Confirm`: forces per-item confirmation in every tagged operation (as if F4 "confirm each" were set), and makes all deletes ask even when the user picked "All".
-- ConfirmImpact used when PwrZTree's API functions are called from scripts: High for Delete/Prune/Wash/Format/one-way Mirror, Medium for Move/Graft/Rename/Attributes/New date, Low for Copy/Make.
+- ConfirmImpact used when VTree's API functions are called from scripts: High for Delete/Prune/Wash/Format/one-way Mirror, Medium for Move/Graft/Rename/Attributes/New date, Low for Copy/Make.
 - `$ErrorActionPreference` in the caller is ignored inside the TUI (errors always go to the error log); API calls honour it.
 
 ### 15.4 Tagging and the pipeline
-- `Show-PwrZTree` accepts pipeline input: `Get-ChildItem *.log -Recurse | Show-PwrZTree` logs the containers of the piped items and pre-tags them; strings are treated as paths.
-- On exit (Q/Alt-Q/Ctrl-Q) the tagged items are written to the output pipeline as their provider objects (`FileInfo`, `DirectoryInfo`, `RegistryKey`, `DictionaryEntry`, `X509Certificate2`, ...) with an added `PwrZTreeTagged` note property — enabling `Show-PwrZTree | Remove-Item -WhatIf`. Registry values are emitted as `[pscustomobject]@{PSPath; Name; Value; Kind}`. `-PassThru:$false` / setting suppresses output. Quitting with Esc-confirm `N` emits nothing. TODO(verify) whether Alt-Q should emit the current item when nothing is tagged.
+- `Show-VTree` accepts pipeline input: `Get-ChildItem *.log -Recurse | Show-VTree` logs the containers of the piped items and pre-tags them; strings are treated as paths.
+- On exit (Q/Alt-Q/Ctrl-Q) the tagged items are written to the output pipeline as their provider objects (`FileInfo`, `DirectoryInfo`, `RegistryKey`, `DictionaryEntry`, `X509Certificate2`, ...) with an added `VTreeTagged` note property — enabling `Show-VTree | Remove-Item -WhatIf`. Registry values are emitted as `[pscustomobject]@{PSPath; Name; Value; Kind}`. `-PassThru:$false` / setting suppresses output. Quitting with Esc-confirm `N` emits nothing. TODO(verify) whether Alt-Q should emit the current item when nothing is tagged.
 
 ### 15.5 Prompts (IL-00 summary)
 PSReadLine-hosted input with PowerShell completion and history in every path/name/command prompt; ZTW's candidate lists exposed as completion results; F2 Browse, F11 bookmarks and option toggles kept as temporary key handlers.
@@ -1166,22 +1166,22 @@ PSReadLine-hosted input with PowerShell completion and history in every path/nam
   - `$Tagged` — array of tagged listed items (also piped in as pipeline input when the line starts with `|`, e.g. `| Rename-Item -NewName { $_.Name.ToLower() }`, TODO(verify) syntax);
   - `$ZtContainer` — current container item; `$ZtOther` — current container of the opposite panel; `$ZtSession` — API object.
 - eXecute = synchronous in the caller's runspace; Alt-eXecute = `Start-ThreadJob` with the same variables passed via `$using:` (or `Start-Process pwsh` with `-EncodedCommand` when the setting "detach to new window" is on).
-- Alt-B = `ForEach-Object` over the current item only; a PwrZTree extension "Ctrl-Alt-B" (TODO(verify) key) runs the line once per tagged item.
+- Alt-B = `ForEach-Object` over the current item only; a VTree extension "Ctrl-Alt-B" (TODO(verify) key) runs the line once per tagged item.
 - Ctrl-B writes a `.ps1` (default) with one expanded line per tagged item.
 - Native commands get FileSystem paths (`$_.FullName`/`ProviderPath`); for non-FS items `$_` is still the provider object.
 - Legacy `%1`-style batch parameters (Batch Parameters spec) remain available behind a setting for `.cmd` output.
 
 ### 15.7 Logging, refresh, ZLog
-- Logging = `Get-ChildItem` driven by PwrZTree's own breadth-first walker (not `-Recurse`) so it can honour depth, exclusions, Esc interruption, and per-container error capture.
-- Exclusion list = `$PwrZTree.Settings.NoLog` (wildcard provider paths).
+- Logging = `Get-ChildItem` driven by VTree's own breadth-first walker (not `-Recurse`) so it can honour depth, exclusions, Esc interruption, and per-container error capture.
+- Exclusion list = `$VTree.Settings.NoLog` (wildcard provider paths).
 - Refresh = re-enumerate and diff by `PSPath`, carrying tags over. Optional auto-refresh (Ctrl-F3) polls; FileSystemWatcher may be used on FS as an optimisation.
 - ZLog = `Export-Clixml` / `Import-Clixml` of the model (paths, logged state, tags); Merge replaces per-drive.
 
 ### 15.8 Error log
-Captured `ErrorRecord`s (§13), exportable with `Export-Clixml`, also appended to `$Error`. `Get-PwrZTreeErrorLog [-LastOperation]` returns them after the TUI exits.
+Captured `ErrorRecord`s (§13), exportable with `Export-Clixml`, also appended to `$Error`. `Get-VTreeErrorLog [-LastOperation]` returns them after the TUI exits.
 
 ### 15.9 Quit variants
-| Key | PwrZTree |
+| Key | VTree |
 |---|---|
 | Q | exit; restore caller location; emit tagged items |
 | Alt-Q | exit; `Set-Location` caller to current container (any provider); emit tagged items |

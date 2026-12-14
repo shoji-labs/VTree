@@ -81,9 +81,9 @@ Facts that shape the design:
   the main screen's (Microsoft's doc says so explicitly).
 - **The terminal keeps no scrollback for the region**, especially on the
   alternate screen, which has none at all. Lines scrolled off the top of the
-  region are gone. So PwrZTree keeps its own output buffer, and scrolling
+  region are gone. So VTree keeps its own output buffer, and scrolling
   *back* (PgUp, search) redraws the region from that buffer. The region is a
-  window onto PwrZTree's buffer, not the terminal's memory.
+  window onto VTree's buffer, not the terminal's memory.
 - **Always reset** (`ESC [ r`) on every exit path, including Ctrl-C and
   crashes: margins left behind break the user's console (a known Claude Code
   statusline bug on Windows Terminal is exactly this).
@@ -101,17 +101,17 @@ The region only scrolls when a newline is written **while the cursor is on
 the region's bottom row**. Anywhere else the same newline does something
 else: inside the region it just moves down; outside it, it moves the cursor
 through the fixed UI or, at the bottom of the screen, scrolls nothing and
-the output is lost. So PwrZTree controls the cursor position explicitly at
+the output is lost. So VTree controls the cursor position explicitly at
 all times:
 
-- **One owner of the output cursor.** PwrZTree tracks the output position
+- **One owner of the output cursor.** VTree tracks the output position
   (row and column inside the region) itself and moves the cursor there with
   CUP before *every* write of output. It never assumes the cursor is still
   where output left it.
 - **Every UI draw restores the cursor.** Drawing the tree, the statistics or
   the clock moves the cursor all over the screen; afterwards, put it back at
   the tracked output position (or at the prompt when the prompt has focus).
-  Prefer explicit CUP from PwrZTree's own model over `ESC 7` / `ESC 8`
+  Prefer explicit CUP from VTree's own model over `ESC 7` / `ESC 8`
   (DECSC/DECRC): those slots are shared with PSReadLine and other programs,
   and also save attributes and origin mode.
 - **One writer, transactional.** All console output (UI redraws, command
@@ -243,7 +243,7 @@ transaction:
 | Level | Lives for | Examples | Closed by |
 |---|---|---|---|
 | Transaction scope | part of one frame | hidden cursor, pushed style, clip rectangle | `Dispose` before the transaction's `Dispose` (enforced) |
-| Session scope | the whole PwrZTree mode | alternate screen, scroll margins, mouse reporting, OSC 9;4 progress | `Dispose` when the mode ends, in `finally`, so every exit path (Esc, Ctrl-C, exception) restores the terminal |
+| Session scope | the whole VTree mode | alternate screen, scroll margins, mouse reporting, OSC 9;4 progress | `Dispose` when the mode ends, in `finally`, so every exit path (Esc, Ctrl-C, exception) restores the terminal |
 
 Session scopes are opened and closed through transactions too (entering
 the alternate screen is itself a one-frame write), and ending the mode
@@ -280,7 +280,7 @@ and the UI redraw is followed by a CUP back.
 
 ### Progress and result colours for long operations (requirement)
 
-Long-running operations PwrZTree performs (copy/move/delete of many items,
+Long-running operations VTree performs (copy/move/delete of many items,
 logging a large tree, extracting an archive, a cmdlet bound to a key)
 report progress through the terminal's own progress indicator, and end with
 a **red / orange / green** result.
@@ -291,7 +291,7 @@ button:
 
 `ESC ] 9 ; 4 ; <state> ; <progress> BEL` — `<progress>` is 0–100.
 
-| State | Meaning | PwrZTree use |
+| State | Meaning | VTree use |
 |---|---|---|
 | `0` | hidden | clear when idle |
 | `1` | normal, at `<progress>` | running; **green** success at 100 |
@@ -300,7 +300,7 @@ button:
 | `4` | warning, at `<progress>` | **orange**: finished with warnings / partial success (skipped, cancelled) |
 
 Rules:
-- Inside PwrZTree's own UI, the same three colours mark the final result in
+- Inside VTree's own UI, the same three colours mark the final result in
   its status line (SGR colours), so the result is visible even in terminals
   that ignore OSC 9;4. Terminals that do not understand OSC 9;4 ignore it
   harmlessly.
@@ -313,7 +313,7 @@ Rules:
   and `$ProgressPreference`.
 - **Progress from cmdlets a key runs** (e.g. `Copy-Item` with many files):
   the pwsh console host would draw `Write-Progress` bars at the top of the
-  window, over PwrZTree's UI. PwrZTree runs those cmdlets in a pipeline whose
+  window, over VTree's UI. VTree runs those cmdlets in a pipeline whose
   progress stream it reads (`PowerShell.Streams.Progress`), and renders the
   records in its own status area plus OSC 9;4 instead.
 - Reset to `0` on every exit path, like margins and mouse mode.
@@ -327,7 +327,7 @@ Sources: [Windows Terminal: progress bar sequences](https://learn.microsoft.com/
 ### Mouse: the scroll wheel must work (requirement)
 
 The wheel scrolls whatever is under the pointer: the output region (through
-PwrZTree's own buffer, see above), the tree, the item list, the viewer.
+VTree's own buffer, see above), the tree, the item list, the viewer.
 
 | Sequence | Effect |
 |---|---|
@@ -341,14 +341,14 @@ Gotchas:
 - **Turn mouse reporting off whenever PSReadLine has the keyboard**, or
   wheel reports get typed into the prompt as garbage (`[<65;40;12M`).
   PSReadLine knows nothing about mouse input. Enable it in browse focus
-  and on PwrZTree's own windows; disable it on entering prompt focus.
+  and on VTree's own windows; disable it on entering prompt focus.
   Alternatively, intercept and strip the reports before PSReadLine reads
   them; decide in the first slice.
 - **Always disable on exit**, on every path, together with the margins: a
   console left in mouse-reporting mode turns every click into text.
 - **Reading reports needs a VT input parser.** `[Console]::ReadKey` hands
   the report over as individual characters (ESC, `[`, `<`, digits...) and
-  may mangle unknown sequences on Unix. PwrZTree must assemble them itself
+  may mangle unknown sequences on Unix. VTree must assemble them itself
   (read while `KeyAvailable` after an ESC, then match
   `^\[<(\d+);(\d+);(\d+)([Mm])$`). Verify on Windows, Linux and macOS that
   ReadKey delivers them intact; if not, read stdin directly on Unix.
@@ -364,12 +364,12 @@ Sources: [Microsoft, Console Virtual Terminal Sequences](https://learn.microsoft
 
 ## Running commands: lend, verify, repair (design, 2026-10-14)
 
-PwrZTree runs pipelines, and any of them may take over the screen (`vim`,
+VTree runs pipelines, and any of them may take over the screen (`vim`,
 `less`, `ssh`, a cmdlet wrapping a TUI). There is no way to know in advance,
 so nothing is predicted and nothing is suspended up front:
 
 1. **Lend.** Before running a command line, put the cursor on the bottom
-   row of the output region, turn mouse reporting off, pause PwrZTree's own
+   row of the output region, turn mouse reporting off, pause VTree's own
    input reader (`using (term.LendInput())`), and stop writing. Output is
    **not captured**: pwsh's console host writes it straight to the console,
    and the scroll margins make the terminal itself scroll it inside the
@@ -456,7 +456,7 @@ Gotchas found while building it:
   blocks `dotnet build` ("file is locked by PowerShell 7"). Probe scripts load
   a temporary copy, and should be run in a child pwsh:
   `pwsh -NoProfile -File tools\Test-TerminalQueries.ps1`. To build while a
-  session holds a lock, use `dotnet test --artifacts-path $env:TEMP\pwrztree-artifacts`.
+  session holds a lock, use `dotnet test --artifacts-path $env:TEMP\vtree-artifacts`.
 - **Disposing the console `Terminal` is safe and is the right way to end a
   session**: it closes the session scopes, restores the encoding, and does
   *not* close the process's stdout (verified; an earlier note here claimed

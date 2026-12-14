@@ -25,7 +25,7 @@
     The status row shows the last raw mouse report received, to check that
     the terminal delivers them through [Console]::ReadKey intact.
 
-    Prototype for PwrZTree's output region; not part of the module.
+    Prototype for VTree's output region; not part of the module.
 #>
 [CmdletBinding()]
 param(

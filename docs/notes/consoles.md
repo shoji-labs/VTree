@@ -4,7 +4,7 @@ Design notes moved out of `CLAUDE.md` (2026-11-25): decisions, measurements and 
 
 ## Hosts and pseudo consoles (answered 2026-10-16)
 
-User asked whether PwrZTree should have its own `Write-Host`, its own
+User asked whether VTree should have its own `Write-Host`, its own
 `$Host`, or its own pseudo console for child processes.
 
 - **No `Write-Host` replacement.** It writes to the information stream,
@@ -14,7 +14,7 @@ User asked whether PwrZTree should have its own `Write-Host`, its own
 - **No `$Host` of our own in the user's runspace.** A runspace's host is
   fixed when it is created; the user's is pwsh's console host, which
   PSReadLine and prompts rely on.
-- **Yes, later: a PwrZTree `PSHost` for the runspaces PwrZTree owns** (the
+- **Yes, later: a VTree `PSHost` for the runspaces VTree owns** (the
   global space, thread jobs via `Start-ThreadJob -StreamingHost`): job
   `Write-Host`, progress, warnings live for the jobs strip, and `Read-Host`
   or credential prompts from background work surfaced in the UI instead of
@@ -23,11 +23,11 @@ User asked whether PwrZTree should have its own `Write-Host`, its own
   on 2026-10-16 by the terminal pane below. The original reasoning: For
   prompt decorations it adds nothing (children's output is already
   redirected; a Unix pty draws nothing, and ConPTY's widths are conhost's,
-  not the user's terminal's). For running commands it would make PwrZTree a
+  not the user's terminal's). For running commands it would make VTree a
   small multiplexer (no lend/verify/repair), but pwsh itself launches
   native commands with the inherited console, it needs a full terminal
   emulator, and native calls beyond the one-native-call rule. Possible later
-  as an explicit "run in a pane" command where PwrZTree starts the process.
+  as an explicit "run in a pane" command where VTree starts the process.
 
 ## Terminal pane: programs running inside a control (requirement, 2026-10-16)
 
@@ -44,7 +44,7 @@ and view port, just need to translate every thing from the app view port
 to the context of the real console".
 
 The real terminal (Windows Terminal, or whatever is at the other end of
-SSH) already emulates VT perfectly. PwrZTree does not emulate it again:
+SSH) already emulates VT perfectly. VTree does not emulate it again:
 - no cell grid of the child's screen;
 - no copy of the child's output into the `Surface`;
 - no interpretation of what the child draws.
@@ -77,18 +77,18 @@ pane's. For terminals without left/right margins (checked once with DECRQM
 the right border by tracking the column with `TextCells`.
 So the pane writes **foreign cells**, the same mechanism as prompt
 decorations ("Text width": `WriteForeign`, cells marked unknown to the diff
-renderer), inside PwrZTree's own transactions, so UI frames and child
+renderer), inside VTree's own transactions, so UI frames and child
 output never interleave.
 
 Consequences, accepted for simplicity:
-- PwrZTree does not know what is in the pane. To show it again
+- VTree does not know what is in the pane. To show it again
   (after restore, a resize, or a menu drawn over it), it **asks the child
   to redraw** by resizing its pseudo console. ConPTY and vim both repaint
   on a resize.
 - While anything covers the pane (a context menu, a dialog), the child's
   output is held back. It is written, or a redraw is asked for, when the
   pane is uncovered.
-- No scrollback of the child inside PwrZTree. The program itself (vim,
+- No scrollback of the child inside VTree. The program itself (vim,
   less) has its own.
 
 | Part | Layer | Does |
@@ -101,7 +101,7 @@ Consequences, accepted for simplicity:
 
 User: "We need a portable library in C#". Like `ShojiTty.Terminal`:
 - its own assembly (net8.0 + net10.0) and, later, its own NuGet package;
-- independent of PwrZTree and PowerShell.
+- independent of VTree and PowerShell.
 
 **Portable** means one assembly, pure C#, on Windows, Linux and macOS
 (x64 and arm64):
@@ -209,7 +209,7 @@ sequences", "we should be able to host ourselves in this control".
 |---|---|---|
 | `PseudoConsole`, `PtyStartInfo` | `src/ShojiTty.Pty` (net8.0 + net10.0, own NuGet later) | Starts a program on a pseudo console; provides `Output`/`Input` streams, `Resize`, `WaitForExitAsync`, `Kill`. Windows: inbox ConPTY (`CreatePseudoConsole` + `PROC_THREAD_ATTRIBUTE_PSEUDOCONSOLE`). Unix: `posix_openpt` + `posix_spawnp` with `POSIX_SPAWN_SETSID`, the secondary side opened as fds 0–2; no `fork()` from .NET, no native binaries. Natives in `Windows/NativeMethods.cs` and `Unix/NativeMethods.cs`. |
 | `ViewportProxy` | `src/ShojiTty.Terminal/VtViewportProxy.cs` | No screen copy: it tracks only the program's cursor, margins (top/bottom and left/right, DECLRMM), rendition (replayed after the UI draws), saved cursor, character set and modes. |
-| demo | `tools/Show-TerminalPane.ps1` | vim (default) in a framed pane, with a list above it. F12 is the prefix: Esc leave, m minimise, z maximise, k kill, F12 send F12. Clicks move focus. The frame shows the program's title and progress. `$env:PWRZTREE_PANE_LOG` logs every input batch and every byte sent to the program. |
+| demo | `tools/Show-TerminalPane.ps1` | vim (default) in a framed pane, with a list above it. F12 is the prefix: Esc leave, m minimise, z maximise, k kill, F12 send F12. Clicks move focus. The frame shows the program's title and progress. `$env:VTREE_PANE_LOG` logs every input batch and every byte sent to the program. |
 
 What `ViewportProxy` does with the program's output:
 - **positions** are rewritten as absolute moves inside the pane;
@@ -310,8 +310,8 @@ Not built yet:
 User: Claude Code with its full-screen TUI, started at an eXecute prompt,
 "escapes the terminal, and re-draws on top of us, we cannot allow this,
 every command must go via a proxy pseudo-tty"; "nothing can escape our
-terminal control"; commands must still run in PwrZTree's own runspace
-("the pty should send commands to the same runspace as pwrztree"; "it can
+terminal control"; commands must still run in VTree's own runspace
+("the pty should send commands to the same runspace as vtree"; "it can
 be its own process in pwsh", like the Pwsh MCP server).
 
 - **Why it escaped**: `claude` is PwrClaude's `Invoke-Claude`, which starts
@@ -321,7 +321,7 @@ be its own process in pwsh", like the Pwsh MCP server).
   the real terminal.
 - **Windows: a child lives in a pseudo console only if its process is
   attached to one** (or its creator passes the ConPTY attribute). So the
-  whole PwrZTree process must sit on a pseudo console of its own while
+  whole VTree process must sit on a pseudo console of its own while
   commands run, and the UI must reach the real terminal another way.
 - **Probe (`tools/Probe-OwnConsole.ps1`, Windows Terminal, measured):**
   a relay pwsh is started on the real console and copies a named pipe to
@@ -338,7 +338,7 @@ be its own process in pwsh", like the Pwsh MCP server).
 - Gotchas found: without repointing the standard handles, children wrote
   nowhere (stale handles of the old console); without the inherit flag,
   likewise. pwsh's console host caches the old console's handles, so its
-  own `& native` path fails *while* switched (PwrZTree routes those
+  own `& native` path fails *while* switched (VTree routes those
   anyway); after switching back it works. A script block cannot read the
   ConPTY on a pool thread (no runspace): .NET's `CopyToAsync` does.
 - **The design (user, 2026-10-25)**: "detach the current pwsh process from
@@ -396,7 +396,7 @@ be its own process in pwsh", like the Pwsh MCP server).
   terminal afterwards.
 - **Test**: `ConsoleTakeoverTests` runs `tools/Test-ConsoleTakeover.ps1`
   under pwsh on a pseudo console (its terminal); passes on Windows and on
-  Linux (WSL; `PWRZTREE_ROOT` for a build with `--artifacts-path`).
+  Linux (WSL; `VTREE_ROOT` for a build with `--artifacts-path`).
 - **Module (the only way on Windows, user: "make this the default", then
   "no envvars that fork the logic": no option, no environment variable;
   other platforms keep the process's console until the Unix takeover is
@@ -405,7 +405,7 @@ be its own process in pwsh", like the Pwsh MCP server).
   console (drained) until a console needs it; each `DriveConsole` has a
   `HostedConsole` its pane shows (`PaneSession.Host`); `x` attaches and
   reads with PSReadLine on that console (no `PromptInput`), runs the line
-  with `Out-Default` (no `NativeCommandRoute`, no `Out-PwrZTreePane`);
+  with `Out-Default` (no `NativeCommandRoute`, no `Out-VTreePane`);
   clicking elsewhere leaves the prompt reading; `E` runs `ef` the same way
   in an idle console. After each switch `ConsoleCaches.Refresh` clears
   `Console`'s writers and swaps pwsh's two cached host handles.
@@ -483,10 +483,10 @@ be its own process in pwsh", like the Pwsh MCP server).
 ## Linux, tested in WSL Ubuntu (2026-10-25)
 
 User: "use my wsl Ubuntu and test it in wsl". All tests pass there
-(`PWRZTREE_ROOT=<repo> dotnet test PwrZTree.slnx --artifacts-path ~/…`:
-`PWRZTREE_ROOT` is the **repository** root, where `tools/` is, not the
+(`VTREE_ROOT=<repo> dotnet test VTree.slnx --artifacts-path ~/…`:
+`VTREE_ROOT` is the **repository** root, where `tools/` is, not the
 artifacts folder). The demo through wmux (`wsl -d Ubuntu -- bash <script>`
-running `Show-LiveTree.ps1 -Bin <artifacts>/bin/PwrZTree/debug`):
+running `Show-LiveTree.ps1 -Bin <artifacts>/bin/VTree/debug`):
 - worked as on Windows:
   - the tree, the file window, the Info panel and the viewer;
   - at an eXecute prompt: PowerShell and native output, `cls`, vim in the
@@ -505,7 +505,7 @@ running `Show-LiveTree.ps1 -Bin <artifacts>/bin/PwrZTree/debug`):
     such script now runs as `& { param(...) ... } @args`.
   - On Unix, `exit` left the console window open; it closes now, as on
     Windows.
-- **Environment, not PwrZTree:**
+- **Environment, not VTree:**
   - under `wsl -- …`, `/run/user/<uid>` (`XDG_RUNTIME_DIR`) does not exist,
     and every .NET named mutex fails, PSReadLine's history mutex included.
     For tests, point `XDG_RUNTIME_DIR` at a private temp folder.
@@ -532,7 +532,7 @@ ZTW, from the manual:
 - **`Alt-E`:** the alternate editor.
 - **Configuration:** an editor started with `START` runs separately.
 
-How PwrZTree does it:
+How VTree does it:
 - **`ef <file>` runs in the eXecute console runspace** (`ConsoleSpace`,
   where the user's profile defines `ef`), awaited by the UI thread, as if
   typed at its prompt. No second pwsh is started.
@@ -643,7 +643,7 @@ User, in order:
 5. Esc on an empty line, or `exit`, returns to the tree.
 
 **PowerShell's output goes into the pane (`OutPaneCommand`,
-`Out-PwrZTreePane`).** `PromptLine.Run(line, pane, width)` puts it where the
+`Out-VTreePane`).** `PromptLine.Run(line, pane, width)` puts it where the
 console host puts `Out-Default`:
 - objects are formatted by `Out-String -Stream` at the pane's width, so
   tables fit it, with every stream merged;
@@ -658,7 +658,7 @@ is installed for the whole prompt session. For each native call, the
 replacement script block asks the engine whether this call's output goes
 to the host:
 - the rule is that the command downstream of the current command's output
-  pipe is `Out-Default` or `Out-PwrZTreePane`;
+  pipe is `Out-Default` or `Out-VTreePane`;
 - it is read by reflection: `EngineIntrinsics._context.CurrentCommandProcessor.CommandRuntime.OutputPipe.DownstreamCmdlet.Command`;
 - that is PowerShell's own decision to give a program the console;
 - if the answer cannot be read, the program is routed.
@@ -732,7 +732,7 @@ Verified through wmux:
   and still running.
 
 Gotchas:
-- type-ahead right after `x` can still be lost to PwrZTree's input reader;
+- type-ahead right after `x` can still be lost to VTree's input reader;
 - `SendKeys` from the screenshot tool sometimes misses the window; the
   demo's `-Execute` opens the prompt at the start for screenshots.
 

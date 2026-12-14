@@ -1,20 +1,20 @@
-# PwrZTree
+# VTree
 
 An XTreeGold / ZTreeWin-style file manager for every PowerShell drive,
 built into the pwsh console.
 
-![PwrZTree: the tree, the viewer, a copy job, a prompt inside, the registry, Env: and themes](docs/design/demo.gif)
+![VTree: the tree, the viewer, a copy job, a prompt inside, the registry, Env: and themes](docs/design/demo.gif)
 
 The same build on Linux (WSL):
 
-![PwrZTree on Linux: the tree, the file window, Unix modes, the viewer and themes](docs/design/demo-linux.gif)
+![VTree on Linux: the tree, the file window, Unix modes, the viewer and themes](docs/design/demo-linux.gif)
 
 The demos are recorded by `tools\Record-Demo.ps1` (`-Linux` for the second),
-which plays `tools\demo.play` or `tools\demo-linux.play` into PwrZTree (no
+which plays `tools\demo.play` or `tools\demo-linux.play` into VTree (no
 keys are sent to the desktop), so they can be made again after any change.
 
-PwrZTree is not a program you start from PowerShell. It is a way of using
-the PowerShell prompt itself: press a hotkey, or type `ztw`, and the
+VTree is not a program you start from PowerShell. It is a way of using
+the PowerShell prompt itself: press a hotkey, or type `vtree` (or `ztw`), and the
 console shows the directory tree, the file window and the statistics panel
 of XTree and ZTreeWin. The prompt follows the cursor, so leaving puts you
 where you were looking.
@@ -48,17 +48,17 @@ where you were looking.
 
 ## Getting started
 
-PwrZTree needs PowerShell 7.6 or later and the .NET 10 SDK (to build
+VTree needs PowerShell 7.6 or later and the .NET 10 SDK (to build
 itself on its first import).
 
 ```powershell
-git clone git@github.com:shoji-labs/PwrZTree.git
-Import-Module ./PwrZTree/PwrZTree.psd1   # builds lib/ the first time
-ztw                                      # Enter-ZTree; q leaves
+git clone git@github.com:shoji-labs/VTree.git
+Import-Module ./VTree/VTree.psd1   # builds lib/ the first time
+ztw                                      # Enter-VTree; q leaves
 ```
 
 Importing the module binds `Alt+z` to enter and leave (set
-`$PwrZTreeHotKey` before importing to choose another chord, or `''` for
+`$VTreeHotKey` before importing to choose another chord, or `''` for
 none).
 
 Status: pre-1.0. What is still missing for the first release is in
@@ -68,7 +68,7 @@ Status: pre-1.0. What is still missing for the first release is in
 
 XTree was a DOS file manager written by Jeffrey C. Johnson at Executive
 Systems, Inc. It went on sale on April 1, 1985 at the West Coast Computer
-Faire. Its ideas are the ones PwrZTree keeps:
+Faire. Its ideas are the ones VTree keeps:
 
 - **logging** a disk into a directory tree;
 - a **file window** under the tree, and a **statistics panel** beside it;
@@ -84,10 +84,14 @@ and the product line ended in the mid-1990s, as Windows took over.
 
 Kim Henkel, an XTreeGold user on OS/2, wrote ZTree Bold to replace it, then
 ported it to Windows as **ZTreeWin**, which keeps XTreeGold's layout and
-keys and is still sold. PwrZTree follows ZTreeWin's screen and keys, so
+keys and is still sold. VTree follows ZTreeWin's screen and keys, so
 anyone who knows either program should feel at home.
 
-PwrZTree is a clean-room implementation: its behaviour is specified in our
+The name follows the family's: XTree, ytree, ZTreeWin. The V is for the VT
+terminal it draws on, where its ancestors drew on the DOS and Windows
+consoles.
+
+VTree is a clean-room implementation: its behaviour is specified in our
 own words from the manual and from watching the running program. It
 contains no code, text or images from XTree or ZTreeWin.
 
@@ -102,7 +106,7 @@ Further reading:
 - [ZTreeWin](https://www.ztree.com/), its current home.
 
 XTree and XTreeGold are trademarks of their owners. ZTreeWin is a
-product of Zedtek Inc. PwrZTree is not affiliated with either.
+product of Zedtek Inc. VTree is not affiliated with either.
 
 ## License
 

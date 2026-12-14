@@ -3,7 +3,7 @@
   "packages": {
     ".": {
       "release-type": "simple",
-      "package-name": "PwrZTree",
+      "package-name": "VTree",
       "initial-version": "0.1.0",
       "bump-minor-pre-major": true,
       "bump-patch-for-minor-pre-major": false,
@@ -16,7 +16,7 @@
         },
         {
           "type": "generic",
-          "path": "PwrZTree.psd1"
+          "path": "VTree.psd1"
         }
       ]
     }

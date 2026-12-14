@@ -3,7 +3,7 @@
 # cursor at its root. Steps as in demo.play.
 
 wait 1.5
-say PwrZTree on Linux (WSL): the same build, the same keys
+say VTree on Linux (WSL): the same build, the same keys
 wait 3
 
 say The tree, and the prompt's $PWD following it
@@ -49,7 +49,7 @@ wait 2.5
 say q quits, and the prompt is where the UI was
 wait 1.5
 q
-expect Leave PwrZTree
+expect Leave VTree
 wait 1.5
 y
 wait 1

@@ -1,0 +1,71 @@
+{
+  "name": "MIDL",
+  "scopeName": "source.midl",
+  "comment": "Microsoft's interface definition language (MIDL 2.0 and 3.0, ODL, ACF): C++'s grammar under MIDL's keywords and [attributes]. VTree's own, for Languages.psd1.",
+  "fileTypes": [ "idl", "odl", "acf" ],
+  "patterns": [ { "include": "#midl" } ],
+  "repository": {
+    "midl": {
+      "patterns": [
+        { "include": "#comments" },
+        { "include": "#attributes" },
+        { "include": "#keywords" },
+        { "include": "#types" },
+        { "include": "#blocks" },
+        { "include": "source.cpp" }
+      ]
+    },
+    "comments": {
+      "patterns": [
+        { "name": "comment.line.double-slash.midl", "match": "//.*$" },
+        { "name": "comment.block.midl", "begin": "/\\*", "end": "\\*/" }
+      ]
+    },
+    "blocks": {
+      "comment": "An interface's, a library's or a struct's body: MIDL inside, so its methods' [in] and [out] are attributes too.",
+      "begin": "\\{",
+      "end": "\\}",
+      "patterns": [ { "include": "#midl" } ]
+    },
+    "keywords": {
+      "patterns": [
+        {
+          "comment": "A declaration names its type: first, so it wins over the keyword alone.",
+          "match": "\\b(interface|dispinterface|coclass|library|runtimeclass|struct|enum|union|namespace|apicontract|delegate)\\s+([A-Za-z_][A-Za-z0-9_.]*)",
+          "captures": {
+            "1": { "name": "keyword.other.midl" },
+            "2": { "name": "entity.name.type.midl" }
+          }
+        },
+        {
+          "name": "keyword.other.midl",
+          "match": "\\b(import|importlib|interface|dispinterface|coclass|library|module|cpp_quote|midl_pragma|typedef|enum|struct|union|const|properties|methods|runtimeclass|namespace|apicontract|delegate|event|get|set|static|unsealed|sealed|partial|requires|ref|out|in)\\b"
+        }
+      ]
+    },
+    "types": {
+      "name": "support.type.midl",
+      "match": "\\b(HRESULT|BSTR|VARIANT|VARIANT_BOOL|SAFEARRAY|IUnknown|IDispatch|IInspectable|GUID|REFIID|REFGUID|LPWSTR|LPCWSTR|LPSTR|LPCSTR|BOOL|BYTE|WORD|DWORD|ULONG|LONG|UINT|INT|SHORT|USHORT|ULONGLONG|LONGLONG|DATE|CURRENCY|DECIMAL|HSTRING|boolean|byte|small|hyper|wchar_t|String|Boolean|Char|Int8|Int16|Int32|Int64|UInt8|UInt16|UInt32|UInt64|Single|Double|Object|Guid)\\b"
+    },
+    "attributes": {
+      "comment": "[uuid(...), helpstring(\"...\"), in, out, retval]: a declaration's attributes. An array's size is a number in brackets, which this also takes, harmlessly.",
+      "begin": "\\[",
+      "end": "\\]",
+      "patterns": [
+        { "include": "#comments" },
+        {
+          "name": "constant.numeric.guid.midl",
+          "match": "\\b[0-9A-Fa-f]{8}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{12}\\b"
+        },
+        {
+          "name": "string.quoted.double.midl",
+          "begin": "\"",
+          "end": "\"",
+          "patterns": [ { "name": "constant.character.escape.midl", "match": "\\\\." } ]
+        },
+        { "name": "constant.numeric.midl", "match": "\\b(0[xX][0-9A-Fa-f]+|[0-9]+(\\.[0-9]+)?)\\b" },
+        { "name": "entity.other.attribute-name.midl", "match": "\\b[A-Za-z_][A-Za-z0-9_]*\\b" }
+      ]
+    }
+  }
+}

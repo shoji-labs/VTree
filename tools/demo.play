@@ -6,7 +6,7 @@
 # first: letters typed into the tree would run as commands.
 
 wait 1.5
-say PwrZTree: XTreeGold's tree and file window, on any PowerShell drive
+say VTree: XTreeGold's tree and file window, on any PowerShell drive
 wait 3
 
 # The tree: $PWD follows the cursor.
@@ -121,7 +121,7 @@ wait 2
 Enter
 expect Claude Code v
 wait 2
-type /rename PwrZTree demo
+type /rename VTree demo
 Enter
 wait 1.5
 # The program's title (OSC 0/2) is its window's.
@@ -242,7 +242,7 @@ wait 4
 say q quits, and the prompt is where the UI was
 wait 1.5
 q
-expect Leave PwrZTree
+expect Leave VTree
 wait 1.5
 y
 wait 1

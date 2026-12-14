@@ -47,9 +47,9 @@ if (-not $Program) {
     if (-not $vim) { $vim = Get-Item 'C:\Program Files\Vim\vim*\vim.exe' -ErrorAction SilentlyContinue | Select-Object -Last 1 }
     if (-not $vim) { throw 'vim not found; pass -Program.' }
     $Program = $vim.Source ?? $vim.FullName
-    $file = Join-Path ([IO.Path]::GetTempPath()) 'PwrZTree.Pane.md'
+    $file = Join-Path ([IO.Path]::GetTempPath()) 'VTree.Pane.md'
     Set-Content $file @(
-        '# PwrZTree terminal pane', '',
+        '# VTree terminal pane', '',
         'This is vim, running on a pseudo console inside the frame.', '',
         '- Everything it draws stays inside the frame: try :split, :vsplit, Ctrl-F, Ctrl-B.',
         '- Its viewport is translated onto the pane: positions, scroll regions, erases.',
@@ -60,7 +60,7 @@ if (-not $Program) {
 }
 Write-Verbose "Running $Program $Arguments"
 
-$shadow = Join-Path ([IO.Path]::GetTempPath()) ("PwrZTree.Pane-" + [guid]::NewGuid().ToString('N'))
+$shadow = Join-Path ([IO.Path]::GetTempPath()) ("VTree.Pane-" + [guid]::NewGuid().ToString('N'))
 New-Item -ItemType Directory $shadow | Out-Null
 Copy-Item (Join-Path $Bin 'ShojiTty.Terminal.dll'), (Join-Path $PtyBin 'ShojiTty.Pty.dll') $shadow
 $dlls = 'ShojiTty.Terminal.dll', 'ShojiTty.Pty.dll' | ForEach-Object { Join-Path $shadow $_ }
@@ -177,7 +177,7 @@ public static class PaneDemo
         }
     }
 
-    static readonly string Log = Environment.GetEnvironmentVariable("PWRZTREE_PANE_LOG");
+    static readonly string Log = Environment.GetEnvironmentVariable("VTREE_PANE_LOG");
 
     static void ToProgram(byte[] bytes)
     {
@@ -294,7 +294,7 @@ public static class PaneDemo
     static void DrawAll()
     {
         var sb = new StringBuilder(E + "[0m" + E + "[?25l");
-        sb.Append(At(0, 0) + E + "[2K" + E + "[94m PwrZTree terminal pane (proof of concept)" + E + "[0m");
+        sb.Append(At(0, 0) + E + "[2K" + E + "[94m VTree terminal pane (proof of concept)" + E + "[0m");
         sb.Append(At(0, _width - 21) + E + "[93m" + DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss") + E + "[0m");
         Send(sb.ToString());
         if (!_maximised) { DrawList(); }

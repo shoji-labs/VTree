@@ -7,7 +7,7 @@ param(
     [string]$DotnetVersion = '10'
 )
 
-# Builds lib/PwrZTree.dll when it is missing, or when the clone has moved to
+# Builds lib/VTree.dll when it is missing, or when the clone has moved to
 # another commit since the last build (a pull), so a clone is importable with
 # no step by hand. One portable assembly (the platform is chosen at run time;
 # SkiaSharp's native library comes for every platform under lib/runtimes), so
@@ -21,13 +21,13 @@ param(
 
     $root = $PSScriptRoot
     $lib = Join-Path $root 'lib'
-    $target = Join-Path $lib 'PwrZTree.dll'
+    $target = Join-Path $lib 'VTree.dll'
     $stamp = Join-Path $lib '.commit'
     $commit = if (Get-Command git -CommandType Application -ErrorAction Ignore) { git -C $root rev-parse HEAD 2>$null }
     $built = if (Test-Path $stamp) { (Get-Content $stamp -Raw).Trim() }
 
     if (-not $Force -and (Test-Path $target) -and (-not $commit -or $commit -eq $built)) {
-        Write-Verbose "PwrZTree is built for this commit in $lib; skipping. Pass -Force to rebuild."
+        Write-Verbose "VTree is built for this commit in $lib; skipping. Pass -Force to rebuild."
         return
     }
 
@@ -57,7 +57,7 @@ param(
             $how = if ($IsMacOS) { 'brew install --cask dotnet-sdk' }
                 elseif ($IsWindows) { "winget install Microsoft.DotNet.SDK.$DotnetVersion, or https://dotnet.microsoft.com/download" }
                 else { 'https://dotnet.microsoft.com/download' }
-            throw "PwrZTree is built on its first import and needs the .NET $DotnetVersion SDK ($found). Install it ($how) and import again."
+            throw "VTree is built on its first import and needs the .NET $DotnetVersion SDK ($found). Install it ($how) and import again."
         }
 
         $dotnet = (Get-Command dotnet -CommandType Application -ErrorAction Ignore | Select-Object -First 1).Source
@@ -70,22 +70,22 @@ param(
             $_.Modules.FileName | Where-Object { $_ -and $_.StartsWith($lib, [System.StringComparison]::OrdinalIgnoreCase) }
         })
     if ($holders.Count -gt 0 -and (Test-Path -LiteralPath $target)) {
-        Write-Warning "PwrZTree was updated, but pwsh $($holders.Id -join ', ') has the previous build loaded; it is used until those sessions close. Import again after closing them to build."
+        Write-Warning "VTree was updated, but pwsh $($holders.Id -join ', ') has the previous build loaded; it is used until those sessions close. Import again after closing them to build."
         return
     }
 
-    Write-Host 'Building PwrZTree...'
+    Write-Host 'Building VTree...'
 
     # Built aside, then copied in: intermediates stay out of the clone (it
     # may live in a synced folder), and a failed build leaves lib/ as it was.
     $temp = [System.IO.Path]::GetTempPath()
-    $out = Join-Path $temp ('PwrZTree.build-' + [guid]::NewGuid().ToString('N'))
+    $out = Join-Path $temp ('VTree.build-' + [guid]::NewGuid().ToString('N'))
     try {
         # Every line goes to Write-Verbose (`& build.ps1 -Verbose -Force` shows them:
         # Import-Module -Verbose does not reach a ScriptsToProcess script), and a
         # failure carries dotnet's errors, so the import says why.
         $log = [System.Collections.Generic.List[string]]::new()
-        & $dotnet build (Join-Path $root 'src' 'PwrZTree' 'PwrZTree.csproj') -c $Configuration -o $out --artifacts-path (Join-Path $temp 'PwrZTree.artifacts') 2>&1 |
+        & $dotnet build (Join-Path $root 'src' 'VTree' 'VTree.csproj') -c $Configuration -o $out --artifacts-path (Join-Path $temp 'VTree.artifacts') 2>&1 |
             ForEach-Object { $log.Add("$_"); $_ } | Write-Verbose
         if ($LASTEXITCODE -ne 0) {
             $errors = @($log | Where-Object { $_ -match ': error ' } | Select-Object -Unique)
@@ -97,7 +97,7 @@ param(
         Copy-Item (Join-Path $out '*') $lib -Recurse -Force
 
         if ($commit) { Set-Content -LiteralPath $stamp -Value $commit }
-        Write-Verbose "Built PwrZTree into $lib."
+        Write-Verbose "Built VTree into $lib."
     } finally {
         Remove-Item -LiteralPath $out -Recurse -Force -ErrorAction SilentlyContinue
     }
