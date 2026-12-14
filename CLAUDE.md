@@ -207,7 +207,7 @@ leaves a visible result:
 ## Working with the user's machines
 
 - **Their installed copy** is a submodule of their profile repo
-  (ocalvo/MyPowerShell): `~\OneDrive\Documents\PowerShell\Modules\VTree`,
+  (ocalvo/MyPowerShell): `~\OneDrive\Documents\PowerShell\Modules\PwrVTree`,
   tracking `main`. It rebuilds itself on the next import (`build.ps1`
   compares `lib/.commit` with HEAD). After a change merges: pull that clone,
   commit the submodule pointer in MyPowerShell on `main`, push. Leave every
@@ -252,7 +252,7 @@ notes.
 | `ShojiTty.*` packages | Terminal, Pty, Controls, Hosting, Syntax and Markdown live in shoji-labs/ShojiTty and come in as NuGet packages (`ShojiTtyVersion` in `Directory.Packages.props`, which holds every package version), from nuget.org. A change there needs a ShojiTty release before VTree can use it. |
 | `src/VTree.Controls/` | VTree's own controls on it (net8.0 + net10.0): ZTW's tree, item list, panel, menu, prompts, viewer. |
 | `tests/VTree.Controls.Tests/` | Tests of those controls, drawn into a `Surface`. |
-| `src/VTree/` | The PowerShell module (net10.0, pwsh 7.6+): `VTree.psd1`, provider-backed models (`ProviderTreeSource`), `$PWD` sync (`LocationSync`), later the session mode and cmdlet-running controllers. |
+| `src/VTree/` | The PowerShell module (net10.0, pwsh 7.6+), named PwrVTree: `PwrVTree.psd1`, provider-backed models (`ProviderTreeSource`), `$PWD` sync (`LocationSync`), later the session mode and cmdlet-running controllers. |
 | `tests/VTree.Tests/` | Module tests against a real engine (`Microsoft.PowerShell.SDK`): FileSystem, PSDrives, Env:, Registry, `$PWD` and `LocationChangedAction`, thread-job operations and the live tree. |
 | `docs/notes/` | Design notes by area (table above). |
 | `docs/spec/` | The functional spec, in our words. Source of truth for behaviour. |

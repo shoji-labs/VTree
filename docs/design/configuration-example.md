@@ -11,7 +11,7 @@ language"). Nothing here is built yet; these are the files as they would look.
 ├── VTree\                         CurrentUser level: only what the user changes
 │   ├── Options.psd1
 │   └── Rename.ps1
-└── Modules\VTree\
+└── Modules\PwrVTree\
     └── lib\Configuration\            Module level: ZTreeWin's behaviour, replaced on update
         ├── Viewers.psd1              (built: what V opens a file with)
         ├── Options.psd1
@@ -226,12 +226,12 @@ and a PowerShell user can type that second line directly.
 Topic   Table          Name              Level        Path
 -----   -----          ----              -----        ----
 Options                RenameProtection  CurrentUser  ~\Documents\PowerShell\VTree\Options.psd1
-Options                CaseCycle         Module       …\Modules\VTree\Configuration\Options.psd1
-Options                RenameSetsArchive Module       …\Modules\VTree\Configuration\Options.psd1
-Options                RenameSyntax      Module       …\Modules\VTree\Configuration\Options.psd1
+Options                CaseCycle         Module       …\Modules\PwrVTree\Configuration\Options.psd1
+Options                RenameSetsArchive Module       …\Modules\PwrVTree\Configuration\Options.psd1
+Options                RenameSyntax      Module       …\Modules\PwrVTree\Configuration\Options.psd1
 Rename  Translators    Regex             CurrentUser  ~\Documents\PowerShell\VTree\Rename.ps1
-Rename  Translators    FindReplace       Module       …\Modules\VTree\Configuration\Rename.ps1
-Rename  Translators    Mask              Module       …\Modules\VTree\Configuration\Rename.ps1
+Rename  Translators    FindReplace       Module       …\Modules\PwrVTree\Configuration\Rename.ps1
+Rename  Translators    Mask              Module       …\Modules\PwrVTree\Configuration\Rename.ps1
 Rename  ColonElements  PhotoDate         CurrentUser  ~\Documents\PowerShell\VTree\Rename.ps1
 Rename  ColonElements  Counter           Module       …
 Rename  ColonElements  Date              Module       …
