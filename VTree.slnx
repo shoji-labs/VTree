@@ -1,0 +1,10 @@
+<Solution>
+  <Folder Name="/src/">
+    <Project Path="src/VTree.Controls/VTree.Controls.csproj" />
+    <Project Path="src/VTree/VTree.csproj" />
+  </Folder>
+  <Folder Name="/tests/">
+    <Project Path="tests/VTree.Tests/VTree.Tests.csproj" />
+    <Project Path="tests/VTree.Controls.Tests/VTree.Controls.Tests.csproj" />
+  </Folder>
+</Solution>

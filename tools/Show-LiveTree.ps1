@@ -1,6 +1,6 @@
 <#
 .SYNOPSIS
-    Runs PwrZTree's session mode on a throwaway sandbox (never your data).
+    Runs VTree's session mode on a throwaway sandbox (never your data).
 
 .DESCRIPTION
     Builds a sandbox under %TEMP%, mounts it as the drive Demo:, goes to the
@@ -39,8 +39,8 @@
 #>
 [CmdletBinding()]
 param(
-    [string]$Bin = (Join-Path $PSScriptRoot '..\src\PwrZTree\bin\Debug\net10.0'),
-    [string]$Sandbox = (Join-Path ([IO.Path]::GetTempPath()) 'PwrZTree.LiveDemo'),
+    [string]$Bin = (Join-Path $PSScriptRoot '..\src\VTree\bin\Debug\net10.0'),
+    [string]$Sandbox = (Join-Path ([IO.Path]::GetTempPath()) 'VTree.LiveDemo'),
     # Start with the cursor on this folder (relative to the sandbox), e.g. src\alpha.
     [string]$Select = '',
     # Start in the expanded file window (for screenshots).
@@ -65,7 +65,7 @@ param(
     [string]$CopyTagged,
     # Put this many 1 MB files (bulkNNNN.bin) in the selected folder, so a copy takes a while.
     [int]$Bulk = 0,
-    # Keys played into the session as if typed, one step a line (PwrZTree.PlayScript: keys, 'type text',
+    # Keys played into the session as if typed, one step a line (VTree.PlayScript: keys, 'type text',
     # 'wait seconds', 'say caption'); for tools\Record-Demo.ps1.
     [string]$PlayFile,
     # With -PlayFile: the folder where its 'signal' steps write files for the recorder.
@@ -127,7 +127,7 @@ Set-Content (Join-Path $media 'badge.svg') @'
   <rect width="400" height="400" rx="48" fill="url(#sky)"/>
   <circle cx="200" cy="170" r="90" fill="#ffd166"/>
   <path d="M60 330 L160 210 L230 290 L280 240 L340 330 Z" fill="#06d6a0"/>
-  <text x="200" y="378" font-family="Segoe UI, sans-serif" font-size="34" fill="#ffffff" text-anchor="middle">PwrZTree</text>
+  <text x="200" y="378" font-family="Segoe UI, sans-serif" font-size="34" fill="#ffffff" text-anchor="middle">VTree</text>
 </svg>
 '@
 if (Get-Command ffmpeg -CommandType Application -ErrorAction SilentlyContinue) {
@@ -170,25 +170,25 @@ if ($Bulk -gt 0) {
 }
 
 # The module from a copy of the build output, so the build stays unlocked.
-$shadow = Join-Path ([IO.Path]::GetTempPath()) ("PwrZTree.LiveDemo-" + [guid]::NewGuid().ToString('N'))
+$shadow = Join-Path ([IO.Path]::GetTempPath()) ("VTree.LiveDemo-" + [guid]::NewGuid().ToString('N'))
 New-Item -ItemType Directory $shadow | Out-Null
 Copy-Item (Join-Path $Bin '*') $shadow -Recurse
-Import-Module (Join-Path $shadow 'PwrZTree.dll') # the build output carries no manifest: that is the repository's root one
+Import-Module (Join-Path $shadow 'VTree.dll') # the build output carries no manifest: that is the repository's root one
 
 New-PSDrive -Name Demo -PSProvider FileSystem -Root $Sandbox -Scope Global | Out-Null
 $here = Get-Location
 # The variables win over the user's saved choice; theirs come back afterwards.
-$userLook = @{ Theme = $global:PwrZTreeTheme; WindowStyle = $global:PwrZTreeWindowStyle }
-$global:PwrZTreeTheme = $Theme
-$global:PwrZTreeWindowStyle = $WindowStyle
+$userLook = @{ Theme = $global:VTreeTheme; WindowStyle = $global:VTreeWindowStyle }
+$global:VTreeTheme = $Theme
+$global:VTreeWindowStyle = $WindowStyle
 try {
     Set-Location (Join-Path 'Demo:\' $Select)
     [string[]] $play = @() # an if that yields @() yields nothing: $null, which SessionModeOptions.Play does not take
 if ($PlayFile) { $play = Get-Content -LiteralPath $PlayFile }
-    $options = [PwrZTree.SessionModeOptions]@{
+    $options = [VTree.SessionModeOptions]@{
         TaskBar     = $TaskBar
-        LoadProfile = -not $NoConsoleProfile -and -not [PwrZTree.SessionMode]::StartedWithoutProfile()
-        LeaveKey    = [PwrZTree.SessionHotKey]::KeyOf([PwrZTree.SessionHotKey]::DefaultChord)
+        LoadProfile = -not $NoConsoleProfile -and -not [VTree.SessionMode]::StartedWithoutProfile()
+        LeaveKey    = [VTree.SessionHotKey]::KeyOf([VTree.SessionHotKey]::DefaultChord)
         LogBranch   = $true
         Expand      = $Expand.IsPresent
         Tag         = $Tag
@@ -200,12 +200,12 @@ if ($PlayFile) { $play = Get-Content -LiteralPath $PlayFile }
         Play        = $play
         PlaySignals = if ($PlaySignals) { $PlaySignals } else { $null }
     }
-    [PwrZTree.SessionMode]::Run($ExecutionContext.SessionState, $options)
-    if ([PwrZTree.SessionMode]::PlayFailure) { Write-Warning ([PwrZTree.SessionMode]::PlayFailure); Start-Sleep -Seconds 5 }
+    [VTree.SessionMode]::Run($ExecutionContext.SessionState, $options)
+    if ([VTree.SessionMode]::PlayFailure) { Write-Warning ([VTree.SessionMode]::PlayFailure); Start-Sleep -Seconds 5 }
 }
 finally {
-    $global:PwrZTreeTheme = $userLook.Theme
-    $global:PwrZTreeWindowStyle = $userLook.WindowStyle
+    $global:VTreeTheme = $userLook.Theme
+    $global:VTreeWindowStyle = $userLook.WindowStyle
     Set-Location $here
     Remove-PSDrive Demo -ErrorAction SilentlyContinue
     Get-PSDrive -PSProvider PwrArchive -ErrorAction Ignore | Remove-PSDrive -ErrorAction SilentlyContinue # an archive V opened holds its file

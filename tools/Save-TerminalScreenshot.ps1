@@ -16,7 +16,7 @@
 param(
     [Parameter(Mandatory)][string]$Out,
     [Parameter(Mandatory)][string[]]$Command,
-    [string]$Title = 'PwrZTreeShot',
+    [string]$Title = 'VTreeShot',
     [int]$Wait = 15,
     # The window's size in cells.
     [int]$Columns = 112,
@@ -40,7 +40,7 @@ $native = @(
     '[DllImport("user32.dll")] public static extern bool SetWindowPos(IntPtr h, IntPtr after, int x, int y, int cx, int cy, uint flags);'
     'public struct RECT { public int Left, Top, Right, Bottom; }'
 ) -join "`n"
-Add-Type -Namespace PwrZTreeShot -Name Win -MemberDefinition $native
+Add-Type -Namespace VTreeShot -Name Win -MemberDefinition $native
 
 $wtArgs = @('-w', 'new', '--size', "$Columns,$Rows", 'new-tab', '--title', $Title, '--suppressApplicationTitle') + $Command
 Write-Verbose "wt $wtArgs"
@@ -60,21 +60,21 @@ Start-Sleep $Wait
 # Keys go to the foreground window, whichever it is: only when asked for. Without
 # -Keys, the command must end by itself (a wrapper that stops it after a while).
 if ($Keys.Count -gt 0) {
-    [PwrZTreeShot.Win]::SetForegroundWindow($h) | Out-Null
+    [VTreeShot.Win]::SetForegroundWindow($h) | Out-Null
     foreach ($k in $Keys) { [System.Windows.Forms.SendKeys]::SendWait($k); Start-Sleep $AfterKeys }
 }
 if ($Resize.Count -eq 2) {
     Write-Verbose "Resizing the window to $($Resize[0])x$($Resize[1]) px."
-    [PwrZTreeShot.Win]::SetWindowPos($h, [IntPtr]::Zero, 0, 0, $Resize[0], $Resize[1], 0x0006) | Out-Null   # SWP_NOMOVE | SWP_NOZORDER
+    [VTreeShot.Win]::SetWindowPos($h, [IntPtr]::Zero, 0, 0, $Resize[0], $Resize[1], 0x0006) | Out-Null   # SWP_NOMOVE | SWP_NOZORDER
     Start-Sleep $AfterResize
 }
 
-$r = New-Object PwrZTreeShot.Win+RECT
-[PwrZTreeShot.Win]::GetWindowRect($h, [ref]$r) | Out-Null
+$r = New-Object VTreeShot.Win+RECT
+[VTreeShot.Win]::GetWindowRect($h, [ref]$r) | Out-Null
 $bmp = [Drawing.Bitmap]::new($r.Right - $r.Left, $r.Bottom - $r.Top)
 $g = [Drawing.Graphics]::FromImage($bmp)
 $hdc = $g.GetHdc()
-[PwrZTreeShot.Win]::PrintWindow($h, $hdc, 2) | Out-Null   # PW_RENDERFULLCONTENT
+[VTreeShot.Win]::PrintWindow($h, $hdc, 2) | Out-Null   # PW_RENDERFULLCONTENT
 $g.ReleaseHdc($hdc)
 $bmp.Save($Out, [Drawing.Imaging.ImageFormat]::Png)
 
@@ -82,5 +82,5 @@ if ($Keys.Count -gt 0) {
     [System.Windows.Forms.SendKeys]::SendWait('q')
     Start-Sleep 3
 }
-[PwrZTreeShot.Win]::PostMessage($h, 0x10, [IntPtr]::Zero, [IntPtr]::Zero) | Out-Null   # WM_CLOSE if still open
+[VTreeShot.Win]::PostMessage($h, 0x10, [IntPtr]::Zero, [IntPtr]::Zero) | Out-Null   # WM_CLOSE if still open
 Write-Verbose "Saved '$Out' ($($bmp.Width)x$($bmp.Height))."

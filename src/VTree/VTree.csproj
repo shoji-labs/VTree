@@ -1,0 +1,69 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!--
+    The VTree PowerShell module: the parts that need PowerShell. That means
+    provider-backed models, $PWD sync, controllers that run cmdlets, and the
+    session mode. The UI itself is ShojiTty.Controls, and terminal output is
+    ShojiTty.Terminal.
+
+    pwsh 7.6 or later only (net10.0). It compiles against the oldest 7.6
+    System.Management.Automation, so any 7.6.x loads it. The engine is never
+    shipped; the host provides it.
+  -->
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <RootNamespace>VTree</RootNamespace>
+    <GenerateDocumentationFile>true</GenerateDocumentationFile>
+    <!-- The module's own dependencies (SkiaSharp) next to it in lib/; the engine stays out (runtime excluded). -->
+    <CopyLocalLockFileAssemblies>true</CopyLocalLockFileAssemblies>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <PackageReference Include="System.Management.Automation" Version="7.6.0" PrivateAssets="all" ExcludeAssets="runtime;native" />
+    <!--
+      Compile-time only, like the engine: pins patched versions of packages
+      the 7.6.0 SDK pulls in with known advisories (NU1902/NU1903). At run
+      time the host pwsh provides its own.
+    -->
+    <PackageReference Include="System.Security.Cryptography.Pkcs" Version="10.0.13" PrivateAssets="all" ExcludeAssets="runtime" />
+    <!--
+      Pictures for the image viewer and the Info panel's thumbnail: decoding
+      (scaled while reading a JPEG), orientation and resizing (MIT). The
+      2.88 line PwrSvg uses: its assembly version is 2.88.0.0 for every
+      patch, so whichever module loads first serves both. Its native library
+      ships per platform under lib/runtimes (NativeLibraries finds it); on
+      Linux the build without fontconfig, since no text is drawn.
+    -->
+    <PackageReference Include="SkiaSharp" Version="2.88.9" />
+    <PackageReference Include="SkiaSharp.NativeAssets.Linux.NoDependencies" Version="2.88.9" />
+    <!--
+      Onigwrap's host (NativeLibraries): the grammars' engine is TextMateSharp,
+      which the project names directly (NativeLibraries.cs) - so it is a direct
+      reference, not ShojiTty.Syntax's, whose compile assets a build with
+      `artifacts path` drops (observed: CS0246 only under that layout). The
+      version is Syntax's.
+    -->
+    <PackageReference Include="TextMateSharp.Grammars" Version="2.0.4" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <PackageReference Include="ShojiTty.Hosting" Version="$(ShojiTtyVersion)" />
+    <PackageReference Include="ShojiTty.Markdown" Version="$(ShojiTtyVersion)" />
+    <PackageReference Include="ShojiTty.Syntax" Version="$(ShojiTtyVersion)" />
+    <ProjectReference Include="..\VTree.Controls\VTree.Controls.csproj" />
+    <PackageReference Include="ShojiTty.Controls" Version="$(ShojiTtyVersion)" />
+    <PackageReference Include="ShojiTty.Terminal" Version="$(ShojiTtyVersion)" />
+    <PackageReference Include="ShojiTty.Pty" Version="$(ShojiTtyVersion)" />
+    <InternalsVisibleTo Include="VTree.Tests" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <!-- The module's configuration level, next to the assembly (lib/Configuration). -->
+    <!-- Link names the place in the output: without it a clone reached through a symbolic link (a profile folder
+         linked into a synced one) is outside the project's own folder to MSBuild, and its files land beside the assembly. -->
+    <None Include="Configuration\*.psd1;Configuration\*.ps1;Configuration\*.tmLanguage.json" Link="Configuration/%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />
+    <!-- The plug-ins the module's configuration names (Viewers.psd1's Module), each a module of its own, next to it. -->
+    <None Include="Configuration\Plugins\**\*.psm1;Configuration\Plugins\**\*.psd1" Link="Configuration/Plugins/%(RecursiveDir)%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />
+  </ItemGroup>
+
+</Project>

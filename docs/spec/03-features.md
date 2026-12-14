@@ -1,7 +1,7 @@
 # 3. Feature Descriptions
 
-> Clean-room functional specification for **PwrZTree**. This section describes the *behaviour* of
-> the ZTreeWin 2.x feature set that PwrZTree emulates, in our own words, together with the rules
+> Clean-room functional specification for **VTree**. This section describes the *behaviour* of
+> the ZTreeWin 2.x feature set that VTree emulates, in our own words, together with the rules
 > needed to implement it and the way each feature generalises to PowerShell providers and to
 > pwsh 7 on Windows, Linux and macOS. Examples are original and were constructed for this
 > document; option codes and key names are terms of art.
@@ -20,7 +20,7 @@
 These constraints apply to every feature in this section and override any Windows-specific
 detail of the original.
 
-1. **PowerShell-native, provider-agnostic.** PwrZTree browses any PSDrive: `FileSystem` (all
+1. **PowerShell-native, provider-agnostic.** VTree browses any PSDrive: `FileSystem` (all
    platforms), `Env:` (all platforms), `Registry` (`HKLM:`, `HKCU:`; Windows only),
    `Variable:`, `Function:`, `Alias:`, `Cert:` (Windows only) and third-party providers.
 2. **Capability detection, not provider name checks.** Each operation is enabled per provider
@@ -33,15 +33,15 @@ detail of the original.
    | Item content | implements `IContentCmdletProvider` | internal viewer on raw content, Gather, file compare |
    | Item properties | implements `IPropertyCmdletProvider` | viewer "property sheet" mode, Registry values as leaf items |
    | Filters / wildcards | `ProviderCapabilities` (`Filter`, `ExpandWildcards`) | push filespec down to provider when possible |
-   | Credentials / transactions | `ProviderCapabilities` | ignored (not used by PwrZTree) |
+   | Credentials / transactions | `ProviderCapabilities` | ignored (not used by VTree) |
 
    Anything not detected is greyed out on the command menu instead of failing at run time.
-3. **Leaf model per provider.** PwrZTree shows *containers* in the DW and *leaves* in the FW:
+3. **Leaf model per provider.** VTree shows *containers* in the DW and *leaves* in the FW:
 
    | Provider | DW nodes | FW entries | Notes |
    |---|---|---|---|
    | FileSystem | directories | files | full feature set |
-   | Registry (Win-only) | keys | **values** of the key (from `Get-ItemProperty`), plus a synthetic `(default)` | values are not provider items; PwrZTree adapts them so Copy/Rename/Delete map to `Copy-ItemProperty`/`Rename-ItemProperty`/`Remove-ItemProperty` |
+   | Registry (Win-only) | keys | **values** of the key (from `Get-ItemProperty`), plus a synthetic `(default)` | values are not provider items; VTree adapts them so Copy/Rename/Delete map to `Copy-ItemProperty`/`Rename-ItemProperty`/`Remove-ItemProperty` |
    | Env, Variable, Function, Alias | single root container | items | flat; no Alt-Copy path modes; no timestamps |
    | Cert (Win-only) | stores / store locations | certificates | read-mostly; Copy/Move between stores via `Move-Item` where supported |
    | Third-party | per capability table | per capability table | |
@@ -54,9 +54,9 @@ detail of the original.
 
    | Purpose | API | Windows | Linux / macOS |
    |---|---|---|---|
-   | Config (options, rename language, colours, menu, no-log list): **levels**, see `CLAUDE.md` "Configuration" (2026-10-26, supersedes `%APPDATA%`) | the module's `Configuration/`, then `Split-Path $PROFILE.AllUsersAllHosts` + `/PwrZTree`, then `Split-Path $PROFILE.CurrentUserAllHosts` + `/PwrZTree` | `…\Documents\PowerShell\PwrZTree` | `~/.config/powershell/PwrZTree` |
-   | Data (path/filespec histories, macros, saved volumes, error logs) | `[Environment]::GetFolderPath('LocalApplicationData')` + `/PwrZTree` | `%LOCALAPPDATA%\PwrZTree` | `$XDG_DATA_HOME/PwrZTree` or `~/.local/share/PwrZTree` |
-   | Session temp (equivalent of `ZTMP###`) | `[IO.Path]::GetTempPath()` + `PwrZTree-<pid>` | `%TEMP%` | `$TMPDIR` or `/tmp` |
+   | Config (options, rename language, colours, menu, no-log list): **levels**, see `CLAUDE.md` "Configuration" (2026-10-26, supersedes `%APPDATA%`) | the module's `Configuration/`, then `Split-Path $PROFILE.AllUsersAllHosts` + `/VTree`, then `Split-Path $PROFILE.CurrentUserAllHosts` + `/VTree` | `…\Documents\PowerShell\VTree` | `~/.config/powershell/VTree` |
+   | Data (path/filespec histories, macros, saved volumes, error logs) | `[Environment]::GetFolderPath('LocalApplicationData')` + `/VTree` | `%LOCALAPPDATA%\VTree` | `$XDG_DATA_HOME/VTree` or `~/.local/share/VTree` |
+   | Session temp (equivalent of `ZTMP###`) | `[IO.Path]::GetTempPath()` + `VTree-<pid>` | `%TEMP%` | `$TMPDIR` or `/tmp` |
    | Module-shipped defaults | the module's `Configuration/` (the first level above) | | |
 
    An explicit `-ConfigPath` (equivalent of ZTreeWin's "Start in" alternate configuration
@@ -81,7 +81,7 @@ source directory structure under the destination.
   completed successfully.
 * **Timestamps.** Last-write time is always preserved. Creation and last-access times are
   preserved by default; the original's `/API` mode traded this for preserving NTFS extras
-  (`/APIT` in 2.4 preserves both). PwrZTree: always copy content with .NET streams and then
+  (`/APIT` in 2.4 preserves both). VTree: always copy content with .NET streams and then
   restore `CreationTimeUtc`, `LastAccessTimeUtc`, `LastWriteTimeUtc`; on Linux creation time
   cannot be set and is skipped silently. Alternate data streams (Win-only, NTFS) are copied
   only when the `-PreserveStreams` option is on. Security descriptors / ACLs / POSIX modes:
@@ -102,11 +102,11 @@ source directory structure under the destination.
   Hidden always raises an error prompt that must be explicitly overridden (Override) or
   cancelled (Esc). Copy does not.
 * **Destination syntax.** The destination accepts absolute paths, relative paths, environment
-  variable references and (Win-only) 8.3 short names. PwrZTree: accepts any PowerShell path
+  variable references and (Win-only) 8.3 short names. VTree: accepts any PowerShell path
   (`HKCU:\Software\X`, `~/bak`, `$env:TEMP`-style expansion via
   `$ExecutionContext.InvokeCommand.ExpandString` restricted to variable references), resolved
   with `Resolve-Path`/`GetUnresolvedProviderPathFromPSPath`.
-* **Cross-provider copy** (e.g. Env: → FileSystem) is **not** a copy; PwrZTree refuses it with
+* **Cross-provider copy** (e.g. Env: → FileSystem) is **not** a copy; VTree refuses it with
   "Destination is on a different provider" and suggests the Export command (writes the item's
   content/value to a file). `TODO(verify)` scope of an Export command — not in the original.
 
@@ -493,7 +493,7 @@ letter switches to one of the item's own timestamps:
 | `%6` | the name (not the path) of the item's directory | `a1_ztw-rename-sandbox.txt` |
 | `%j6` | the name of the directory in the other pane of a split screen | `a1_ztw-rename-sandbox.txt` (both panes there) |
 
-`:%j6:` with the screen **not** split closed ZTreeWin (twice, reproducible). PwrZTree makes it
+`:%j6:` with the screen **not** split closed ZTreeWin (twice, reproducible). VTree makes it
 an "Invalid mask: no other pane" error instead. Provider generalisation: `%v` is the drive's
 `Description` on a provider without volume labels (empty if it has none); `%6` is the
 container's leaf name on any provider.
@@ -551,7 +551,7 @@ Examples on `holiday.v2.jpeg`:
 On rename-style prompts, `Tab` cycles the case of the name (or name+extension, per CO-4U) and
 `Ctrl-Tab` cycles the case of the extension. The manual's order, from the name as typed:
 **ALL UPPER → all lower → Word Caps → `*`** (the section left as it is; in Ctrl-Rename the
-fourth state puts back the highlighted file's name). In PwrZTree, Tab is PowerShell's
+fourth state puts back the highlighted file's name). In VTree, Tab is PowerShell's
 completion (rule 5), so the case cycle moves to **Alt-C** for the name and **Alt-X** for the
 extension (both survive SSH; rebindable). The prompt's key line says so.
 
@@ -566,9 +566,9 @@ extension (both survive SSH; rebindable). The prompt's key line says so.
   Yes, Esc.
 * A countdown below 0 stops with `Enter new sequence number:` (3.3.3).
 
-### 3.3.9 PwrZTree: the language is PowerShell functions
+### 3.3.9 VTree: the language is PowerShell functions
 
-The language above is the **legacy syntax**. PwrZTree also takes PowerShell itself on the
+The language above is the **legacy syntax**. VTree also takes PowerShell itself on the
 same line (`-replace`, `-f`, a script block), and translates every legacy line into that
 PowerShell before running it, showing the translation as it is typed. The translators are a
 PowerShell configuration file shipped with the module, and every part of them can be changed
@@ -581,7 +581,7 @@ the code runs, the cmdlet) is in `CLAUDE.md`, "The rename language". The example
 * **Case-only renames** on case-insensitive file systems (NTFS, APFS default) need a two-step
   rename via a temporary name; on Linux they are ordinary renames.
 * Invalid characters: FileSystem uses `[IO.Path]::GetInvalidFileNameChars()` of the running OS
-  (much smaller set on Unix, where `<>:"|?*` are legal in names — PwrZTree still treats them as
+  (much smaller set on Unix, where `<>:"|?*` are legal in names — VTree still treats them as
   mask metacharacters, so such names can only be produced via find-and-replace or a quoted
   literal `TODO(verify)` escaping scheme). Registry key names may not contain `\`; Env names may
   not contain `=`.
@@ -634,7 +634,7 @@ parameters are blank and `%1` is the directory.
 | `%v` | `%jv` | volume label of the drive (2.4) | |
 | `%%` | | literal `%` (lets `%%PATH%%` reach the shell as `%PATH%`) | |
 | `!!` | | line break (Ctrl-/Alt-Batch line masks only) | |
-| `%+` | | 4DOS/4NT compatibility marker — PwrZTree: ignored | |
+| `%+` | | 4DOS/4NT compatibility marker — VTree: ignored | |
 
 The letter parameters (`a d s j …`) must be lower case. Rows marked 2.4 come from the vendor
 release notes of later versions, not the 2.2 manual; formats are `TODO(verify)`.
@@ -667,13 +667,13 @@ Set in the environment of every child process started by the session:
 | `%#ZTArgs%`, `%#ZTIniPath%` | command-line arguments / active config file (2.4) |
 | `%#ZTLine%`, `%#ZTSearch%` | viewer's current line number / last search string (2.4) |
 
-### 3.4.5 PwrZTree generalisation
+### 3.4.5 VTree generalisation
 
-PwrZTree keeps `%`-parameter expansion **only** for imported legacy command lines (Windows `cmd`
+VTree keeps `%`-parameter expansion **only** for imported legacy command lines (Windows `cmd`
 commands, `ext.BAT` handlers, imported F9 items marked `Shell = 'cmd'`). The native mechanism is a
 context object bound as variables in every script block it runs (see §3.15):
 
-| Legacy | PwrZTree variable | Generalisation |
+| Legacy | VTree variable | Generalisation |
 |---|---|---|
 | `%1` | `$Path` (provider-qualified `PSPath` also in `$Item.PSPath`) | any provider |
 | `%2` | `$Drive` (PSDrive name: `C`, `HKCU`, `Env`, `/` on Unix) | |
@@ -687,7 +687,7 @@ context object bound as variables in every script block it runs (see §3.15):
 | `%j…` | `$Opposite.*` (same shape) | split screen only |
 | Ctrl-Batch tagged loop | `$Tagged` (array of items), `$TaggedPaths` | |
 | `%r` `%p` `%v` | `$BranchRoot`, `$Parent`, `$Volume` | |
-| env vars | `$PwrZTree.Home`, `.Temp`, `.MenuPath`, `.ToolsPath`, `.Version`, `.ConfigPath` | also exported as `$env:PWRZTREE_*` for child processes |
+| env vars | `$VTree.Home`, `.Temp`, `.MenuPath`, `.ToolsPath`, `.Version`, `.ConfigPath` | also exported as `$env:VTREE_*` for child processes |
 
 Because values are passed as typed PowerShell objects, **no quoting rule is needed**; legacy
 `%` expansion applies the 3.4.3 quoting rule using the target shell's rules (`cmd` on Windows,
@@ -796,7 +796,7 @@ Tokens (replaced anywhere in the script, short-path form): `#ZTDrive`, `#ZTExe`,
 
 `%%` survives as `%` so that loop variables and real env vars reach `cmd`.
 
-### 3.5.5 PwrZTree menu model
+### 3.5.5 VTree menu model
 
 * File: `menu.psd1` in the config dir. Because `Import-PowerShellDataFile` forbids script
   blocks, scripts are stored as **strings** and compiled with `[scriptblock]::Create()` at run
@@ -808,7 +808,7 @@ Tokens (replaced anywhere in the script, short-path form): `#ZTDrive`, `#ZTExe`,
       Items = @(
           @{ Name = 'Git'; Items = @(
               @{ Name = 'Status here'; Script = 'git -C $Directory status; Pause' }
-              @{ Name = 'Log for file'; Script = 'git log --oneline -- $Path | Out-PwrZTreeViewer' }
+              @{ Name = 'Log for file'; Script = 'git log --oneline -- $Path | Out-VTreeViewer' }
           )}
           @{ Name = 'Hash tagged files'; RequiresTagged = $true; CloseMenu = $true
              Script = '$Tagged | Get-FileHash | Format-Table -AutoSize; Pause' }
@@ -825,7 +825,7 @@ Tokens (replaced anywhere in the script, short-path form): `#ZTDrive`, `#ZTExe`,
   '…'; Secure = $false }` (value bound as `$Var`; `Secure` → `[securestring]`); `#ZTTag` →
   `$Tagged`; `#ZTView` → `Output = 'Viewer'` (pipeline output captured and shown in the
   internal viewer); `#ZTStart`/Alt-X → `Start-ThreadJob` (in-process) or `Start-Process pwsh`
-  (detached). Tokens → `$PwrZTree.*` properties.
+  (detached). Tokens → `$VTree.*` properties.
 * Synchronous vs asynchronous: synchronous items leave the alternate screen, run with the
   normal terminal, then restore the UI and refresh; asynchronous items run as jobs, and the
   status line shows a job indicator; refresh happens when the job completes (an improvement on
@@ -893,9 +893,9 @@ A list's entries are newest first; the lists are grouped by code. Codes seen:
 The rename prompt's history window has a Tab mode that switches between the File (`ws`) and Dir
 (`dn`) lists. An "as:" left unchanged is not added.
 
-### 3.6.2 PwrZTree mapping (design decision, revised 2026-10-26)
+### 3.6.2 VTree mapping (design decision, revised 2026-10-26)
 
-**Decision (product owner, 2026-10-26): PwrZTree's own prompts keep their own lists, in
+**Decision (product owner, 2026-10-26): VTree's own prompts keep their own lists, in
 `ZTW.HST`'s format.** The first decision (2026-10-14: one history for every prompt, PowerShell's)
 was "a mistake": a rename's Up showed PowerShell commands. Now:
 
@@ -908,15 +908,15 @@ was "a mistake": a rename's Up showed PowerShell commands. Now:
 | Filespec (`F`) | `fs` |
 | eXecute, and every PowerShell prompt | PowerShell's own history, unchanged |
 
-* The file is `$PwrZTreeHistoryPath`, by default `PwrZTree\ZTW.HST` in the user's application
-  data (Windows) or `$XDG_DATA_HOME/PwrZTree` (`~/.local/share`), never next to the module.
+* The file is `$VTreeHistoryPath`, by default `VTree\ZTW.HST` in the user's application
+  data (Windows) or `$XDG_DATA_HOME/VTree` (`~/.local/share`), never next to the module.
   The user may point the variable anywhere, for example at ZTreeWin's own file to share it.
-* The first time it is missing, PwrZTree copies ZTreeWin's: from its install folder
+* The first time it is missing, VTree copies ZTreeWin's: from its install folder
   (`Program Files\ZTree`), else next to the ZTreeWin or XTree Gold program `Get-Command` finds on
   PATH (`ZTW64.EXE`, `ZTW.EXE`, `XTG.EXE`, `XTGOLD.COM`).
 * Each accepted line goes first in its list (an unmarked copy of it moves; a marked one stays),
   64 unmarked entries are kept, and the file is read again and written whole at each one, so
-  two sessions do not lose each other's entries. Lines PwrZTree does not use are written back as
+  two sessions do not lose each other's entries. Lines VTree does not use are written back as
   they were.
 * A rename also goes into PowerShell's history as the command it is
   (`… | New-ItemName -Mask '…' | Rename-Item`), so it can be repeated at a prompt.
@@ -944,11 +944,11 @@ was "a mistake": a rename's Up showed PowerShell commands. Now:
 
 ### 3.7.2 Option table
 
-Default = value when no configuration file exists. "PwrZTree key" is the proposed `.psd1` key.
+Default = value when no configuration file exists. "VTree key" is the proposed `.psd1` key.
 
 **Page 1 — Support programs, international, logging & refreshing**
 
-| Code | Option | Values | Default | PwrZTree key / notes |
+| Code | Option | Values | Default | VTree key / notes |
 |---|---|---|---|---|
 | 1A | Editor | command line (batch params allowed; `%1` assumed if none) | `NOTEPAD.EXE` | `Editor` — default `$env:VISUAL`/`$env:EDITOR`, else `code`/`nano`/`notepad` per OS |
 | 1B | Alt-Editor | command line | `START NOTEPAD.EXE` | `AltEditor` |
@@ -970,7 +970,7 @@ Default = value when no configuration file exists. "PwrZTree key" is the propose
 
 **Page 2 — Display format, DW and FW format**
 
-| Code | Option | Values | Default | PwrZTree notes |
+| Code | Option | Values | Default | VTree notes |
 |---|---|---|---|---|
 | 2A | Characters wide | 80–400 (even) / MAX / AUTO | 96 | VT: `AUTO` only (terminal size); others ignored with warning |
 | 2B | Rows high | 25–200 / MAX / AUTO | 43 | as 2A |
@@ -995,7 +995,7 @@ Default = value when no configuration file exists. "PwrZTree key" is the propose
 |---|---|---|---|
 | 3A | Initial sort | Name, Extension, Date, Size, Unsorted, Length, Time, nuMber, Alpha | Name |
 | 3B | Initial sort order | Ascending / Descending | Ascending |
-| 3C | Sort character set | OEM / ANSI | OEM — PwrZTree: `Ordinal` / `Culture` / `Natural` |
+| 3C | Sort character set | OEM / ANSI | OEM — VTree: `Ordinal` / `Culture` / `Natural` |
 | 3D | Skip path sort for Alt-Copy/Move | Yes / No | No |
 | 3E | Split-screen sort | Same / Different | Same |
 | 3H | Remember file position per directory | Yes / No | No |
@@ -1017,7 +1017,7 @@ Default = value when no configuration file exists. "PwrZTree key" is the propose
 | 4C | Replace-policy prompt when target empty | Yes / No | Yes |
 | 4D | Pause at end of Ctrl/Alt-Copy/Move and binary compare | Yes / No | No |
 | 4E | Rename protection | None / Confirm / Attributes / Confirm & Attributes | Confirm |
-| 4H | Leading `.` means `*.` in filespecs/masks | Yes / No | No — PwrZTree default **No** and strongly recommended on Unix |
+| 4H | Leading `.` means `*.` in filespecs/masks | Yes / No | No — VTree default **No** and strongly recommended on Unix |
 | 4I | Trailing `*` with no `.` means `*.*` | Yes / No | No |
 | 4J | `<` and `>` are inclusive for dates/sizes | Yes / No | No |
 | 4N | Space toggles tag (Ctrl-Space without moving) | Yes / No | No |
@@ -1060,7 +1060,7 @@ Default = value when no configuration file exists. "PwrZTree key" is the propose
 | 6J | `< > ?` go to spell search | Yes / No | No |
 | 6K | `[ ]` go to spell search | Yes / No | No |
 | 6P | Print headers by default | On / Off | Off |
-| 6R | Recycle bin default for | None / Delete / Prune / Delete & Prune | Delete & Prune — PwrZTree: Windows Recycle Bin via `Microsoft.VisualBasic.FileIO`; Linux freedesktop Trash (`~/.local/share/Trash`); macOS `~/.Trash`; non-FS providers: no recycle |
+| 6R | Recycle bin default for | None / Delete / Prune / Delete & Prune | Delete & Prune — VTree: Windows Recycle Bin via `Microsoft.VisualBasic.FileIO`; Linux freedesktop Trash (`~/.local/share/Trash`); macOS `~/.Trash`; non-FS providers: no recycle |
 | 6T | Auto-answer timeout for errors | None, 1s, 3s, 10s, 30s, 1m, 3m, 10m, 30m | None |
 | 6U | Auto-answer for tagged-file errors | Cancel / Retry / Next / Skip | Cancel |
 | 6V | Auto-answer for Ctrl-Search errors | Cancel / Retry / Keep tags / Lose tags | Cancel |
@@ -1102,7 +1102,7 @@ config.
 (b) colours directories and files by attribute, (c) colours files by filespec rules, and (d)
 highlights a few status elements. Toggled at run time with Alt-F6 / Ctrl-Z (per manual: Ctrl-Z;
 file header: Alt-F6 `TODO(verify)` which key), disabled at start by CO-2D, alternate file via
-`/ZC`. PwrZTree must import this file.
+`/ZC`. VTree must import this file.
 
 **Grammar**
 
@@ -1196,7 +1196,7 @@ the byte run `1E 1B 70 2C 1A 18 1F 1F 00 3E 3E … 1E 70 3F` at offset 0x20 of t
 executables/scripts bright cyan, libraries/drivers green, source code bright magenta, text/docs
 bright white, archives white, config files brown, temp/backup files red.
 
-**PwrZTree generalisation**
+**VTree generalisation**
 
 * Theme stored as `theme.psd1`: role → colour, where a colour is a ZCOLORS phrase
   (`'Bri Yellow On Blue'`), an attribute byte (`0x1E`), or `$PSStyle`-compatible VT strings /
@@ -1210,7 +1210,7 @@ bright white, archives white, config files brown, temp/backup files red.
   ReadOnly attribute, or no owner write permission on Unix; `S` and `A` → **Win-only**, ignored
   elsewhere. Non-FS providers: filespec rules apply to leaf names; attribute rules do not apply;
   optional provider-specific roles (`REGVALUE`, `ENVVAR`) `TODO(verify)` whether wanted.
-* `Import-PwrZTreeColors -Path ZCOLORS.INI` converts to `theme.psd1`; `Export-PwrZTreeColors`
+* `Import-VTreeColors -Path ZCOLORS.INI` converts to `theme.psd1`; `Export-VTreeColors`
   writes ZCOLORS syntax (when all colours are within the 16-colour palette).
 
 ---
@@ -1222,7 +1222,7 @@ bright white, archives white, config files brown, temp/backup files red.
 View, Alt-View (internal unless CO-1C/1D configure an external program), Ctrl-View (all tagged
 files; starts at first tagged unless CO-5C), Autoview (F7: file list + live preview; viewer keys
 via Shift), and F1 help. The original loaded the whole file into memory (practical cap ~0.5–2
-GB, with a "showing only first N MB" notice). PwrZTree: memory-mapped / streamed paging
+GB, with a "showing only first N MB" notice). VTree: memory-mapped / streamed paging
 (`FileStream` + line index built lazily), so there is no hard cap; content providers without
 seek are read fully up to a configurable cap (default 64 MB) with the same notice.
 
@@ -1241,7 +1241,7 @@ Auto-detection picks Alpha/Hex and the encoding from content unless CO-5B.
 ### 3.8.3 Display controls
 
 * **Charset**: OEM (code page, `/CP:nnn` sets which), ANSI, EBCDIC (if CO-5E), and in Alpha/Wrap
-  the detected UTF-8 / UTF-16LE / UTF-16BE; Shift reverses the cycle. PwrZTree: the cycle is
+  the detected UTF-8 / UTF-16LE / UTF-16BE; Shift reverses the cycle. VTree: the cycle is
   UTF-8 → UTF-16LE → UTF-16BE → Latin-1 → OEM (Win: `[Console]::OutputEncoding` legacy code page;
   Unix: configurable code page, default 437) → EBCDIC (cp037, opt-in). Requires
   `System.Text.Encoding.CodePages` registration on pwsh 7.
@@ -1279,7 +1279,7 @@ Edit / Alt-Edit launch the configured editors (not in Hex mode). **Gather**: cho
 (Up/Down/Home/End, Enter), choose end line, then target: file name (appended, created if
 needed; batch params allowed), printer device, or `CLIP:`; F2 clear clipboard, F4 copy, F5
 append, F6 blank-line gap; Ctrl-C/Ctrl-Ins = F4. With Line mode on, F4/F5 copy/append the current
-line directly. PwrZTree: clipboard via `Set-Clipboard` (needs `xclip`/`wl-copy` on Linux; fall
+line directly. VTree: clipboard via `Set-Clipboard` (needs `xclip`/`wl-copy` on Linux; fall
 back to OSC 52 escape sequence), printers **Win-only** (`Out-Printer`), `CLIP:` keeps its meaning.
 
 ### 3.8.7 Hex editor
@@ -1292,7 +1292,7 @@ confirmation); F8 undo unsaved; Esc cancel. Status shows offset and hex/char/dec
 ### 3.8.8 Archives
 
 If enabled for the view command (CO-5D) and the file is an archive, the viewer shows the
-archiver's listing; switching mode shows the raw bytes. PwrZTree: ZIP via
+archiver's listing; switching mode shows the raw bytes. VTree: ZIP via
 `System.IO.Compression`, tar/tgz via `System.Formats.Tar` (.NET 7+), others via optional
 external tools (see ARCHIVER.BB2, 3.14).
 
@@ -1345,7 +1345,7 @@ directory/branch that meet criteria relative to a second directory — Identical
 Older, Size-different, Binary-different, Case-sensitive names — defaults on page 7 and
 optionally remembered (CO-7C), with 2 s / 1 h tolerances (CO-7A/B).
 
-### 3.9.2 PwrZTree
+### 3.9.2 VTree
 
 * **Built-in diff viewer** (default `CompareTool = 'internal'`): Myers/LCS line diff with
   resynchronisation, side-by-side or stacked, the TFC toggles above as keys, hex mode for
@@ -1434,19 +1434,19 @@ keeping names to `\bak\logs`, answer "Yes" to automatic replacement:
 ESC,f*.log,RET,RET,STOP_IF_NOMATCH,CTRL_T,CTRL_C,RET,\bak\logs,RET,y
 ```
 
-### 3.10.3 PwrZTree
+### 3.10.3 VTree
 
 * Keep `.ztm` syntax as an import/run format; native macros are stored as `.ztm` text too (it is
   already a key-sequence language), plus an object form for programmatic use:
-  `Invoke-PwrZTreeMacro -Keys 'ESC','f','*.log','RET'`.
+  `Invoke-VTreeMacro -Keys 'ESC','f','*.log','RET'`.
 * Key codes map to `[ConsoleKeyInfo]`; recording captures the decoded key events (not raw VT
   bytes). Terminal limitation: some combinations are indistinguishable on Unix terminals
   (`Ctrl-I`=Tab, `Ctrl-M`=Enter, `Ctrl-H`=Backspace, `Ctrl-[`=Esc, many `Ctrl-Shift-x`), and
-  Alt is often intercepted by the terminal/OS (macOS Option). PwrZTree provides an alternate
+  Alt is often intercepted by the terminal/OS (macOS Option). VTree provides an alternate
   binding (e.g. `Esc` prefix as Alt) and macros recorded on one platform replay by **code**,
   not by byte sequence. Flag: `CTRL_[`/`CTRL_]`/`CTRL_BKSL` not reliably available on Unix.
 * Search order for `@name`: current FileSystem directory → config dir `macros/` → module dir.
-* Directives evaluate against PwrZTree state; `BEEP` → BEL (`` `a ``).
+* Directives evaluate against VTree state; `BEEP` → BEL (`` `a ``).
 
 ---
 
@@ -1471,7 +1471,7 @@ mouse — in 2.4 `/M` is needed to *keep* QuickEdit `TODO(verify)` semantics).
 | Viewer | click above/below centre scrolls | | wheel |
 | F9 menu | select | run or expand | |
 
-PwrZTree: VT mouse tracking (`CSI ?1000h` button events, `?1002h` drag, `?1006h` SGR extended
+VTree: VT mouse tracking (`CSI ?1000h` button events, `?1002h` drag, `?1006h` SGR extended
 coordinates) on all platforms; double-click synthesised by timing (default 400 ms, configurable);
 buttons 8/9 (back/forward) when the terminal reports them; Shift/Ctrl modifiers from the SGR
 modifier bits — note many terminals reserve Shift-click for their own text selection, so the
@@ -1489,17 +1489,17 @@ in" directory becomes the initial directory and also selects an alternate config
 (3.14); disable QuickEdit to use the mouse; to let Alt-Quit change the caller's directory, start
 via the generated `ZTWIN.BAT`; Ctrl-Quit opens a shell in the current directory.
 
-PwrZTree equivalents:
+VTree equivalents:
 
-* It runs **inside** pwsh: `Start-PwrZTree` returns to the same session, so **Alt-Quit is just
+* It runs **inside** pwsh: `Start-VTree` returns to the same session, so **Alt-Quit is just
   `Set-Location`** to the last current location (any provider) — no wrapper batch file.
   Ctrl-Quit = quit and leave the user at the prompt in that location (same thing), or
   `-NewShell` to spawn a nested `pwsh`.
-* Launchers: profile function/alias (`Set-Alias zt Start-PwrZTree`), Windows Terminal profile
-  (`pwsh -NoExit -Command Start-PwrZTree`), `.desktop` file on Linux, Terminal/iTerm profile on
+* Launchers: profile function/alias (`Set-Alias zt Start-VTree`), Windows Terminal profile
+  (`pwsh -NoExit -Command Start-VTree`), `.desktop` file on Linux, Terminal/iTerm profile on
   macOS, Explorer context menu via registry (Win-only, replacement for `ZTREE.INF`), Finder
   Quick Action / Nautilus script (optional).
-* Font/size/position are the terminal's business; PwrZTree only needs a font with box-drawing
+* Font/size/position are the terminal's business; VTree only needs a font with box-drawing
   glyphs and falls back to ASCII frames (`-Ascii`) when the terminal lacks them.
 
 ---
@@ -1511,11 +1511,11 @@ PwrZTree equivalents:
 `ZTW [/video] [/progs] [/options] [A..Z] [paths] [filespecs] [/K[macro]]` — switches upper case,
 any order except `/K…` which must be last. Command line overrides configuration.
 
-| Switch | Meaning | PwrZTree parameter of `Start-PwrZTree` | Portability |
+| Switch | Meaning | VTree parameter of `Start-VTree` | Portability |
 |---|---|---|---|
 | `/2 /3 /4 /5 /6 /8` | 25/34/43/50/60/28 rows | — (terminal size) | n/a under VT |
 | `/Eeditor` `/Vviewer` | editor / viewer | `-Editor`, `-Viewer` | |
-| `/?` | usage | `Get-Help Start-PwrZTree` | |
+| `/?` | usage | `Get-Help Start-VTree` | |
 | `/API`, `/APIT` | OS copy API, preserve ADS (APIT also timestamps) | `-PreserveStreams` | ADS Win-only |
 | `/B` | no beeps | `-Quiet` | |
 | `/CP:nnn` | OEM code page for viewer | `-CodePage` | |
@@ -1550,13 +1550,13 @@ any order except `/K…` which must be last. Command line overrides configuratio
 | filespecs (must contain `*` or `?`) | initial filespec | `-Filespec <string[]>` | |
 | `/K<keys>` `/K@file` | startup macro (ignored when a volume file loads) | `-Macro <string>` / `-MacroPath <path>` | |
 
-### 3.13.2 PwrZTree command surface
+### 3.13.2 VTree command surface
 
-* `Start-PwrZTree [[-Path] <string[]>] [-Filespec …] [options above]` — full-screen interactive
+* `Start-VTree [[-Path] <string[]>] [-Filespec …] [options above]` — full-screen interactive
   session; on exit sets location (Alt-Quit semantics) when `-PassThru:$false`.
-* `Show-PwrZTree [[-Path] …] [-PassThru] [-Multiple]` — same UI used as a **picker**: on Enter
+* `Show-VTree [[-Path] …] [-PassThru] [-Multiple]` — same UI used as a **picker**: on Enter
   returns the highlighted item (or tagged items with `-Multiple`) to the pipeline, like
-  `Out-GridView -PassThru`. Useful as `Show-PwrZTree ~/src -Multiple | Copy-Item -Destination …`.
+  `Out-GridView -PassThru`. Useful as `Show-VTree ~/src -Multiple | Copy-Item -Destination …`.
 * Precedence: parameter > `$PSDefaultParameterValues` > config `.psd1` > built-in default.
 
 ---
@@ -1600,7 +1600,7 @@ segment := chars with * and ? wildcards (do not cross "\") | "**"   # ** spans z
 
 Matched directories (and their subtrees) are skipped by branch and full-disk logging, not by
 explicit single-directory logging; Alt-Log "unlogged branches only" forces them. Reloaded at
-start and after Alt-F10 F3; `/ZN` disables. PwrZTree: `exclude.txt` (same syntax, `/` or `\`
+start and after Alt-F10 F3; `/ZN` disables. VTree: `exclude.txt` (same syntax, `/` or `\`
 accepted, case-insensitive on Windows/macOS, case-sensitive on Linux), patterns may be
 provider-qualified (`HKLM:\SOFTWARE\Classes\**`, `/proc`, `/sys`, `**/node_modules`,
 `**/.git`). Default list per OS (Windows: `*:\$Recycle.Bin`, `*:\System Volume Information`;
@@ -1618,8 +1618,8 @@ path   := quoted or unquoted path; * ? wildcards; **\ spans levels; trailing \* 
           env vars allowed; driveless = current drive; relative = relative to last C=
 ```
 
-A single `L=` or `T=` leaves that directory current at the end. PwrZTree: same syntax as
-`.zls`, plus provider-qualified paths; also exposed as `Invoke-PwrZTreeList`.
+A single `L=` or `T=` leaves that directory current at the end. VTree: same syntax as
+`.zls`, plus provider-qualified paths; also exposed as `Invoke-VTreeList`.
 
 ### 3.14.4 ARCHIVER.BB2 (Win-oriented)
 
@@ -1653,30 +1653,30 @@ selected names (`@list`, `-@<list`). Sizes may contain spaces/commas. Env vars a
 commands. Loaded once at start. The entry for a format is also used for "extract" from the
 viewer and Alt-F5.
 
-PwrZTree: built-in ZIP and TAR(.gz) support on all platforms; `archivers.psd1` describes
+VTree: built-in ZIP and TAR(.gz) support on all platforms; `archivers.psd1` describes
 external tools in a structured way (`List`, `Extract`, `Add`, `Delete` as argument arrays,
 `Signature` as byte array + offset, `Parser` as a script block or regex instead of column
 indices). A BB2 importer is optional (`TODO(verify)` value): most listed archivers are obsolete
 DOS/Windows tools; 7-Zip (`7z`/`7zz`) is the only one broadly cross-platform.
 
-### 3.14.5 PwrZTree file set
+### 3.14.5 VTree file set
 
-| PwrZTree file | Dir | Replaces |
+| VTree file | Dir | Replaces |
 |---|---|---|
-| `PwrZTree.psd1` | config | `ZTW.INI` |
+| `VTree.psd1` | config | `ZTW.INI` |
 | `theme.psd1` | config | colour part of `ZTW.INI` + `ZCOLORS.INI` |
 | `menu.psd1` | config | `ZTW.ZAM` (+ `.bak` copy for `ZTW.ZA$`) |
 | `exclude.txt` | config | `ZNOLOG.INI` |
 | `archivers.psd1` | config | `ARCHIVER.BB2` |
 | `open.psd1` (extension → script block string) | config | `ext.BAT` handlers |
-| `ZTW.HST` | `$PwrZTreeHistoryPath` (user data) | PwrZTree's own prompts' lists, ZTreeWin's format (3.6.2); commands → PSReadLine history |
+| `ZTW.HST` | `$VTreeHistoryPath` (user data) | VTree's own prompts' lists, ZTreeWin's format (3.6.2); commands → PSReadLine history |
 | `macros\*.ztm`, `last.ztm` | data | `ZSAVE.ZTM` |
 | `lists\*.zls` | data | `ZLIST.ZLS` |
 | `volumes\*.json` | data | `TEMP.ZLOG` |
 | `logs\errors-YYYYMMDD@HHMMSS.log`, `keys.log` | data | `ZTWERR.LOG`, `ZKEYS.LOG` |
-| `PwrZTree-<pid>\` with `lock` file | temp | `ZTMP###` + `ZTW.PID` |
+| `VTree-<pid>\` with `lock` file | temp | `ZTMP###` + `ZTW.PID` |
 
-Multiple concurrent sessions: unlike the original (last writer wins for INI/HST/ZAM), PwrZTree
+Multiple concurrent sessions: unlike the original (last writer wins for INI/HST/ZAM), VTree
 writes config/history atomically (write temp + `Move-Item -Force`) and merges history on save
 (append-only list + marks) so concurrent sessions do not clobber each other.
 
@@ -1689,9 +1689,9 @@ writes config/history atomically (write temp + `Move-Item -Force`) and merges hi
    `$Item` (current provider item object), `$Path`, `$PSPath`, `$Drive`, `$Directory`,
    `$DirectoryName`, `$BaseName`, `$Extension`, `$IsDirectory`, `$Tagged` (items),
    `$TaggedPaths`, `$Opposite` (same shape, split screen), `$BranchRoot`, `$Parent`,
-   `$Provider`, `$PwrZTree` (session: `Home`, `ConfigPath`, `DataPath`, `Temp`, `MenuPath`,
+   `$Provider`, `$VTree` (session: `Home`, `ConfigPath`, `DataPath`, `Temp`, `MenuPath`,
    `ToolsPath`, `Version`, `Viewer` (`Line`, `Search`)). Child processes additionally get
-   `$env:PWRZTREE_*`. This replaces `%`-parameters, `%#ZT…%` variables and `#ZT…` tokens.
+   `$env:VTREE_*`. This replaces `%`-parameters, `%#ZT…%` variables and `#ZT…` tokens.
 2. **Script storage.** `.psd1` files cannot hold script blocks; store script text and compile
    with `[scriptblock]::Create()`. Executing user scripts from config is by design; document
    that the config dir must be user-owned (`TODO(verify)` whether to refuse group/world-writable
@@ -1700,10 +1700,10 @@ writes config/history atomically (write temp + `Move-Item -Force`) and merges hi
    expansion with the 3.4.3 quoting rule and run through `cmd.exe /c` (**Win-only**); `Shell =
    'sh'` uses POSIX quoting and `/bin/sh -c`. Imported legacy items are flagged in the menu.
 4. **History.** Commands → PowerShell/PSReadLine history (`AddToHistory`, `HistorySavePath`);
-   PwrZTree's own prompts (rename, Copy/Move's "as:" and "to:", filespec) → their lists in
-   `$PwrZTreeHistoryPath`, `ZTW.HST`'s format (3.6.2).
-5. **Configuration.** `PwrZTree.psd1` read with `Import-PowerShellDataFile`, keys named as in
-   3.7.2, unknown keys warned about; `Set-PwrZTreeOption -Name -Value` / `Get-PwrZTreeOption`
+   VTree's own prompts (rename, Copy/Move's "as:" and "to:", filespec) → their lists in
+   `$VTreeHistoryPath`, `ZTW.HST`'s format (3.6.2).
+5. **Configuration.** `VTree.psd1` read with `Import-PowerShellDataFile`, keys named as in
+   3.7.2, unknown keys warned about; `Set-VTreeOption -Name -Value` / `Get-VTreeOption`
    for scripting; option codes (`'CO-4E'`) accepted as aliases for familiarity. Locations per
    §3.0.5; `-ConfigPath` for alternate sets.
 6. **Colours.** `theme.psd1` rendered through `$PSStyle` / raw SGR; respect
@@ -1715,11 +1715,11 @@ writes config/history atomically (write temp + `Move-Item -Force`) and merges hi
    `[Console]::WindowWidth/Height` polled for resize (and `SIGWINCH` via `PosixSignalRegistration`
    on Unix). No `SetConsoleScreenBufferSize`, no `ReadConsoleOutput`; window-size switches
    become no-ops.
-8. **Macros.** `.ztm` key-sequence files; `Invoke-PwrZTreeMacro` takes a string or a `[string[]]`
+8. **Macros.** `.ztm` key-sequence files; `Invoke-VTreeMacro` takes a string or a `[string[]]`
    of codes; recording to `macros/last.ztm`; key codes resolved to `[ConsoleKeyInfo]`, with
    documented terminal limitations (3.10.3).
-9. **Command-line → cmdlets.** `Start-PwrZTree` (interactive, Alt-Quit = `Set-Location`) and
-   `Show-PwrZTree -PassThru` (picker) with the parameter mapping in 3.13.1; positional `-Path`
+9. **Command-line → cmdlets.** `Start-VTree` (interactive, Alt-Quit = `Set-Location`) and
+   `Show-VTree -PassThru` (picker) with the parameter mapping in 3.13.1; positional `-Path`
    accepts any PSDrive path and pipeline input by `PSPath`.
 10. **Launching programs.** Synchronous: leave alternate screen, run in the same terminal
     (`& $exe @args` or `Start-Process -Wait -NoNewWindow`), restore and refresh. Asynchronous:

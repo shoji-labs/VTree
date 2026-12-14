@@ -14,10 +14,10 @@ directory".
 
   | Level | Folder | Who writes it |
   |---|---|---|
-  | Module | `<module>/Configuration/` | PwrZTree: ZTW's behaviour, full fidelity. Never edited by the user (an update replaces it). |
-  | AllUsers | `Split-Path $PROFILE.AllUsersAllHosts` + `/PwrZTree/` | an administrator |
-  | CurrentUser | `Split-Path $PROFILE.CurrentUserAllHosts` + `/PwrZTree/` (`~\Documents\PowerShell\PwrZTree`, `~/.config/powershell/PwrZTree`) | the user. Next to their profile, so a profile repository (the user's MyPowerShell) versions and syncs it across machines. |
-  | Session | `Enter-ZTree -ConfigPath <folder>` | one session (ZTW's alternate configuration directory) |
+  | Module | `<module>/Configuration/` | VTree: ZTW's behaviour, full fidelity. Never edited by the user (an update replaces it). |
+  | AllUsers | `Split-Path $PROFILE.AllUsersAllHosts` + `/VTree/` | an administrator |
+  | CurrentUser | `Split-Path $PROFILE.CurrentUserAllHosts` + `/VTree/` (`~\Documents\PowerShell\VTree`, `~/.config/powershell/VTree`) | the user. Next to their profile, so a profile repository (the user's MyPowerShell) versions and syncs it across machines. |
+  | Session | `Enter-VTree -ConfigPath <folder>` | one session (ZTW's alternate configuration directory) |
 
 - **One file per topic, the same name at every level**: `Rename.ps1` (the
   rename language, below), later `Options.psd1` (Alt-F10's options:
@@ -32,7 +32,7 @@ directory".
 - **Nothing silently** (design rule): a file that fails to load (parse
   error, a throwing script, a blocked script) is skipped with its error in
   the status line and on F1's configuration page; the levels under it still
-  apply. `Get-ZTreeConfiguration` returns the effective entries, each with
+  apply. `Get-VTreeConfiguration` returns the effective entries, each with
   its `Level` and `Path`, so "where does this behaviour come from" has an
   answer.
 - Files are read again when their `LastWriteTime` changes (checked when a
@@ -42,7 +42,7 @@ directory".
   "the integration with PwrSqlite needs to be via configuration", and the
   image viewer to come "needs to be a plugin model". Which viewer opens a
   file is data; no viewer, reader or module is named in code. The module's
-  level is `src/PwrZTree/Configuration/Viewers.psd1`, built next to the
+  level is `src/VTree/Configuration/Viewers.psd1`, built next to the
   assembly (`lib/Configuration`). Levels: Module, AllUsers, CurrentUser
   (Session not yet: `-ConfigPath` is not built). An
   entry: `Name`, `Extensions`, `Requires` (commands that must exist, else
@@ -93,8 +93,8 @@ theme for the Window style MacOs/WindowsOs".
   success, orange for failure, as Claude Code's daltonized themes);
   **Dark ANSI** (the built-in) and **Light ANSI** (only the 16 colours, so
   they follow the terminal's scheme).
-- **Choosing:** `$PwrZTreeTheme` (a name; default XTreeGold) and
-  `$PwrZTreeWindowStyle` (`MacOS`, `Windows`; overrides the theme's chrome),
+- **Choosing:** `$VTreeTheme` (a name; default XTreeGold) and
+  `$VTreeWindowStyle` (`MacOS`, `Windows`; overrides the theme's chrome),
   set in the profile. **Alt+F6** (ZTW's colour toggle) opens the picker:
   each theme is shown as the cursor reaches it (`ContextMenu.SelectionChanged`),
   Enter keeps it, Esc goes back; then the two window styles. A choice sets
@@ -103,7 +103,7 @@ theme for the Window style MacOs/WindowsOs".
 - **The choice is kept** (user, 2026-10-28: "my theme selection is not
   saved"): Alt+F6 writes it to the current user's `Settings.psd1` (next to
   their profile, `UserSettings`; data only, `Theme` and `WindowStyle`), and
-  a session starts with it: `$PwrZTreeTheme` if set, else the setting, else
+  a session starts with it: `$VTreeTheme` if set, else the setting, else
   XTreeGold. The status line says where it was kept, or that it lasts this
   session only (no profile folder, the file not writable).
 - **Roles say Container and Item** (user, same day), not Folder and File; a
@@ -129,14 +129,14 @@ of the design below is the help content itself.
 The earlier design, kept for the help content. User: "the F1 of the app
 should be a fancy get-help page, same for other cmdlets".
 
-- **PwrZTree's help is PowerShell help.** Every exported cmdlet
-  (`Enter-ZTree`, `Convert-FromJson`, `Convert-FromXml`, `New-ItemName`,
-  `Get-ZTreeConfiguration`...) has full help, and each window and prompt
-  has an `about_PwrZTree_*` topic (`DirectoryWindow`, `FileWindow`,
+- **VTree's help is PowerShell help.** Every exported cmdlet
+  (`Enter-VTree`, `Convert-FromJson`, `Convert-FromXml`, `New-ItemName`,
+  `Get-VTreeConfiguration`...) has full help, and each window and prompt
+  has an `about_VTree_*` topic (`DirectoryWindow`, `FileWindow`,
   `Viewer`, `Rename`, `PSItemSpec`, `Configuration`, `Keys`). Written in
   Markdown under `docs/help/`, built to MAML and `about_*.help.txt`
-  (Microsoft.PowerShell.PlatyPS) into the module, so `Get-Help Enter-ZTree
-  -Full` and `Get-Help about_PwrZTree_Rename` work at a plain prompt too.
+  (Microsoft.PowerShell.PlatyPS) into the module, so `Get-Help Enter-VTree
+  -Full` and `Get-Help about_VTree_Rename` work at a plain prompt too.
 - **F1 shows the topic of where you are**, in a help window (full screen,
   as the viewer): the tree, the file list, the viewer, a rename or filespec
   prompt each open their topic. At an eXecute prompt F1 stays PSReadLine's
@@ -150,7 +150,7 @@ should be a fancy get-help page, same for other cmdlets".
   links that **navigate inside the window** (a cmdlet or about topic:
   Enter or a click opens it, Backspace goes back) and web addresses as
   OSC 8. The viewer's keys work (search, go to, wrap).
-- **Any command's help opens there**, not only PwrZTree's: a related link
+- **Any command's help opens there**, not only VTree's: a related link
   to `Rename-Item`, or the command under the cursor in a prompt.
 - **Key tables come from the keymap**, never written by hand: the keymap
   is data and rebindable, so a fixed table would be wrong after a rebind.
@@ -161,13 +161,13 @@ should be a fancy get-help page, same for other cmdlets".
 
 ## Plug-ins
 
-PwrZTree is a small core plus plug-ins, and plug-ins are ordinary
+VTree is a small core plus plug-ins, and plug-ins are ordinary
 PowerShell modules. The core knows no file formats; everything
 format-specific arrives as a plug-in. Archives are the first one.
 
 | Extension point | What a plug-in provides | Examples |
 |---|---|---|
-| **Providers** | A PSProvider. Nothing PwrZTree-specific: importing the module makes its drives and provider paths browsable, because the UI works on any provider. | archives (zip, tar), later 7z/rar, cloud storage, SQLite |
+| **Providers** | A PSProvider. Nothing VTree-specific: importing the module makes its drives and provider paths browsable, because the UI works on any provider. | archives (zip, tar), later 7z/rar, cloud storage, SQLite |
 | **Viewers** | A renderer for an item: given the item and a viewport (rows, columns, cell pixel size, terminal graphics capabilities), it returns what to draw. Chosen by extension, content type or provider. | text/hex (built in), images, SVG, Markdown, PDF pages |
 | **Commands** | Extra keys or menu entries that act on the current or tagged items. | later |
 | **Decorators** | Per-item and per-container state shown as badges, name colours and heavy paths (see "Status marks"), computed in the background and refreshed on change. | git (status letters and colours, branch and ahead/behind), later e.g. sync status of cloud folders |
@@ -178,12 +178,12 @@ Rules:
   entry names its plug-in (`Module`: a module's name, or the parts of its
   `.psm1`/`.psd1` path from the configuration file's folder, joined by
   `Path.Combine`; user: "use join path and don't hard code / or \"), and
-  PwrZTree imports it where the
+  VTree imports it where the
   entry's PowerShell runs. Nothing is discovered: no module manifest is
-  read for declarations (the earlier `PrivateData.PwrZTree` level is gone).
+  read for declarations (the earlier `PrivateData.VTree` level is gone).
   Providers need no registration at all.
 - **Image viewers are the first** (see "Images in the viewer"): `Svg` and
-  `Video` are modules of their own (`src/PwrZTree/Configuration/Plugins/`,
+  `Video` are modules of their own (`src/VTree/Configuration/Plugins/`,
   built to `lib/Configuration/Plugins/`), each a function that writes pictures for `$Path` at
   `$Width` x `$Height`, `$Fps` a second.
 - Plug-ins are cross-platform pwsh 7 modules like the core, and degrade

@@ -83,7 +83,7 @@ MVC, like the tree:
   `SessionMode.FollowFiles` is the one place that decides: the active
   drive's cursor on a folder not logged shows "Not logged"; logging it
   (Enter, `+`) lists its items (the model's `Changed` for the cursor's
-  node); releasing it (`-`) clears the list. The folder PwrZTree starts in
+  node); releasing it (`-`) clears the list. The folder VTree starts in
   is logged at start, as ZTW's is.
 - **A container is read a viewport at a time** (user, 2026-10-28: "a ship
   blocker for v1.0"; "it must be general: `Get-ChildItem | Select-Object
@@ -186,7 +186,7 @@ User: "implement the must have" (docs/roadmap-1.0.md).
   (131 items in 60 folders), Ctrl-T on the drive then Ctrl-G (tagged
   only), F1, the Jobs entry and its acknowledgement. **Ctrl-S paused the
   console's output** (XOFF) in a ConPTY session, and Ctrl-B is wmux's
-  prefix: neither reaches PwrZTree there.
+  prefix: neither reaches VTree there.
 
 ## Item operations: Copy, Move, Rename (built 2026-10-25)
 
@@ -278,7 +278,7 @@ so design taking this into consideration".
     (`Operations.DeleteScript`, `PruneScript`): the item is still there
     and is a file or folder, not a link; a folder is still empty (else
     "Alt+P prunes"); every pruned folder is inside the branch. They never
-    use `-Recurse`, and `-Confirm:$false` only because PwrZTree's prompts
+    use `-Recurse`, and `-Confirm:$false` only because VTree's prompts
     are the confirmation.
   - **Deleted items leave `$Tagged`** (user, 2026-12-06: "when $Tagged
     elements are removed from disk using the Delete command, they don't
@@ -431,7 +431,7 @@ first"):
   `{n:D3}` of `$Date.DayOfYear`, `cc` `{n:D2}` of the century. ZTW's
   letters map to .NET's (`mm`→`MM`, `nn`→`mm`, `hh`→`HH`, `t`→`f`,
   `tt`→`ff`); template characters become quoted literals of the format.
-  `ConvertTo-WordCaps` is PwrZTree's (ZTW's Word Caps is not
+  `ConvertTo-WordCaps` is VTree's (ZTW's Word Caps is not
   `TextInfo.ToTitleCase`, which leaves all-caps words alone).
 - **Which syntax a line is**: legacy when one of the translators' `Match`
   fits it (three `"`; only mask characters and name characters); modern
@@ -471,7 +471,7 @@ first"):
     `@{PSPath=…}`. So `RenamedItem.ToString()` is the item's path with
     wildcards escaped; `NewName` binds by property name.
 - **Built (2026-10-26):**
-  - `src/PwrZTree/Configuration/Rename.ps1` is the module's level: the
+  - `src/VTree/Configuration/Rename.ps1` is the module's level: the
     translators, built into `lib/Configuration`.
   - `RenameLanguage` loads each level with `New-Module -ReturnResult`
     (its functions private, `ConvertTo-WordCaps` exported for the
@@ -508,7 +508,7 @@ first"):
   - Copy and Move ask "as:" (a rename line, `ws`; unchanged, the items
     keep their names), then "to:" (`dp`), as ZTW does.
 - **Each kind of prompt has its own history list** (user, 2026-10-26:
-  this "is a PwrZTree specific history"; the history spec is §3.6.2). The
+  this "is a VTree specific history"; the history spec is §3.6.2). The
   lists are ZTreeWin's, in its `ZTW.HST` format (`ZtwHistory`), not views
   of PowerShell's history: the first design here was, until the user
   called that a mistake.
@@ -541,6 +541,6 @@ first"):
   name clashes found before renaming (`Rename-Item` reports them).
 - Other places the language is used (§3.3.1): Copy/Move "as:", Make dir's
   colon pairs.
-- Documentation: an `about_PwrZTree_Rename` help topic, from §3.3 and the
+- Documentation: an `about_VTree_Rename` help topic, from §3.3 and the
   effective operators' `Description` and `Examples` (a user's operator is
   documented by its own entry), read with `Get-Help` at a prompt (below).

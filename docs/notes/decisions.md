@@ -7,15 +7,15 @@ Design notes moved out of `CLAUDE.md` (2026-11-25): decisions, measurements and 
 | Decision | Choice | Date |
 |---|---|---|
 | Implementation | **C# binary module** for pwsh 7 (one assembly, all platforms). Cmdlets, rendering, input and tree scanning in C#; configuration may be `.psd1`. | 2026-10-14 |
-| History | Commands: PowerShell's history. PwrZTree's own prompts: ZTreeWin's lists in `ZTW.HST` format at `$PwrZTreeHistoryPath` (rule 5) | 2026-10-14, revised 2026-10-26 |
-| Repository | **Private** GitHub repo `HomeOps/PwrZTree` | 2026-10-14 |
-| Tag set | Global variable `$Tagged` (live PwrZTree collection) | 2026-10-14 |
+| History | Commands: PowerShell's history. VTree's own prompts: ZTreeWin's lists in `ZTW.HST` format at `$VTreeHistoryPath` (rule 5) | 2026-10-14, revised 2026-10-26 |
+| Repository | **Private** GitHub repo `HomeOps/VTree` | 2026-10-14 |
+| Tag set | Global variable `$Tagged` (live VTree collection) | 2026-10-14 |
 | Interaction model | **Session mode** entered by hotkey, with the live pwsh prompt at the bottom; no `Show-`/`Start-` cmdlet | 2026-10-14 |
 | v1 scope | Core browser (tree + item list on any PSDrive, navigation, filespec, tagging, copy/move/delete/rename, eXecute with pwsh completion, tagged items to the pipeline, ZTW look) **plus the viewer** (user, 2026-10-24: text and hex at any size, structured JSON/XML through `Convert-FromJson`/`Convert-FromXml`, databases through PwrSqlite). Compare, F9 menu, macros, mirror/graft come later. | 2026-10-14, viewer added 2026-10-24 |
 | Archives | **Moved to 1.1** (user, 2026-10-24: "move archives to 1.1"): the provider module below ships after 1.0. | 2026-10-24 |
 | Path to 1.0 | 1. session mode in the module (hotkey); 2. hide what does not work; 3. real copy/move/delete/rename/make dir with ZTW's prompts; 4. the viewer; 5. Linux over SSH and macOS; 6. Gallery publishing, tag 1.0. | 2026-10-24 |
 | Priorities for 1.0 (user, 2026-10-24) | **The viewer first** ("this is important, do it"). File operations with ZTW's prompts are **low priority** ("low-priority in context"). **1.0 is tested on Windows only**: Linux and macOS (step 5) come after it. **Gallery publishing is delayed.** | 2026-10-24 |
-| Platforms verified | **The user verified PwrZTree on macOS and Linux** (2026-10-28: "I have verified in Mac and Linux"), beyond the Windows of 1.0's plan. CI's runs on those platforms have not run since 2026-10-27 (Actions billing), so they are verified by hand, not by the suite. | 2026-10-28 |
+| Platforms verified | **The user verified VTree on macOS and Linux** (2026-10-28: "I have verified in Mac and Linux"), beyond the Windows of 1.0's plan. CI's runs on those platforms have not run since 2026-10-27 (Actions billing), so they are verified by hand, not by the suite. | 2026-10-28 |
 
 ### Archives (1.1)
 
@@ -24,13 +24,13 @@ directory. **Archives are a PowerShell provider** (a `NavigationCmdletProvider`
 delivered as a plug-in module, see "Plug-ins"), which is the correct design: `$PWD` can then
 point inside an archive like anywhere else (rule 4), and `Set-Location`,
 `Get-ChildItem`, `Get-Content` and `Copy-Item` work on archive contents
-from the plain prompt, with or without the UI. PwrZTree's UI uses the
+from the plain prompt, with or without the UI. VTree's UI uses the
 provider like any other; it has no archive code of its own.
 
 Resolved when PwrArchive shipped (2026-11-25, [ocalvo/PwrArchive](https://github.com/ocalvo/PwrArchive)),
 mounted from `Viewers.psd1`'s `Archive` entry:
 - **Addressing:** a mounted PSDrive per archive (`Mount-Archive` names it
-  after the file); PwrZTree works on any PSDrive, so the tree, `L` and
+  after the file); VTree works on any PSDrive, so the tree, `L` and
   eXecute all take it unchanged. Provider-qualified paths were not needed.
 - **In the tree, not a viewer** (user, 2026-11-25, on the first version,
   which opened a viewer with the drive as its own tree: "the idea is not to
@@ -60,8 +60,8 @@ mounted from `Viewers.psd1`'s `Archive` entry:
   bare gz; `.7z/.rar/.xz/.bz2` stay closed. Detection is by magic bytes.
 - **Nesting:** an archive inside an archive is a follow-up (`Mount()` is
   `FileInfo`-gated); a bundle lists its members as plain entries.
-- It ships as its own module, named **PwrArchive** (not `PwrZTree.Archive`):
-  the `Pwr<Domain>` convention, useful without PwrZTree.
+- It ships as its own module, named **PwrArchive** (not `VTree.Archive`):
+  the `Pwr<Domain>` convention, useful without VTree.
 
 ## Provider mapping notes
 

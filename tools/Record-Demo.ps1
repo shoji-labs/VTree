@@ -6,12 +6,12 @@
 .DESCRIPTION
     Opens a full-screen Windows Terminal window running the demo on a throwaway
     sandbox, without your profile, theme or history (its own history file),
-    and with -PlayFile, so the keys are played inside PwrZTree: nothing is sent
+    and with -PlayFile, so the keys are played inside VTree: nothing is sent
     to the desktop and your mouse is never touched. Meanwhile the window is
     captured with PrintWindow (it may be behind other windows, not minimised)
     at -Fps, each frame scaled to -Width, until the demo quits and the window
     closes. ffmpeg then makes the GIF with one palette for the whole film.
-    The frames before PwrZTree draws and after it quits are left out.
+    The frames before VTree draws and after it quits are left out.
     Windows only; ffmpeg must be on PATH. Build first (dotnet build with the
     artifacts path below, or -Bin).
 
@@ -22,7 +22,7 @@
 param(
     [string]$Out = (Join-Path $PSScriptRoot '..\docs\design\demo.gif'),
     [string]$PlayFile = (Join-Path $PSScriptRoot 'demo.play'),
-    [string]$Bin = (Join-Path ([IO.Path]::GetTempPath()) 'pwrztree-artifacts\bin\PwrZTree\debug'),
+    [string]$Bin = (Join-Path ([IO.Path]::GetTempPath()) 'vtree-artifacts\bin\VTree\debug'),
     # Frames a second, captured and in the GIF.
     [int]$Fps = 8,
     # The GIF's width in pixels (the height follows the window's shape).
@@ -33,19 +33,19 @@ param(
     [int]$Bulk = 1500,
     # Stops recording after this long, whatever happens.
     [int]$MaxSeconds = 240,
-    [string]$Title = 'PwrZTree demo',
+    [string]$Title = 'VTree demo',
     # Also a full-colour MP4 here (H.264, for sharing; the GIF has 128 colours).
     [string]$Mp4,
     # Keeps the generated scripts and frames (and the stage) to look into a failed run.
     [switch]$KeepWork,
-    # Records PwrZTree on Linux instead: the window runs it in WSL (Ubuntu, as root, so
+    # Records VTree on Linux instead: the window runs it in WSL (Ubuntu, as root, so
     # no user name shows), playing -PlayFile (default: tools\demo-linux.play).
     [switch]$Linux
 )
 
 if ($Linux -and -not $PSBoundParameters.ContainsKey('PlayFile')) { $PlayFile = Join-Path $PSScriptRoot 'demo-linux.play' }
 if (-not (Get-Command ffmpeg -CommandType Application -ErrorAction SilentlyContinue)) { throw 'ffmpeg is not on PATH (winget install Gyan.FFmpeg).' }
-if (-not (Test-Path (Join-Path $Bin 'PwrZTree.dll'))) { throw "No build in '$Bin': dotnet build PwrZTree.slnx --artifacts-path `$env:TEMP\pwrztree-artifacts" }
+if (-not (Test-Path (Join-Path $Bin 'VTree.dll'))) { throw "No build in '$Bin': dotnet build VTree.slnx --artifacts-path `$env:TEMP\vtree-artifacts" }
 
 Add-Type -AssemblyName System.Drawing
 $native = @(
@@ -57,29 +57,29 @@ $native = @(
     '[DllImport("user32.dll")] public static extern bool SetWindowPos(IntPtr h, IntPtr after, int x, int y, int cx, int cy, uint flags);'
     'public struct RECT { public int Left, Top, Right, Bottom; }'
 ) -join "`n"
-Add-Type -Namespace PwrZTreeDemo -Name Win -MemberDefinition $native
+Add-Type -Namespace VTreeDemo -Name Win -MemberDefinition $native
 
-$work = Join-Path ([IO.Path]::GetTempPath()) "pwrztree-demo-$(Get-Random)"
+$work = Join-Path ([IO.Path]::GetTempPath()) "vtree-demo-$(Get-Random)"
 $frames = New-Item -ItemType Directory (Join-Path $work 'frames')
 # What the film shows must be nobody's: the sandbox and the demo's home are
 # under C:\Users\Public (no user name in a path), the environment (Env: is
 # browsed) is made up, and the registry is a key of its own, mounted as Reg:.
-$stage = Join-Path $env:PUBLIC 'PwrZTreeDemo'
+$stage = Join-Path $env:PUBLIC 'VTreeDemo'
 if (Test-Path $stage) { Remove-Item $stage -Recurse -Force }
 $sandbox = Join-Path $stage 'sandbox'
 $demoHome = New-Item -ItemType Directory (Join-Path $stage 'home')
-$demoKey = 'HKCU:\Software\PwrZTreeDemo'
+$demoKey = 'HKCU:\Software\VTreeDemo'
 # -Linux: the same build (one portable assembly) runs in WSL, from the stage.
 $linuxStage = '/mnt/' + $stage.Substring(0, 1).ToLowerInvariant() + ($stage.Substring(2) -replace '\\', '/')
 Copy-Item $Bin (Join-Path $stage 'module') -Recurse
 Copy-Item (Join-Path $PSScriptRoot 'Show-LiveTree.ps1') $stage
 Copy-Item $PlayFile (Join-Path $stage 'demo.play')
 @"
-# PwrZTree on Linux (WSL), started from the demo's console. Under wsl -e there
+# VTree on Linux (WSL), started from the demo's console. Under wsl -e there
 # is no /run/user/<uid>, where .NET's named mutexes live: a folder of its own.
-`$env:XDG_RUNTIME_DIR = (New-Item -ItemType Directory "/tmp/pwrztree-demo-run-`$PID" -Force).FullName
-`$global:PwrZTreeHistoryPath = "/tmp/pwrztree-demo-`$PID.HST"
-& '$linuxStage/Show-LiveTree.ps1' -Bin '$linuxStage/module' -Sandbox "/tmp/pwrztree-demo-`$PID" -NoConsoleProfile -NoRepositories -PlayFile '$linuxStage/demo.play'
+`$env:XDG_RUNTIME_DIR = (New-Item -ItemType Directory "/tmp/vtree-demo-run-`$PID" -Force).FullName
+`$global:VTreeHistoryPath = "/tmp/vtree-demo-`$PID.HST"
+& '$linuxStage/Show-LiveTree.ps1' -Bin '$linuxStage/module' -Sandbox "/tmp/vtree-demo-`$PID" -NoConsoleProfile -NoRepositories -PlayFile '$linuxStage/demo.play'
 "@ | Set-Content (Join-Path $stage 'linux.ps1')
 $signals = New-Item -ItemType Directory (Join-Path $work 'signals')   # the play's 'signal' steps (resize the window)
 $launch = Join-Path $work 'launch.ps1'
@@ -118,9 +118,9 @@ New-Item -ItemType Directory `$env:APPDATA, `$env:LOCALAPPDATA, `$env:TEMP -Forc
 & '$pwsh' -NoProfile -File '$inner'
 "@ | Set-Content $launch
 @"
-`$global:PwrZTreeHistoryPath = '$(Join-Path $demoHome 'ZTW.HST')'
+`$global:VTreeHistoryPath = '$(Join-Path $demoHome 'ZTW.HST')'
 # pwsh adds the personal module folder (Documents, under the user's name) to
-# PSModulePath whenever a runspace opens, and PwrZTree opens them as it goes
+# PSModulePath whenever a runspace opens, and VTree opens them as it goes
 # (consoles, thread jobs). Env: is in the film: a timer keeps taking it out.
 Add-Type -TypeDefinition @'
 public static class DemoModulePath
@@ -152,7 +152,7 @@ finally { Remove-PSDrive Reg -ErrorAction SilentlyContinue; Remove-Item '$demoKe
 
 # Physical pixels: without per-monitor DPI awareness, window rectangles and
 # PrintWindow are scaled down on a high-DPI screen, and the frames come out soft.
-[PwrZTreeDemo.Win]::SetThreadDpiAwarenessContext([IntPtr]::new(-4)) | Out-Null   # DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2
+[VTreeDemo.Win]::SetThreadDpiAwarenessContext([IntPtr]::new(-4)) | Out-Null   # DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2
 $program = if ($Linux) { @('wsl', '-d', 'Ubuntu', '-u', 'root', '-e', 'pwsh', '-NoProfile', '-File', "$linuxStage/linux.ps1") } else { @('pwsh', '-NoProfile', '-File', $launch) }
 Start-Process wt.exe -ArgumentList (@('-w', 'new', '--fullscreen', 'new-tab', '--title', "`"$Title`"", '--suppressApplicationTitle') + $program)
 $h = [IntPtr]::Zero
@@ -170,14 +170,14 @@ $index = 0
 $times = [Collections.Generic.List[double]]::new()
 # Every frame is the maximised window's size: a smaller window (the play's
 # 'signal resize 0.6') is drawn in its corner, on a dark desktop.
-$first = New-Object PwrZTreeDemo.Win+RECT
-[PwrZTreeDemo.Win]::GetWindowRect($h, [ref]$first) | Out-Null
+$first = New-Object VTreeDemo.Win+RECT
+[VTreeDemo.Win]::GetWindowRect($h, [ref]$first) | Out-Null
 $canvasWidth = $first.Right - $first.Left; $canvasHeight = $first.Bottom - $first.Top
 $desktop = [Drawing.Color]::FromArgb(0x1E, 0x1E, 0x1E)
 $resize = Join-Path $signals 'resize'
 $zoomSignal = Join-Path $signals 'zoom'
 $zooms = [Collections.Generic.List[object]]::new()   # when the play said what to magnify (rectangles in cells, or off)
-while ([PwrZTreeDemo.Win]::IsWindow($h) -and $clock.Elapsed.TotalSeconds -lt $MaxSeconds) {
+while ([VTreeDemo.Win]::IsWindow($h) -and $clock.Elapsed.TotalSeconds -lt $MaxSeconds) {
     if (Test-Path $zoomSignal) {
         $zooms.Add([pscustomobject]@{ Time = $clock.Elapsed.TotalSeconds; Text = (Get-Content $zoomSignal -Raw).Trim() })
         Remove-Item -LiteralPath $zoomSignal
@@ -185,14 +185,14 @@ while ([PwrZTreeDemo.Win]::IsWindow($h) -and $clock.Elapsed.TotalSeconds -lt $Ma
     if (Test-Path $resize) {
         $fraction = [double]::Parse((Get-Content $resize -Raw), [Globalization.CultureInfo]::InvariantCulture)
         Remove-Item -LiteralPath $resize
-        if ($fraction -ge 1) { [PwrZTreeDemo.Win]::SetWindowPos($h, [IntPtr]::Zero, $first.Left, $first.Top, $canvasWidth, $canvasHeight, 0x0004) | Out-Null }   # the whole screen again
+        if ($fraction -ge 1) { [VTreeDemo.Win]::SetWindowPos($h, [IntPtr]::Zero, $first.Left, $first.Top, $canvasWidth, $canvasHeight, 0x0004) | Out-Null }   # the whole screen again
         else {
-            [PwrZTreeDemo.Win]::ShowWindow($h, 9) | Out-Null                       # SW_RESTORE
-            [PwrZTreeDemo.Win]::SetWindowPos($h, [IntPtr]::Zero, $first.Left, $first.Top, [int]($canvasWidth * $fraction), [int]($canvasHeight * $fraction), 0x0004) | Out-Null   # SWP_NOZORDER
+            [VTreeDemo.Win]::ShowWindow($h, 9) | Out-Null                       # SW_RESTORE
+            [VTreeDemo.Win]::SetWindowPos($h, [IntPtr]::Zero, $first.Left, $first.Top, [int]($canvasWidth * $fraction), [int]($canvasHeight * $fraction), 0x0004) | Out-Null   # SWP_NOZORDER
         }
     }
-    $r = New-Object PwrZTreeDemo.Win+RECT
-    [PwrZTreeDemo.Win]::GetWindowRect($h, [ref]$r) | Out-Null
+    $r = New-Object VTreeDemo.Win+RECT
+    [VTreeDemo.Win]::GetWindowRect($h, [ref]$r) | Out-Null
     $w = $r.Right - $r.Left; $hgt = $r.Bottom - $r.Top
     if ($w -gt 0 -and $hgt -gt 0) {
         $full = [Drawing.Bitmap]::new($canvasWidth, $canvasHeight)
@@ -201,7 +201,7 @@ while ([PwrZTreeDemo.Win]::IsWindow($h) -and $clock.Elapsed.TotalSeconds -lt $Ma
         $window = [Drawing.Bitmap]::new($w, $hgt)
         $wg = [Drawing.Graphics]::FromImage($window)
         $hdc = $wg.GetHdc()
-        $printed = [PwrZTreeDemo.Win]::PrintWindow($h, $hdc, 2)   # PW_RENDERFULLCONTENT
+        $printed = [VTreeDemo.Win]::PrintWindow($h, $hdc, 2)   # PW_RENDERFULLCONTENT
         $wg.ReleaseHdc($hdc); $wg.Dispose()
         $g.DrawImageUnscaled($window, 0, 0); $g.Dispose(); $window.Dispose()
         if ($printed) {
@@ -263,7 +263,7 @@ for ($i = 0; $i -lt $frameFiles.Count -and $zooms.Count -gt 0; $i++) {
 }
 Write-Verbose "Zoomed on $(@($zooms | Where-Object Text -ne 'off').Count) areas."
 
-# Leave out the frames before PwrZTree draws (no XTreeGold blue in the middle
+# Leave out the frames before VTree draws (no XTreeGold blue in the middle
 # of the window yet) and the plain console after it quits (frames equal to
 # the last one).
 $files = Get-ChildItem $frames -Filter *.png | Sort-Object Name

@@ -8,10 +8,10 @@ language"). Nothing here is built yet; these are the files as they would look.
 ```
 ~\Documents\PowerShell\
 ├── Microsoft.PowerShell_profile.ps1
-├── PwrZTree\                         CurrentUser level: only what the user changes
+├── VTree\                         CurrentUser level: only what the user changes
 │   ├── Options.psd1
 │   └── Rename.ps1
-└── Modules\PwrZTree\
+└── Modules\VTree\
     └── lib\Configuration\            Module level: ZTreeWin's behaviour, replaced on update
         ├── Viewers.psd1              (built: what V opens a file with)
         ├── Options.psd1
@@ -21,7 +21,7 @@ language"). Nothing here is built yet; these are the files as they would look.
 ```
 
 `Viewers.psd1` is the first file that is built. Its module level is
-`src/PwrZTree/Configuration/Viewers.psd1`, built into `lib/Configuration`. For example, a user
+`src/VTree/Configuration/Viewers.psd1`, built into `lib/Configuration`. For example, a user
 whose CSV files use semicolons replaces one entry in their own level:
 
 ```powershell
@@ -32,8 +32,8 @@ whose CSV files use semicolons replaces one entry in their own level:
 }
 ```
 
-On Linux and macOS the user's level is `~/.config/powershell/PwrZTree/`. An AllUsers level
-(`Split-Path $PROFILE.AllUsersAllHosts`) and `Enter-ZTree -ConfigPath` add more levels. A later
+On Linux and macOS the user's level is `~/.config/powershell/VTree/`. An AllUsers level
+(`Split-Path $PROFILE.AllUsersAllHosts`) and `Enter-VTree -ConfigPath` add more levels. A later
 level overrides an earlier one **entry by entry**.
 
 ## Module level: `Configuration\Options.psd1`
@@ -170,7 +170,7 @@ RENAME 12 tagged files                                      F4 Confirm (yes)
           holiday.v2.jpeg → holiday.v2_001.jpeg
 ```
 
-## User level: `PwrZTree\Rename.ps1`
+## User level: `VTree\Rename.ps1`
 
 Only what the user adds, replaces or removes. Their own syntax is translated too, so it shows
 in PowerShell like ZTreeWin's.
@@ -212,7 +212,7 @@ So `~\.v(\d)~-r$1~ | *<_>:%e:.*` shows
 
 and a PowerShell user can type that second line directly.
 
-## User level: `PwrZTree\Options.psd1`
+## User level: `VTree\Options.psd1`
 
 ```powershell
 @{
@@ -220,19 +220,19 @@ and a PowerShell user can type that second line directly.
 }
 ```
 
-## `Get-ZTreeConfiguration`
+## `Get-VTreeConfiguration`
 
 ```
 Topic   Table          Name              Level        Path
 -----   -----          ----              -----        ----
-Options                RenameProtection  CurrentUser  ~\Documents\PowerShell\PwrZTree\Options.psd1
-Options                CaseCycle         Module       …\Modules\PwrZTree\Configuration\Options.psd1
-Options                RenameSetsArchive Module       …\Modules\PwrZTree\Configuration\Options.psd1
-Options                RenameSyntax      Module       …\Modules\PwrZTree\Configuration\Options.psd1
-Rename  Translators    Regex             CurrentUser  ~\Documents\PowerShell\PwrZTree\Rename.ps1
-Rename  Translators    FindReplace       Module       …\Modules\PwrZTree\Configuration\Rename.ps1
-Rename  Translators    Mask              Module       …\Modules\PwrZTree\Configuration\Rename.ps1
-Rename  ColonElements  PhotoDate         CurrentUser  ~\Documents\PowerShell\PwrZTree\Rename.ps1
+Options                RenameProtection  CurrentUser  ~\Documents\PowerShell\VTree\Options.psd1
+Options                CaseCycle         Module       …\Modules\VTree\Configuration\Options.psd1
+Options                RenameSetsArchive Module       …\Modules\VTree\Configuration\Options.psd1
+Options                RenameSyntax      Module       …\Modules\VTree\Configuration\Options.psd1
+Rename  Translators    Regex             CurrentUser  ~\Documents\PowerShell\VTree\Rename.ps1
+Rename  Translators    FindReplace       Module       …\Modules\VTree\Configuration\Rename.ps1
+Rename  Translators    Mask              Module       …\Modules\VTree\Configuration\Rename.ps1
+Rename  ColonElements  PhotoDate         CurrentUser  ~\Documents\PowerShell\VTree\Rename.ps1
 Rename  ColonElements  Counter           Module       …
 Rename  ColonElements  Date              Module       …
 Rename  ColonElements  Volume            Module       …

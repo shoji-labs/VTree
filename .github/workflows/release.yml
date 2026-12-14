@@ -3,7 +3,7 @@ name: Release
 # The whole release-please chain lives in the shared infrastructure workflow:
 # open or update the release PR, test its branch on Windows and Linux,
 # squash-merge it, then create the tag and GitHub release - one run,
-# GITHUB_TOKEN only, self-contained for a private repository.
+# GITHUB_TOKEN only.
 # See shoji-labs/infrastructure.
 
 on:

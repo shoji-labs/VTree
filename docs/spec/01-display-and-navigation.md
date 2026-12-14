@@ -1,7 +1,7 @@
-# PwrZTree Functional Spec, Part 01: Main Display, Navigation, Filespec, and Key Map
+# VTree Functional Spec, Part 01: Main Display, Navigation, Filespec, and Key Map
 
 > **Clean-room notice.** This document describes the *observable behaviour* of the ZTreeWin 2.x
-> main display, written fresh in our own words, so that it can serve as a specification for PwrZTree.
+> main display, written fresh in our own words, so that it can serve as a specification for VTree.
 > No manual prose is reproduced here. Terms of art (command names, key names, window names) are kept
 > so we stay recognisable to XTree/ZTree users. Where the reference does not settle a detail, the
 > spec says **TODO(verify)**; confirm those against the running application.
@@ -28,13 +28,13 @@
 
 ### 0.1 Provider-agnostic reading of this spec (design constraint)
 
-PwrZTree is **PowerShell-native and provider-agnostic**. It runs on pwsh 7 on Windows, Linux, and macOS, and can
+VTree is **PowerShell-native and provider-agnostic**. It runs on pwsh 7 on Windows, Linux, and macOS, and can
 browse **any PSDrive**: FileSystem (all platforms), Env:, Variable:, Function:, Alias: (all platforms), Registry
 (HKLM:, HKCU:) and Cert: (Windows), and third-party providers.
 
 Throughout this document:
 
-| ZTW term | PwrZTree generalisation |
+| ZTW term | VTree generalisation |
 |---|---|
 | Disk / drive | **PSDrive** (`Get-PSDrive`). "Logged disks" = PSDrives with a cached model. |
 | Directory Window (tree) | Tree of **provider containers** (`PSIsContainer = $true`). |
@@ -91,7 +91,7 @@ Regions, from top to bottom and left to right:
 
 | # | Region | Location | Content |
 |---|---|---|---|
-| R1 | **Window title** | OS window caption (terminal title in PwrZTree) | The default is the product name and the "current object" (the highlighted path). Command-line switches can override it. |
+| R1 | **Window title** | OS window caption (terminal title in VTree) | The default is the product name and the "current object" (the highlighted path). Command-line switches can override it. |
 | R2 | **Filter Indicator** | First column of the path line | One cell that shows whether a filter may be hiding files. See §1.7.3. |
 | R3 | **Path Identification** | Path line, after R2 | Full path of the highlighted directory or file. |
 | R4 | **Date/Time** | Right end of the path line | System date and time. Shown **only when the screen is not split**. |
@@ -144,7 +144,7 @@ The program draws small labels directly into the frame lines:
 | Directory/Small-File split | The divider between R5 and R6 can be moved. **Alt-Up** makes the Small File Window larger (the tree shrinks). **Alt-Down** makes it smaller. **Alt-Home** restores the default. These keys work while the highlight is in the Directory Window or the Small File Window. A configuration option ("Window sizing") selects the method used. TODO(verify): the default proportion and the minimum/maximum heights of each pane, and what the different "Window sizing" methods do (fixed rows vs. percentage?). |
 | Right column width | Fixed. TODO(verify): measure it in the running app. The ASCII art suggests about 16 to 22 columns. |
 | Extra info at larger sizes | If the terminal has **more than 25 rows**, the Statistics Panel adds extra detail: a file count for the current directory in Directory mode, and attributes plus date/time for the current file in File mode. Wider screens show more menu help and longer file names. |
-| Live resize | PwrZTree must re-flow on terminal resize: recompute pane heights, the number of file columns, and name widths. The ordinal and scroll-bar thumb must stay correct. |
+| Live resize | VTree must re-flow on terminal resize: recompute pane heights, the number of file columns, and name widths. The ordinal and scroll-bar thumb must stay correct. |
 
 ### 1.1 Directory Window (tree)
 
@@ -282,7 +282,7 @@ The expanded window takes over both left panes. There are four kinds:
     window. TODO(verify): what `W` means.
 * **Autoview (F7)**: the file list narrows to one column of name and extension, and the rest of the window
   shows the current file's contents (the viewer); the statistics panel is hidden; the path line shows the
-  file's full path. In PwrZTree this is where an image's thumbnail is drawn.
+  file's full path. In VTree this is where an image's thumbnail is drawn.
 * **Megaview (Ctrl-F7)**: one line per file: name, extension, then a summary of the file by type (an
   executable's version, a `.url` file's address, MP3 tags, an HTML title, a document's first text, otherwise
   the first displayable data). Ctrl-F7 again turns it off.
@@ -292,7 +292,7 @@ The expanded window takes over both left panes. There are four kinds:
 * TODO(verify): the attribute column format (for example `.a.h.s.r` style letters, and their order), the date
   format and whether it follows the locale, and the size format (whether commas are used, and whether K
   abbreviation applies).
-* **PwrZTree:** the four formats are *column presets resolved per provider*. "Size" and "attributes" mean
+* **VTree:** the four formats are *column presets resolved per provider*. "Size" and "attributes" mean
   whatever the provider mapping in §0.1 and §5.1 says: Windows attribute letters, a Unix mode string, a registry
   value kind plus data, and so on. Columns that have no value for the provider are dropped. For example, on Env:
   format 2 becomes "Name = Value" and the extension column is suppressed.
@@ -319,7 +319,7 @@ Modifiers you can set before choosing a sort key:
 
 | Key | Option |
 |---|---|
-| C | Character set: OEM or ANSI collation. This also affects the order of directories. PwrZTree should offer *Ordinal / CurrentCulture / Invariant* instead. |
+| C | Character set: OEM or ANSI collation. This also affects the order of directories. VTree should offer *Ordinal / CurrentCulture / Invariant* instead. |
 | O (or Up/`>` for ascending, Down/`<` for descending) | Direction |
 | P | **Path first** (Branch, Showall, and Global only). Normally drive and path are the *last* tie-breaker. With this option they become the *first* key. |
 | X | "on eXit": keep or discard the new order when leaving the File Window. The default is keep. |
@@ -469,7 +469,7 @@ datesep      := "/" | "." | "-"
   filenames cannot contain `:`, so in practice this is safe).
 * TODO(verify): whether size specs accept K/M suffixes. The Compare Filter tolerance does. The filespec examples
   use plain bytes only.
-* Matching is **case-insensitive**. PwrZTree keeps that as the default on every platform and provider. A config
+* Matching is **case-insensitive**. VTree keeps that as the default on every platform and provider. A config
   option, "Filespec case = Insensitive | Provider", makes matching case-sensitive on case-sensitive filesystems
   and on Unix Env:.
 * On providers without a size or date property, size and date specs do not apply to those items. Name specs work
@@ -503,7 +503,7 @@ Wildcards:
 | Part made only of `?` | 1 to N characters (not zero). For exactly N, add a negated spec for fewer, e.g. `????.JPG,-???.JPG`. |
 | `???*` | N or more characters. |
 | `*?` | **Invalid** anywhere. The parser must reject it. |
-| `◄…►` | Character class. It matches one character from the set, and `a-j` gives a range. Typed with Alt-[ and Alt-]. PwrZTree should also accept `[…]` as an ASCII alternative. TODO(verify): whether negated classes exist. |
+| `◄…►` | Character class. It matches one character from the set, and `a-j` gives a range. Typed with Alt-[ and Alt-]. VTree should also accept `[…]` as an ASCII alternative. TODO(verify): whether negated classes exist. |
 
 #### 1.4.3 Combination logic
 
@@ -550,7 +550,7 @@ Specs are evaluated in three groups (name, date, size). The groups are **AND**ed
   disks or logs only part of a disk. `<` and `>` switch between disks that are already logged.
 * The volume label is changed with Ctrl-V in the Directory Window.
 * TODO(verify): the number format (K vs. bytes, separators) and whether the box ever shows total capacity.
-* **PwrZTree:** the box shows the PSDrive name, its provider, and its root (for FileSystem, the volume label where
+* **VTree:** the box shows the PSDrive name, its provider, and its root (for FileSystem, the volume label where
   one can be found). Free space comes from `Get-PSDrive` `Free`, which is filled on Windows and Unix FileSystem
   drives. For other providers, show "Provider: Registry" and the number of logged items instead.
 
@@ -711,9 +711,9 @@ directory with tagged files is released, its tags are lost on both sides.
 
 The initial size comes from config ("Number of characters wide / rows high", where `MAX` is allowed) or from
 command-line switches, which take precedence. Legacy notes in the reference (16-bit DOS programs, bright
-backgrounds causing blinking, Alt-Enter full screen) do not apply to PwrZTree.
+backgrounds causing blinking, Alt-Enter full screen) do not apply to VTree.
 
-**PwrZTree adaptation:** we do not own the terminal size, and **no Win32 console APIs** may be used. Treat
+**VTree adaptation:** we do not own the terminal size, and **no Win32 console APIs** may be used. Treat
 Alt-F7, Alt-F8, and Alt-F9 as *requests*: send the xterm VT sequence `CSI 8;rows;cols t`, which many terminals
 ignore, and otherwise only change the *logical* layout, for example by using a sub-rectangle of the screen.
 Detect resizes by polling `[Console]::WindowWidth/WindowHeight` between key reads, then re-flow. Draw on the
@@ -834,7 +834,7 @@ larger/smaller". It is unclear what that does when the Small File Window is not 
 
 ## 5. PowerShell integration notes
 
-Ideas for making PwrZTree a native part of pwsh rather than a copy that only happens to be written in PowerShell.
+Ideas for making VTree a native part of pwsh rather than a copy that only happens to be written in PowerShell.
 
 ### 5.1 Tree over any PSProvider (core architecture)
 
@@ -912,12 +912,12 @@ Further rules:
 
 ### 5.4 Tagging and the pipeline
 
-* PwrZTree should be able to run as a **pipeline function**:
-  `$files = Show-PwrZTree C:\src` returns the **tagged** items as real `FileSystemInfo` objects (or provider item
+* VTree should be able to run as a **pipeline function**:
+  `$files = Show-VTree C:\src` returns the **tagged** items as real `FileSystemInfo` objects (or provider item
   objects) when the user quits with a "return tags" key (for example `Alt-Q` or a new key `Ctrl-Enter at quit`).
   `-PassThru` returns the current item if nothing is tagged.
 * Accept items **from** the pipeline:
-  `Get-ChildItem -Recurse *.log | Show-PwrZTree` opens a "Global-like" virtual File Window that contains exactly
+  `Get-ChildItem -Recurse *.log | Show-VTree` opens a "Global-like" virtual File Window that contains exactly
   those items (a pseudo-disk named `Pipeline:`).
 * Accept `-Filespec`, `-Path`, `-Mode Branch|Showall|Global`, and `-Split <path>` parameters to mirror the
   start-up options.
@@ -925,7 +925,7 @@ Further rules:
 
 ### 5.5 Statistics as objects
 
-* `Get-PwrZTreeStatistics` (and the `?` window) return
+* `Get-VTreeStatistics` (and the `?` window) return
   `[pscustomobject]@{ Scope; Total=@{Count;Bytes}; Matching=@{...}; Tagged=@{...}; DirectoriesLogged; ... }`.
 * Each column of the Extended Statistics is a set of **optional fields**. A field that cannot be computed on the
   current provider or OS is omitted.
@@ -1036,5 +1036,5 @@ Further rules:
 22. Default copy/move destination when the opposite side is in Branch, Showall, or Global mode (the reference text is cut off) (§1.8).
 23. Alt-F6 meaning in the Directory vs. File Window (video colour vs. colour cycle) (§1.10).
 24. Alt-Up/Down in the File Window when the Small File Window is not shown, and full meaning of the Alt-A, Alt-H, and Alt-W tree commands (§4.4).
-25. (PwrZTree design) Whether size and date filespecs should exclude or ignore items that have no size or date on non-filesystem providers (§0.1).
-26. (PwrZTree design) Whether to collect Unix block size and other disk extras for the Extended Statistics (§5.5).
+25. (VTree design) Whether size and date filespecs should exclude or ignore items that have no size or date on non-filesystem providers (§0.1).
+26. (VTree design) Whether to collect Unix block size and other disk extras for the Extended Statistics (§5.5).

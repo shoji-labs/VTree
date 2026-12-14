@@ -213,10 +213,10 @@ has two cmdlets (`TextStreamCommand` base, exported):
 
 Viewer notes (2026-10-24):
 - A database file opens through the user's **PwrSqlite** provider
-  (`Mount-SqliteDatabase`, then logged like any drive). PwrZTree may depend
+  (`Mount-SqliteDatabase`, then logged like any drive). VTree may depend
   on PwrSqlite (user).
 - **Detection:** PwrSqlite's `Test-IsSqlite` (being written by another
-  agent), not PwrZTree's own check of the file's header.
+  agent), not VTree's own check of the file's header.
 - One big JSON or XML document is browsed through these cmdlets.
 
 ## Images in the viewer (built 2026-10-27)
@@ -259,9 +259,9 @@ thumbnail, five full screen (user: "decode frames at 1 or 5 fps").
   - SkiaSharp has no quantizer: `PictureQuantizer` keeps the exact colours
     when there are at most 256, else a median cut of a 5-bit histogram with
     Floyd–Steinberg dithering.
-  - PwrZTree has its own Sixel encoder, not trackd's **Sixel** module's
+  - VTree has its own Sixel encoder, not trackd's **Sixel** module's
     terminal code, which writes queries to `Console` and reads the answers
-    with `Console.ReadKey` (it would race PwrZTree's input reader) and
+    with `Console.ReadKey` (it would race VTree's input reader) and
     returns escape sequences as strings (only the Vt layer has them).
 - **Terminal:** `TerminalImage` (at most 256 colours, made once, so the
   renderer tells a new picture by reference and encodes it once:
@@ -290,9 +290,9 @@ thumbnail, five full screen (user: "decode frames at 1 or 5 fps").
   size or background changes (a border dragged, another theme). The
   thumbnail waits for the cursor to rest 150 ms: holding Down reads nothing.
 - **Shipped viewers** (`Viewers.psd1`): `Image` (SkiaSharp's formats, read
-  by PwrZTree), `Svg` (plug-in `PwrZTree.Svg.psm1`: PwrSvg's
+  by VTree), `Svg` (plug-in `VTree.Svg.psm1`: PwrSvg's
   `ConvertTo-Png` at the width shown, sharp at any size), `Video` (plug-in
-  `PwrZTree.Video.psm1`: ffmpeg decodes `fps=$Fps`, scaled
+  `VTree.Video.psm1`: ffmpeg decodes `fps=$Fps`, scaled
   and padded, as raw RGBA). ffplay plays in a window of its own and cannot
   draw in a terminal.
 - The demo's sandbox has a `media` folder made up on the spot (an SVG,
@@ -317,8 +317,8 @@ thumbnail, five full screen (user: "decode frames at 1 or 5 fps").
   its 2.88 build has no HEIC decoder there: measured on a file `sips`
   made, `SKCodec.Create` and `SKImage.FromEncodedData` both gave
   nothing, and `PictureDecoder` said "Not an image SkiaSharp can read".
-  So a converter stands in front (`PwrZTree.Heic.psm1`,
-  `Get-ZTreeHeicPicture`): a PNG no bigger than the size asked, read back
+  So a converter stands in front (`VTree.Heic.psm1`,
+  `Get-VTreeHeicPicture`): a PNG no bigger than the size asked, read back
   as bytes, the temporary file removed. Two entries in `Viewers.psd1`, by
   `Requires` and without a `Test`: `Heic` (`sips`, macOS's own, reads a
   phone's tiled pictures) first, then `HeicFfmpeg` (`ffmpeg`, which needs
@@ -454,7 +454,7 @@ started with "Syntax colours"; images in Markdown and Mermaid come next).
   raw text, `R` there comes back; `E` edits; `Q`/Esc close.
 - **Links are the terminal's** (OSC 8): web and mail addresses as they are,
   a relative path as a `file:` link from the document's folder (as the rest
-  of PwrZTree, nothing is opened by PwrZTree itself); a `#heading` link
+  of VTree, nothing is opened by VTree itself); a `#heading` link
   goes there in the view, by click or Tab and Enter.
 - **Module:** `Show = 'Markdown'` in `Viewers.psd1` (`.md`, `.markdown`,
   `.mdown`, `.mkd`, `.mdx`); its `Records` writes the text
@@ -465,7 +465,7 @@ started with "Syntax colours"; images in Markdown and Mermaid come next).
 - **Found with it:** `PromptHistory.Recent` called PSReadLine's
   `GetHistoryItems`, which throws until PSReadLine has read a line (its
   `_history` is made then): in a `pwsh -File` session the first search
-  prompt in any viewer ended PwrZTree. It now reads the history only when
+  prompt in any viewer ended VTree. It now reads the history only when
   `_singleton._history` is there.
 - Verified in Windows Terminal: `docs/design/viewer-markdown.png`,
   `docs/design/viewer-markdown-contents.png` (the headings list).

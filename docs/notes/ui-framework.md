@@ -16,7 +16,7 @@ Views are pure functions of model + view state, so they are tested by
 drawing into a `Surface` and asserting cells, without a terminal. Models are
 tested with fake data sources. Model interfaces and views live in
 `ShojiTty.Controls` (no PowerShell); controllers and provider-backed models
-live in the `PwrZTree` module.
+live in the `VTree` module.
 
 ## Input dispatch: hit testing and logical focus (design rule, 2026-10-14)
 
@@ -220,7 +220,7 @@ using co routines and awaitable code in C#, (very important)".
   console but reading keys, and by the prompt's own write; a frame drawn
   while it reads takes the lock and puts the cursor back where PSReadLine
   left it.
-- **Ctrl-C is a key while PwrZTree reads input** (`Console.TreatControlCAsInput`
+- **Ctrl-C is a key while VTree reads input** (`Console.TreatControlCAsInput`
   in `ConsoleTerminalInput`). As a signal, pwsh's console host stopped the
   pipeline the UI runs in, not the command in the console runspace (seen:
   the command kept running, the UI stalled).
@@ -293,7 +293,7 @@ eight threads:
   panel, viewer choice and Tab completion; and the configuration space;
 - one per eXecute console, and per open viewer (records or pictures);
 - operations are PowerShell thread jobs (ThreadJob's own process-wide
-  throttle; PwrZTree sets none); short tasks use .NET's thread pool.
+  throttle; VTree sets none); short tasks use .NET's thread pool.
 
 ### One console per drive (decided 2026-10-17)
 
@@ -357,23 +357,23 @@ GitHub when chosen.
 
 | Was | Now | Holds |
 |---|---|---|
-| `PwrZTree.Terminal` | `ShojiTty.Terminal` | transactions, scopes, VT, surface, renderer, input parsing |
-| `PwrZTree.Widgets` | `ShojiTty.Controls` | elements, focus, commands, themes, windows, generic controls, `TerminalPane` |
-| `PwrZTree.Hosting` | `ShojiTty.Hosting` | `Application`, `PaneSession` |
-| `PwrZTree.Pty` | `ShojiTty.Pty` | pseudo consoles, `ConsoleTakeover` |
+| `VTree.Terminal` | `ShojiTty.Terminal` | transactions, scopes, VT, surface, renderer, input parsing |
+| `VTree.Widgets` | `ShojiTty.Controls` | elements, focus, commands, themes, windows, generic controls, `TerminalPane` |
+| `VTree.Hosting` | `ShojiTty.Hosting` | `Application`, `PaneSession` |
+| `VTree.Pty` | `ShojiTty.Pty` | pseudo consoles, `ConsoleTakeover` |
 
-PwrZTree's own assemblies keep their names: the module (`PwrZTree`) and
-its controls (`PwrZTree.Controls`), both on ShojiTty. **In this file,
+VTree's own assemblies keep their names: the module (`VTree`) and
+its controls (`VTree.Controls`), both on ShojiTty. **In this file,
 "Widgets" means `ShojiTty.Controls`** and "the Terminal layer" means
 `ShojiTty.Terminal`; older sections keep those words. Inside namespace
-`PwrZTree`, qualified names start with `ShojiTty.` (`ShojiTty.Terminal.Terminal`):
+`VTree`, qualified names start with `ShojiTty.` (`ShojiTty.Terminal.Terminal`):
 `Terminal.Terminal` no longer finds the namespace. CHANGELOG.md keeps the
 old names in its history.
 
 ## The Application: a reusable host (built 2026-10-28)
 
 User: a console task manager is to come, "its own little C# app", so the
-console UI framework must stand apart from PwrZTree; "we need to setup a
+console UI framework must stand apart from VTree; "we need to setup a
 re-usable Application class". **`ShojiTty.Hosting`** (net8.0 + net10.0,
 Terminal + Widgets, no PowerShell) holds it, since Widgets never writes
 to the terminal.
@@ -428,13 +428,13 @@ to the terminal.
   class of the app's own (`InteriorOf`, `Render`, `RenderMinimised`, with
   `DrawLabels`/`DrawTitle` to reuse). It replaced `IsTitleBarOnly` and the
   pane's `IsFullScreen`.
-- Still to do before it is a framework of its own: the `PwrZTree.*` names.
+- Still to do before it is a framework of its own: the `VTree.*` names.
 
-## PwrZTree's controls: their own assembly (2026-10-28)
+## VTree's controls: their own assembly (2026-10-28)
 
-User: "move PwrZTree's own widgets out of Widgets into another PwrZTree
-specific assembly". **`PwrZTree.Controls`** (net8.0 + net10.0, namespace
-`PwrZTree.Controls`, on Widgets and Terminal, no PowerShell) holds what is
+User: "move VTree's own widgets out of Widgets into another VTree
+specific assembly". **`VTree.Controls`** (net8.0 + net10.0, namespace
+`VTree.Controls`, on Widgets and Terminal, no PowerShell) holds what is
 ZTreeWin's: the tree (`Tree/`: `TreeModel`, `TreeView`, `TreeController`,
 `TreeMarks`), the item list (`PSItems/`), `InfoPanel`, `CommandMenu`
 (`CommandLine`, `HeaderLine`), `PromptBar`, `ConfirmBar`, `HistoryWindow`,
@@ -448,7 +448,7 @@ Widgets", it is in Controls now.
   `BusyRing`, `ProgressBar`.
 - `LayeringTests`: Widgets never depends on Controls; neither writes to
   the terminal.
-- Tests: `tests/PwrZTree.Controls.Tests`.
+- Tests: `tests/VTree.Controls.Tests`.
 
 ## Windows and the taskbar (built 2026-10-16)
 
@@ -523,7 +523,7 @@ The Widgets parts (`src/ShojiTty.Controls/Windows`):
   `PaneSession.FollowBounds` notices a resized, moved or full-screen window
   and gives the program the new size; the console's scroll region follows.
 - `Guarded` catches a failing command: status line, and the full exception
-  in `$env:PWRZTREE_DEBUG`.
+  in `$env:VTREE_DEBUG`.
 
 Gotchas:
 - **Session scopes close in reverse order.** A frame drawn just before the
@@ -536,13 +536,13 @@ Gotchas:
 - `Env:` lists the user's environment (including secret names): no
   screenshots of it in PRs.
 - **The mouse works while the eXecute prompt is open** (fixed 2026-10-16;
-  see "PwrZTree owns the input while the prompt is open" below).
+  see "VTree owns the input while the prompt is open" below).
 - **Never test with the user's real mouse.** A probe that moved the cursor
   and clicked (`SetCursorPos`, `mouse_event`) hit another application
   because the Windows Terminal window had not come to the front, and its
   screenshot captured that application. Test through wmux, typing SGR
   mouse reports as text, and ask the user to confirm in their terminal,
-  with `$env:PWRZTREE_INPUT_LOG` set if needed.
+  with `$env:VTREE_INPUT_LOG` set if needed.
 
 ### The terminal's window is resized (built 2026-10-24)
 
@@ -635,7 +635,7 @@ User: "please have a proper measure and arrange", "Use WinUI names".
   name in an OSC 8 link and appends a cursor-left by the path's length,
   since PowerShell counts the URL as width. When the table is cut to the
   console's width, PowerShell cuts inside those sequences (`ESC[…`,
-  `ESC]8;;C:\…`), and the screen is wrecked before PwrZTree sees it. Any
+  `ESC]8;;C:\…`), and the screen is wrecked before VTree sees it. Any
   console that narrow does the same; a pane is just narrower than a
   full window.
 - A pane writes nothing while it is not `Drawable` (hidden, or bigger than
@@ -643,7 +643,7 @@ User: "please have a proper measure and arrange", "Use WinUI names".
   pipe broke when its window closed) is dropped
   (`StreamTerminalOutput.IsClosed`), so shutting down still closes
   everything.
-- **A closed window ends PwrZTree** (fixed 2026-10-27; found when a
+- **A closed window ends VTree** (fixed 2026-10-27; found when a
   recording's window was closed: the process ran on unseen, holding its
   hidden consoles and `waitfor` anchors, and later runs collided with it).
   The relay's input pipe ends; `StreamTerminalInput` tells its sink
@@ -662,24 +662,24 @@ User: "please have a proper measure and arrange", "Use WinUI names".
   itself; disposing the terminal sends what is held with its closing frame.
   The renderer sends nothing for an unchanged surface (it used to send a
   hidden-and-shown cursor). Measured through wmux with
-  `PWRZTREE_OUTPUT_LOG`: every write from the UI thread, none cursor-only.
+  `VTREE_OUTPUT_LOG`: every write from the UI thread, none cursor-only.
   Two frames can still come 1 ms apart (two batches back to back).
 
-### PwrZTree owns the input while the prompt is open (built 2026-10-16)
+### VTree owns the input while the prompt is open (built 2026-10-16)
 
 The problem: PSReadLine read the console itself, and the UI thread was
 blocked inside `ReadLine`. So the mouse had to be off (its reports would
 have been typed into the line), and nothing reached the windows until Esc.
 
-**PSReadLine gets its keys from PwrZTree (`PromptInput`, module):**
+**PSReadLine gets its keys from VTree (`PromptInput`, module):**
 - PSReadLine reads through its own console abstraction: the
   `_console` field of `PSConsoleReadLine._singleton`, of type
   `Microsoft.PowerShell.Internal.IConsole`, public in 2.1. `PromptInput`
   puts a `DispatchProxy` (`PromptConsole`) there, built at run time with
   nothing compiled against PSReadLine. It forwards every member to the real
   console, except `ReadKey` and `KeyAvailable`, which come from a queue
-  PwrZTree feeds.
-- PwrZTree's input reader keeps reading (VT input mode, mouse reporting on)
+  VTree feeds.
+- VTree's input reader keeps reading (VT input mode, mouse reporting on)
   for the whole prompt. While PSReadLine reads, it sends keys to PSReadLine
   (`Feed`, converted to the `ConsoleKeyInfo` a Windows console reports:
   `ToConsoleKey`).
@@ -693,7 +693,7 @@ have been typed into the line), and nothing reached the windows until Esc.
   left are erased, and the prompt is drawn again.
 - **PSReadLine (2.1) keeps an interrupted line and shows it again by
   itself.** Typing it back in doubled it ("echo halfecho half"), so
-  PwrZTree restores nothing.
+  VTree restores nothing.
 - **The first key after an interruption was lost.** PSReadLine's key thread
   is still waiting in the proxy for the cancelled read, and drops what it
   gets. `ReleaseInterruptedRead` hands it F24, bound to an empty handler

@@ -4,11 +4,11 @@ Design notes moved out of `CLAUDE.md` (2026-11-25): decisions, measurements and 
 
 ## Interaction model: a session mode, not a cmdlet
 
-PwrZTree is **not** a `Verb-Noun` command you run and that returns (no
-`Show-PwrZTree` / `Start-PwrZTree`; the spec's mentions of those are
+VTree is **not** a `Verb-Noun` command you run and that returns (no
+`Show-VTree` / `Start-VTree`; the spec's mentions of those are
 superseded). It is a different way of using the pwsh console.
 
-**`Enter-ZTree`, alias `ztw` (user, 2026-10-24):** besides the hotkey, a
+**`Enter-VTree`, alias `ztw` (user, 2026-10-24):** besides the hotkey, a
 command enters the same mode (like `Enter-PSSession`: it returns nothing,
 and leaving puts the prompt at the UI's location); `-Path` moves `$PWD`
 first. With no command, nothing autoloaded the module, so the hotkey
@@ -17,16 +17,16 @@ also binds the hotkey. (The user's profile had `ztw` for ZTreeWin itself:
 renamed `ztw_legacy`.)
 
 - Importing the module makes it available in the user's normal `pwsh`. A
-  **hotkey** switches the console into PwrZTree mode and back. No command
+  **hotkey** switches the console into VTree mode and back. No command
   has to be typed to enter it.
-- In PwrZTree mode the tree, item and statistics windows fill the upper part
+- In VTree mode the tree, item and statistics windows fill the upper part
   of the screen, and the bottom of the screen is the user's **real pwsh
   prompt**: PSReadLine, tab completion, history, predictions, and the prompt
   as drawn by oh-my-posh, Starship or the user's own `prompt` function.
   Commands are typed and run exactly as in plain pwsh, while browsing.
 - `$PWD` is always the UI's current location (rule 4), so every command
   typed at that prompt runs where the UI is.
-- The same hotkey leaves PwrZTree mode; the console is plain pwsh again,
+- The same hotkey leaves VTree mode; the console is plain pwsh again,
   at the location the UI was on.
 
 ### How it is built (2026-10-24)
@@ -38,7 +38,7 @@ in a console window (see "eXecute" and "One console per drive").
 
 - **`SessionHotKey`** (module): on import into an interactive console with
   PSReadLine (`ModuleLifetime.OnImport`), binds **`Alt+z`** (free in
-  PSReadLine's Windows and Emacs defaults), or `$PwrZTreeHotKey` if set
+  PSReadLine's Windows and Emacs defaults), or `$VTreeHotKey` if set
   before importing (`''`: none). A chord already bound is never taken: a
   warning says so. Unbound on `Remove-Module`.
 - **The UI never runs inside the key handler.** That is inside PSReadLine's
@@ -58,7 +58,7 @@ in a console window (see "eXecute" and "One console per drive").
   `SessionMode.Leave`) leave. **Where the prompt is afterwards** (user,
   2026-10-28: "Q restores to the startup directory, and Alt+Q does exit to
   the current location", as ZTreeWin's Quit and Alt-Quit): `q` and Esc put
-  `$PWD` back where PwrZTree was entered (`SessionModeOptions.ReturnTo`;
+  `$PWD` back where VTree was entered (`SessionModeOptions.ReturnTo`;
   `ztw -Path` remembers it before moving); Alt+Q and the hotkey leave it at
   the UI's location. While the UI runs, `$PWD` still follows the cursor
   (rule 4). This replaces "on exit there is nothing to restore".
@@ -66,7 +66,7 @@ in a console window (see "eXecute" and "One console per drive").
   `QUIT`, then "Are you sure you wish to exit?" `[No]  Yes/Quit  Esc Cancel`. **`q` and Esc ask first, in ZTW's pattern**
   (user, 2026-10-26: "ZTW asks for confirmation", then "not identical to
   ZtreeWin, see the pattern they use"; observed in ZTW 2.4.217): the title
-  `QUIT` alone, an empty line, then the question (ours: "Leave PwrZTree for
+  `QUIT` alone, an empty line, then the question (ours: "Leave VTree for
   the prompt at …?") with `[No]  Yes/Quit  Esc Cancel` on the right. **No
   is the default** (Enter stays); Y, or Q again, quits (`ConfirmBar.YesLabel`,
   `AgainKey`). The hotkey toggles the mode and does not ask. The option to turn the question off (ZTW's
@@ -138,7 +138,7 @@ variable, `$Tagged`.
 - Prompt segments (oh-my-posh, Starship) can show `$Tagged.Count`.
 
 Implementation notes:
-- The variable holds a PwrZTree tag-collection object, and carries an
+- The variable holds a VTree tag-collection object, and carries an
   `ArgumentTransformationAttribute`, so any assignment (`$Tagged = @(...)`,
   `$Tagged = Get-Item x`) is converted into that collection. The UI and the
   prompt therefore always share one live object.
@@ -189,7 +189,7 @@ Observed ZTW details and how they translate:
 - ZTW's eXecute takes the **whole screen**: a framed header (date, time,
   free memory, disk free) and a framed `Z:\dir>` command line, with output
   below; each command's output replaces the previous one. The header's
-  information is the prompt's job in PwrZTree (oh-my-posh and similar
+  information is the prompt's job in VTree (oh-my-posh and similar
   already show it).
 - **Open, deliberately undecided: how screen space is shared between the
   UI and command output in prompt focus.** Do not copy ZTW's whole-screen
@@ -199,7 +199,7 @@ Observed ZTW details and how they translate:
   collapsing to a compact strip while a command runs, output shown in place
   of the item list, or the choice depending on the command (a quick `ls`
   versus a long build).
-- ZTW starts the command line in the cursor's directory; PwrZTree gets this
+- ZTW starts the command line in the cursor's directory; VTree gets this
   for free from `$PWD`.
 
 Screens: `reference/screens/17-execute-prompt`, `30`–`34` (local only).
