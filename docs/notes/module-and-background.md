@@ -17,6 +17,12 @@ Design notes moved out of `CLAUDE.md` (2026-11-25): decisions, measurements and 
   compile-only in the module, real in the tests.
 - **Versioning.** release-please bumps `ModuleVersion` in `PwrVTree.psd1`
   (generic updater, `# x-release-please-version`).
+- **The module is PwrVTree; the product is VTree** (user, 2026-12-14). The
+  module's name, manifest and folder are PwrVTree; the repository, the
+  assemblies, the namespaces, `Enter-VTree` and the `VTree` configuration
+  folder keep the product's name. It is delivered built, for Windows, Linux
+  and macOS, through the PowerShell Gallery (`tools/New-ModulePackage.ps1`,
+  the release workflow's `gallery` job); winget is to follow.
 - **A clone is the module; it builds on its first import** (2026-10-24,
   the user's pattern, as in PwrSearch and PwrSqlite): the one manifest is
   `PwrVTree.psd1` at the repository root (`RootModule` `PwrVTree.psm1`,
@@ -26,13 +32,9 @@ Design notes moved out of `CLAUDE.md` (2026-11-25): decisions, measurements and 
   outside the clone; when another pwsh holds the previous build it warns
   and that build is used. One portable assembly: the same build runs on
   Windows, Linux and macOS. The build output carries no manifest (the demo
-  imports `VTree.dll`). The user keeps VTree as a submodule of their
-  profile repo (MyPowerShell, `Modules/PwrVTree`).
-- **The module is PwrVTree; the product is VTree** (user, 2026-12-14). The
-  module's name, manifest and folder are PwrVTree; the repository, the
-  assemblies, the namespaces, `Enter-VTree` and the `VTree` configuration
-  folder keep the product's name. It is to be delivered through winget and
-  as a module package on nuget.org, for Windows, Linux and macOS.
+  imports `VTree.dll`). The user's profile repo
+  (MyPowerShell) holds the built module in `Modules/PwrVTree`; until
+  2026-12-14 it was a submodule there.
   **Gotcha (macOS, 2026-12-06): a clone reached through a symbolic link**
   (`~/.config/powershell` linked into OneDrive) built its configuration
   files beside the assembly, not in `lib/Configuration`: MSBuild took the

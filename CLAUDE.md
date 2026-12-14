@@ -206,15 +206,15 @@ leaves a visible result:
 
 ## Working with the user's machines
 
-- **Their installed copy** is a submodule of their profile repo
-  (MyPowerShell): `~\OneDrive\Documents\PowerShell\Modules\PwrVTree`,
-  tracking `main`. It rebuilds itself on the next import (`build.ps1`
-  compares `lib/.commit` with HEAD). After a change merges: pull that clone,
-  commit the submodule pointer in MyPowerShell on `main`, push. Leave every
-  repo committed, pushed and on `main`, with no side branches.
-- "Commit and push straight to main" from the user overrides the PR policy
-  for that change; while they test a fix, keep doing that and updating the
-  submodule until they say it works.
+- **Their installed copy** is the built module, committed in their profile
+  repo (MyPowerShell) at `~\OneDrive\Documents\PowerShell\Modules\PwrVTree`
+  (user, 2026-12-14: binaries only, no submodule). The clone to work in is
+  elsewhere (`X:\source\VTree`). After a change merges: pull the clone, run
+  `tools/New-ModulePackage.ps1 -Destination <profile>\Modules`, commit that
+  folder in MyPowerShell on `main`, push. Leave every repo committed,
+  pushed and on `main`, with no side branches.
+- While they test a fix, deploy the branch's build the same way until they
+  say it works.
 - A pwsh that imported VTree locks its DLLs (the build warns and keeps
   the old one). Never close the user's pwsh windows.
 - **The Mac is reachable**: `ssh mac-studio` (user, 2026-11-25), for
