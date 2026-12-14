@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.22.0](https://github.com/shoji-labs/VTree/compare/v0.21.0...v0.22.0) (2026-12-14)
+
+
+### Features
+
+* copy takes items out of an archive, and a read-only drive refuses changes up front ([#11](https://github.com/shoji-labs/VTree/issues/11)) ([132ad84](https://github.com/shoji-labs/VTree/commit/132ad847804d3346f91f0b7e497885577b7d398c))
+
 ## [0.21.0](https://github.com/shoji-labs/VTree/compare/v0.20.0...v0.21.0) (2026-12-14)
 
 
