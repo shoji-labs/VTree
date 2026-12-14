@@ -66,11 +66,86 @@ internal sealed record OperationJob(string Name, string Script, IReadOnlyList<st
 public sealed class Operations
 {
     // With names ("as:"), each item goes into the destination under its own.
+    // Copy-Item refuses a source and a destination on different providers
+    // ("did not resolve to the same provider": the engine's own rule), so
+    // such an item is converted to a file operation (user, 2026-11-25:
+    // "support item operations or conversion to file operations"): its bytes
+    // are read through its provider's content (Get-Content -AsByteStream)
+    // and written as a file, containers level by level. Only onto the file
+    // system, and only from a provider that reads content as bytes (an
+    // archive's members; not a database's rows, an environment variable).
+    // An item is read whole: a provider's content reader gives no stream, and
+    // PwrArchive's gives a member's bytes in one read whatever is asked.
     private const string CopyScript = """
         param([string[]] $Path, [string] $Destination, [string[]] $NewName)
-        if (-not $NewName) { Copy-Item -LiteralPath $Path -Destination $Destination -Recurse -PassThru; return }
+        $session = $ExecutionContext.SessionState
+        $readsBytes = @{}
+
+        function Get-ProviderOf([string] $Of) {
+            $provider = $null
+            $drive = $null
+            $null = $session.Path.GetUnresolvedProviderPathFromPSPath($Of, [ref] $provider, [ref] $drive)
+            $provider
+        }
+
+        # Whether Get-Content has -AsByteStream on this provider (a dynamic parameter: the provider's own).
+        function Test-ReadsBytes([string] $Of, $Provider) {
+            if (-not $readsBytes.ContainsKey($Provider.Name)) {
+                $command = Get-Command Get-Content -ArgumentList ([WildcardPattern]::Escape($Of))
+                $readsBytes[$Provider.Name] = $command.Parameters.ContainsKey('AsByteStream') -and $command.Parameters.ContainsKey('Raw')
+            }
+            $readsBytes[$Provider.Name]
+        }
+
+        function Copy-Across([string] $Source, [string] $To) {
+            $item = Get-Item -LiteralPath $Source -Force -ErrorAction Stop
+            if ($item.PSIsContainer) {
+                if (Test-Path -LiteralPath $To -PathType Container) { Get-Item -LiteralPath $To -Force }
+                else { New-Item -ItemType Directory -Path $To -Force -ErrorAction Stop }
+                foreach ($child in Get-ChildItem -LiteralPath $Source -Force) {
+                    Copy-Across ($session.Path.Combine($Source, $child.PSChildName)) (Join-Path $To $child.PSChildName)
+                }
+                return
+            }
+            if (-not (Test-ReadsBytes $Source $item.PSProvider)) {
+                Write-Error "$Source has no bytes to copy: its provider ($($item.PSProvider.Name)) does not read content as bytes."
+                return
+            }
+            $bytes = Get-Content -LiteralPath $Source -AsByteStream -Raw -ErrorAction Stop
+            if ($null -eq $bytes) { $bytes = [byte[]]::new(0) }   # an empty item
+            # Not Set-Content: it takes the array a byte at a time (200 MB in half a minute).
+            [System.IO.File]::WriteAllBytes($session.Path.GetUnresolvedProviderPathFromPSPath($To), [byte[]] $bytes)
+            if ($item.LastWriteTime -is [datetime]) { Set-ItemProperty -LiteralPath $To -Name LastWriteTime -Value $item.LastWriteTime }
+            Get-Item -LiteralPath $To -Force
+        }
+
+        $target = Get-ProviderOf $Destination
+        $across = @($Path | Where-Object { (Get-ProviderOf $_).Name -ne $target.Name })
+        if ($across.Count -eq 0) {
+            if (-not $NewName) { Copy-Item -LiteralPath $Path -Destination $Destination -Recurse -PassThru; return }
+            for ($i = 0; $i -lt $Path.Count; $i++) {
+                Copy-Item -LiteralPath $Path[$i] -Destination (Join-Path $Destination $NewName[$i]) -Recurse -PassThru
+            }
+            return
+        }
+
+        if ($target.Name -ne 'FileSystem') {
+            Write-Error "Copy across providers writes files: $Destination is on $($target.Name), not the file system."
+            return
+        }
+
+        # As Copy-Item: into the destination when it is a container, else the destination is the new item.
+        $into = Test-Path -LiteralPath $Destination -PathType Container
         for ($i = 0; $i -lt $Path.Count; $i++) {
-            Copy-Item -LiteralPath $Path[$i] -Destination (Join-Path $Destination $NewName[$i]) -Recurse -PassThru
+            $to = if ($NewName) { Join-Path $Destination $NewName[$i] }
+                elseif ($into) { Join-Path $Destination $session.Path.ParseChildName($Path[$i]) }
+                else { $Destination }
+            if ($across -notcontains $Path[$i]) {
+                Copy-Item -LiteralPath $Path[$i] -Destination $to -Recurse -PassThru
+                continue
+            }
+            try { Copy-Across $Path[$i] $to }
+            catch { Write-Error -ErrorRecord $_ }   # reported, and the next item is still copied
         }
         """;
 

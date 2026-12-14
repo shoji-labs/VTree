@@ -51,6 +51,13 @@ public sealed record ViewerEntry(string Name)
     public string? Mount { get; init; }
 
     /// <summary>
+    /// The drive it mounts cannot be changed (an archive): Move, Rename, Make
+    /// and Graft are refused on it before anything is asked, and nothing is
+    /// copied into it (Container).
+    /// </summary>
+    public bool ReadOnly { get; init; }
+
+    /// <summary>
     /// PowerShell writing the pictures of <c>$Path</c> at <c>$Width</c> by
     /// <c>$Height</c> pixels, <c>$Fps</c> a second (Image): one for a still,
     /// one after another for frames, each a file path, a stream or bytes of
@@ -177,6 +184,7 @@ public sealed class ViewerConfiguration
             Show = show,
             Records = Text(data, "Records"),
             Mount = Text(data, "Mount"),
+            ReadOnly = LanguagePrimitives.IsTrue(Unwrap(data["ReadOnly"])),
             Image = Text(data, "Image"),
             Module = ModuleOf(Texts(data, "Module"), path),
             Level = level,

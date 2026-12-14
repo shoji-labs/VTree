@@ -63,6 +63,14 @@ public sealed class ViewerConfigurationTests : IDisposable
     }
 
     [Fact]
+    public void Only_the_archive_viewer_mounts_a_drive_nothing_can_be_changed_on()
+    {
+        var viewers = new ViewerConfiguration(_engine.Session).Load();
+
+        Assert.Equal([Archive], viewers.Where(v => v.ReadOnly).Select(v => v.Name));
+    }
+
+    [Fact]
     public void The_shipped_plug_ins_are_modules_next_to_the_configuration()
     {
         var viewers = new ViewerConfiguration(_engine.Session).Load();

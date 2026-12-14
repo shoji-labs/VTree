@@ -97,6 +97,7 @@
             Extensions = '.zip', '.tar', '.tgz', '.gz', '.msix', '.msixbundle', '.appx', '.vsix', '.jar', '.apk', '.nupkg'
             Test       = 'Test-Archive -Path $Path'
             Show       = 'Container'
+            ReadOnly   = $true   # nothing is written into a compressed container
             Mount      = 'Mount-Archive -Path $Path -Name $Name -Scope Global -ErrorAction Stop'
         }
         @{

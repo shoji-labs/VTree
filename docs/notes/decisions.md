@@ -55,7 +55,9 @@ mounted from `Viewers.psd1`'s `Archive` entry:
   `Get-Content -AsByteStream | Set-Content -AsByteStream`) because the
   **engine itself refuses cross-provider `Copy-Item`** (the guard in
   `SessionStateContainer`, verified against source): not a provider
-  limitation to fix. Writing into archives stays a v2 design.
+  limitation to fix. VTree's Copy does that reading and writing itself
+  (item-operations.md, "Copy takes items out of another provider").
+  Writing into archives stays a v2 design.
 - **Engines:** the BCL's only (user decision): zip, tar, tar-over-gzip,
   bare gz; `.7z/.rar/.xz/.bz2` stay closed. Detection is by magic bytes.
 - **Nesting:** an archive inside an archive is a follow-up (`Mount()` is
