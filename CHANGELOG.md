@@ -1,5 +1,16 @@
 # Changelog
 
+## [0.19.0](https://github.com/shoji-labs/VTree/compare/v0.18.0...v0.19.0) (2026-12-14)
+
+
+### ⚠ BREAKING CHANGES
+
+* the module is imported as PwrVTree, and its folder under a module path is PwrVTree.
+
+### Features
+
+* the PowerShell module is PwrVTree ([#4](https://github.com/shoji-labs/VTree/issues/4)) ([f76ec94](https://github.com/shoji-labs/VTree/commit/f76ec9435a8340f7c416c6a8a4dddcc5a6d2ecaf))
+
 ## [0.18.0](https://github.com/shoji-labs/VTree/compare/v0.17.0...v0.18.0) (2026-12-14)
 
 
