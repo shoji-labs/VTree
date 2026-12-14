@@ -1,4 +1,4 @@
-# PwrVTree is VTree's PowerShell module. Its cmdlets (Enter-VTree, aliases vtree and ztw; Convert-FromJson, Convert-FromXml;
+# PwrVTree is VTree's PowerShell module. Its cmdlets (Enter-VTree, aliases vtree, xtree and ztw; Convert-FromJson, Convert-FromXml;
 # New-ItemName) come from lib/VTree.dll, a nested module built by build.ps1
 # on the first import. Importing it also binds the hotkey (Alt+z) in an
 # interactive console.

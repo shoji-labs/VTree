@@ -3,7 +3,7 @@ using System.Management.Automation;
 namespace VTree;
 
 /// <summary>
-/// <c>Enter-VTree</c> (aliases <c>vtree</c> and <c>ztw</c>): enters VTree's session mode from
+/// <c>Enter-VTree</c> (aliases <c>vtree</c>, <c>xtree</c> and <c>ztw</c>): enters VTree's session mode from
 /// the prompt, as the hotkey does (user, 2026-10-24: a command besides the
 /// hotkey). Typing it also autoloads the module, which binds the hotkey.
 /// </summary>
@@ -19,7 +19,7 @@ namespace VTree;
 /// <code>Enter-VTree HKCU:\Software</code>
 /// </example>
 [Cmdlet(VerbsCommon.Enter, "VTree")]
-[Alias("vtree", "ztw")]
+[Alias("vtree", "xtree", "ztw")]
 [OutputType(typeof(void))]
 public sealed class EnterVTreeCommand : PSCmdlet
 {

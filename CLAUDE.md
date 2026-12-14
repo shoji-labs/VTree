@@ -173,7 +173,7 @@ leaves a visible result:
 ## Standing rules (digest; the notes have the detail)
 
 - **Session mode, not a cmdlet.** No `Show-`/`Start-` command: the hotkey
-  (Alt+z) or `Enter-VTree` / `vtree` / `ztw` enters; `q` and Esc ask, then return
+  (Alt+z) or `Enter-VTree` / `vtree` / `xtree` / `ztw` enters; `q` and Esc ask, then return
   `$PWD` to where VTree was entered; Alt+Q and the hotkey leave it at the
   UI's location.
 - **Familiar to ZTreeWin users**: same layout and default keys; a departure
