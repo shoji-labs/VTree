@@ -28,7 +28,7 @@ namespace VTree;
 /// thread that changed the set; a UI posts it to its own thread.
 /// </para>
 /// </remarks>
-public sealed class TagSet : IReadOnlyList<PSObject>, IPSItemTags
+public sealed class TagSet : IReadOnlyList<PSObject>, IList, IPSItemTags
 {
     /// <summary>The variable's name: <c>$Tagged</c>.</summary>
     public const string VariableName = "Tagged";
@@ -205,6 +205,59 @@ public sealed class TagSet : IReadOnlyList<PSObject>, IPSItemTags
     }
 
     IEnumerator IEnumerable.GetEnumerator() => GetEnumerator();
+
+    // IList is what PowerShell's parameter binder spreads over a collection
+    // parameter (dir $Tagged binds -Path one item at a time); any other
+    // enumerable is bound as one value, its items joined into one string.
+    // Read-only: tags change through the set's own methods and $Tagged.
+    bool IList.IsFixedSize => true;
+
+    bool IList.IsReadOnly => true;
+
+    bool ICollection.IsSynchronized => true;
+
+    object ICollection.SyncRoot => this;
+
+    object? IList.this[int index]
+    {
+        get => this[index];
+        set => throw ReadOnly();
+    }
+
+    int IList.IndexOf(object? value)
+    {
+        if (KeyOf(value) is not { } key)
+        {
+            return -1;
+        }
+
+        lock (_gate)
+        {
+            return _items.IndexOf(key);
+        }
+    }
+
+    bool IList.Contains(object? value) => Contains(value);
+
+    void ICollection.CopyTo(Array array, int index)
+    {
+        ArgumentNullException.ThrowIfNull(array);
+        PSObject[] snapshot = [.. this];
+        snapshot.CopyTo(array, index);
+    }
+
+    int IList.Add(object? value) => throw ReadOnly();
+
+    void IList.Clear() => throw ReadOnly();
+
+    void IList.Insert(int index, object? value) => throw ReadOnly();
+
+    void IList.Remove(object? value) => throw ReadOnly();
+
+    void IList.RemoveAt(int index) => throw ReadOnly();
+
+    private static NotSupportedException ReadOnly() =>
+        new($"${VariableName} changes by assignment ($Tagged = ...) or the UI, not through IList.");
 
     /// <summary>"3 tagged": the set's own text, for string contexts.</summary>
     public override string ToString() => $"{Count} tagged";
