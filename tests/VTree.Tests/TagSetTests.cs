@@ -73,6 +73,19 @@ public sealed class TagSetTests : IDisposable
     }
 
     [Fact]
+    public void Tagged_as_a_path_argument_binds_each_item()
+    {
+        const string logs = "*.log", separator = "|";
+        _engine.Run($"$Tagged = Get-ChildItem {logs}");
+        var expected = string.Join(separator, Directory.GetFiles(_dir, logs).Select(Path.GetFileName).Order(StringComparer.Ordinal));
+
+        // dir $Tagged: Get-ChildItem's -Path takes the set as a string[], one path per item.
+        var listed = _engine.Invoke<string>($"(Get-ChildItem $Tagged -Name | Sort-Object) -join '{separator}'");
+
+        Assert.Equal(expected, listed);
+    }
+
+    [Fact]
     public void Tagged_items_go_down_the_pipeline_as_themselves()
     {
         _engine.Run("$Tagged = Get-ChildItem *.log; $Tagged | Remove-Item");
