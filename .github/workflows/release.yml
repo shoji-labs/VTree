@@ -34,7 +34,11 @@ jobs:
   gallery:
     name: Publish to the PowerShell Gallery
     needs: release
-    if: needs.release.outputs.tag_name != ''
+    # A republish skips every job of the release chain, and a skipped need
+    # skips this job too unless the condition says otherwise.
+    if: >-
+      !cancelled() && !failure() &&
+      (inputs.tag != '' || needs.release.outputs.tag_name != '')
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -44,7 +48,7 @@ jobs:
       - uses: actions/checkout@v4
         if: env.PSGALLERY_API_KEY != ''
         with:
-          ref: ${{ needs.release.outputs.tag_name }}
+          ref: ${{ inputs.tag || needs.release.outputs.tag_name }}
 
       - uses: actions/setup-dotnet@v4
         if: env.PSGALLERY_API_KEY != ''
