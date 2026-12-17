@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.22.2](https://github.com/shoji-labs/VTree/compare/v0.22.1...v0.22.2) (2026-12-17)
+
+
+### Bug Fixes
+
+* dir $Tagged lists the tagged items instead of failing ([#16](https://github.com/shoji-labs/VTree/issues/16)) ([c461004](https://github.com/shoji-labs/VTree/commit/c4610049fedabe3c4b5fd2e5c6e38e57f26cb2d8))
+
 ## [0.22.1](https://github.com/shoji-labs/VTree/compare/v0.22.0...v0.22.1) (2026-12-14)
 
 
