@@ -391,7 +391,7 @@ public sealed class SessionMode : IDisposable
         _readCancel?.Dispose();
     }
 
-    private static StringComparison PathComparison => OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal;
+    internal static StringComparison PathComparison => OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal;
 
     private TreeView View => _active!.View;
 
@@ -399,10 +399,10 @@ public sealed class SessionMode : IDisposable
 
     private void Loop()
     {
-        // The drive of $PWD, its root logged and the way down to $PWD.
+        // The drive of $PWD, its root (or the one asked for) logged and the way down to $PWD.
         var location = _session.Path.CurrentLocation;
         var drive = location.Drive ?? throw new InvalidOperationException($"VTree starts on a drive; '{location.Path}' has none.");
-        var started = Log(drive, DriveRoot(drive), follow: false);
+        var started = Log(drive, _options.Root ?? DriveRoot(drive), follow: false);
         _ui.Post(() => Guarded("Start", () => StartAsync(started, location.Path)));
 
         using var clock = new Timer(_ => _ui.Post(() => { }), null, 1000, 1000); // the clock in the taskbar
@@ -863,7 +863,9 @@ public sealed class SessionMode : IDisposable
             return known;
         }
 
-        var model = new TreeModel(_source, _source.UnreadItemFor(rootPath)); // its object is read off the UI thread
+        // A tree rooted below its drive (Get-Item foo | Enter-VTree) names its top by its whole path, as a drive's root is named.
+        var top = rootPath == DriveRoot(drive) ? _source.UnreadItemFor(rootPath) : new TreeItem(rootPath, rootPath);
+        var model = new TreeModel(_source, top); // its object is read off the UI thread
         _ui.Post(new RootRead(this, model).Start); // posted: Log may run before the UI does
         var treeView = new TreeView(model) { Decorations = DecorationFor, Links = node => ItemInfo.LinkFor(node.Item.Data) };
         var controller = new TreeController(treeView);

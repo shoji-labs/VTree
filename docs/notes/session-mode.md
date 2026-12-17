@@ -16,6 +16,26 @@ needed `Import-Module` in the profile; typing `ztw` autoloads it, which
 also binds the hotkey. (The user's profile had `ztw` for ZTreeWin itself:
 renamed `ztw_legacy`.)
 
+**Piped input (user, 2026-12-16):** each object piped to `Enter-VTree`
+is the **top of the tree** for one session: `Get-Item foo | Enter-VTree`
+shows only `foo`'s subtree ("useful when a drive is just too large and you
+want to make sure you only work in a subtree"), `Get-PSDrive X | Enter-VTree`
+the drive from its root (meant for provider drives such as Kubernetes). It is
+a pipeline: `($drive1, $drive2) | Enter-VTree` runs the UI once per object,
+in order, the next when the user leaves the one before (`ProcessRecord`); Q
+in any of them returns `$PWD` to where `Enter-VTree` was typed.
+`StartLocation` turns the object into a drive-qualified location
+(`HKCU:\Software`, never the item's provider-qualified `PSPath`, which would
+make `$PWD` read `Microsoft.PowerShell.Core\Registry::...`), escaped for
+wildcards; a leaf gives its container (a leaf of a flat drive such as `Env:`
+the drive's root), a string or `PathInfo` that path.
+`SessionModeOptions.Root` carries it to `Log`, which names a top below the
+drive's root by its whole path. An object that names no location, or one that
+does not exist, is a non-terminating error and the pipeline goes on. `-Path`
+is unchanged: the tree stays rooted at the drive, the cursor on the path.
+Verified through wmux (2026-12-16): `(Get-Item one), (Get-Item two) |
+Enter-VTree` showed `one` with only its children, then `two` after Q.
+
 - Importing the module makes it available in the user's normal `pwsh`. A
   **hotkey** switches the console into VTree mode and back. No command
   has to be typed to enter it.
