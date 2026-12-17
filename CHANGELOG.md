@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.22.3](https://github.com/shoji-labs/VTree/compare/v0.22.2...v0.22.3) (2026-12-17)
+
+
+### Bug Fixes
+
+* VTree on ShojiTty 0.16.0, with its menu, burst and input fixes ([2b99385](https://github.com/shoji-labs/VTree/commit/2b99385ad419d697b31a3a47e7fdedab4a0e995b))
+
 ## [0.22.2](https://github.com/shoji-labs/VTree/compare/v0.22.1...v0.22.2) (2026-12-17)
 
 
