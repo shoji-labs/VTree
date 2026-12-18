@@ -27,6 +27,13 @@ public sealed class SessionModeOptions
     /// </summary>
     public string? ReturnTo { get; init; }
 
+    /// <summary>
+    /// The container at the top of the start drive's tree (drive-qualified,
+    /// as <c>$PWD</c> names it), for <c>Get-Item foo | Enter-VTree</c>. Null:
+    /// the drive's root.
+    /// </summary>
+    public string? Root { get; init; }
+
     /// <summary>Logs the whole branch of the drive's root at the start (ZTW <c>*</c>; for small drives and demos).</summary>
     public bool LogBranch { get; init; }
 
