@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.23.0](https://github.com/shoji-labs/VTree/compare/v0.22.3...v0.23.0) (2026-12-18)
+
+
+### Features
+
+* pipe a drive or item to Enter-VTree to browse only that subtree ([#21](https://github.com/shoji-labs/VTree/issues/21)) ([f31da34](https://github.com/shoji-labs/VTree/commit/f31da34849924c939842f2efdbe9e2ef0bc94657))
+
 ## [0.22.3](https://github.com/shoji-labs/VTree/compare/v0.22.2...v0.22.3) (2026-12-17)
 
 
