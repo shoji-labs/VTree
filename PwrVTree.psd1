@@ -6,7 +6,7 @@
     NestedModules        = @('lib/VTree.dll')
     ScriptsToProcess     = @('build.ps1')
 
-    ModuleVersion        = '0.22.3' # x-release-please-version
+    ModuleVersion        = '0.23.0' # x-release-please-version
     GUID                 = '7d6b5f0e-4c1a-4b8e-9b0a-2f3e8c5d1a64'
     Author               = 'Shoji Labs'
     CompanyName          = 'Shoji Labs'
