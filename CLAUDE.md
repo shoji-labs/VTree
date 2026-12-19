@@ -293,6 +293,8 @@ mockup or diagram. Never a ZTreeWin capture (rule 6): those stay in
 font): a wmux capture goes through conhost (16 colours) and the scratchpad
 renderers garbled the first row; the user called those images bad.
 
+**`main` is protected by the ruleset `main`** (user, 2026-12-19: "require checks for all PRs", "protect main"): changes only through a squash-merged PR, linear history, no force push or deletion, no bypass, and the `ci / Platforms` and `ci / Build and test (...)` checks for Windows, Ubuntu and macOS must pass. The release PR gets no CI run, so the release run reports those checks on it after its own tests (`required-checks` in `release.yml`): a check added to the ruleset goes there too.
+
 PR titles follow [Conventional Commits](https://www.conventionalcommits.org/)
 (`feat:`, `fix:`, `docs:`, `chore:`, `ci:`, `test:`, `refactor:`); release-please
 reads them from `main`. Pre-1.0, `feat` bumps the minor version
