@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.24.0](https://github.com/shoji-labs/VTree/compare/v0.23.0...v0.24.0) (2026-12-19)
+
+
+### Features
+
+* ship a Claude Code skill that teaches PwrVTree ([#20](https://github.com/shoji-labs/VTree/issues/20)) ([c384877](https://github.com/shoji-labs/VTree/commit/c38487783fc0ca664fd919fb4ff2bdd54e2073f2))
+
 ## [0.23.0](https://github.com/shoji-labs/VTree/compare/v0.22.3...v0.23.0) (2026-12-18)
 
 
