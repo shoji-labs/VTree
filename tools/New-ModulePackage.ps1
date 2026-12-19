@@ -39,6 +39,9 @@ foreach ($file in $shipped) {
     Copy-Item -LiteralPath (Join-Path $root $file) -Destination $module
 }
 
+# The Claude Code skills; Sync-ClaudeSkills links them from the installed module.
+Copy-Item -LiteralPath (Join-Path $root 'skills') -Destination $module -Recurse
+
 # Debug symbols and the commit stamp of a clone are of no use to an install.
 Copy-Item -LiteralPath (Join-Path $root 'lib') -Destination $module -Recurse
 Get-ChildItem -LiteralPath (Join-Path $module 'lib') -Recurse -File -Force |
