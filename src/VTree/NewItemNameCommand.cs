@@ -13,7 +13,7 @@ namespace VTree;
 /// <code>Get-ChildItem *.jpeg | New-ItemName '"jpeg"jpg"E' | Rename-Item -WhatIf</code>
 /// <code>New-ItemName '*&lt;_&gt;:001:.*' -Translate</code>
 /// </example>
-[Cmdlet(VerbsCommon.New, "ItemName", DefaultParameterSetName = Items)]
+[Cmdlet(VerbsCommon.New, "ItemName", DefaultParameterSetName = Items, HelpUri = "https://shoji-labs.github.io/docs/vtree/new-itemname")]
 [OutputType(typeof(RenamedItem), ParameterSetName = [Items])]
 [OutputType(typeof(string), ParameterSetName = [TranslateOnly])]
 public sealed class NewItemNameCommand : PSCmdlet

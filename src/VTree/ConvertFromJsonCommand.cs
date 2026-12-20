@@ -22,7 +22,7 @@ namespace VTree;
 /// <code>Convert-FromJson -Path big.json | Select-Object -First 10</code>
 /// <code>Get-Content log.jsonl -ReadCount 1000 | Convert-FromJson | Where-Object level -eq error</code>
 /// </example>
-[Cmdlet(VerbsData.Convert, "FromJson", DefaultParameterSetName = "Text")]
+[Cmdlet(VerbsData.Convert, "FromJson", DefaultParameterSetName = "Text", HelpUri = "https://shoji-labs.github.io/docs/vtree/convert-fromjson")]
 [OutputType(typeof(PSObject))]
 public sealed class ConvertFromJsonCommand : TextStreamCommand
 {

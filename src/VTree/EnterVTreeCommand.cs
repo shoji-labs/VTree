@@ -22,7 +22,7 @@ namespace VTree;
 /// <code>Get-Item foo | Enter-VTree</code>
 /// <code>Get-PSDrive -PSProvider Registry | Enter-VTree</code> (HKCU:, then HKLM:)
 /// </example>
-[Cmdlet(VerbsCommon.Enter, "VTree", DefaultParameterSetName = PathSet)]
+[Cmdlet(VerbsCommon.Enter, "VTree", DefaultParameterSetName = PathSet, HelpUri = "https://shoji-labs.github.io/docs/vtree/enter-vtree")]
 [Alias("vtree", "xtree", "ztw")]
 [OutputType(typeof(void))]
 public sealed class EnterVTreeCommand : PSCmdlet

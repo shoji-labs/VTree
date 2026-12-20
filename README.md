@@ -3,6 +3,8 @@
 An XTreeGold / ZTreeWin-style file manager for every PowerShell drive,
 built into the pwsh console.
 
+**Documentation:** [shoji-labs.github.io/docs/vtree](https://shoji-labs.github.io/docs/vtree/). `Get-Help <command> -Online` opens a command's page.
+
 ![VTree: the tree, the viewer, a copy job, a prompt inside, the registry, Env: and themes](docs/design/demo.gif)
 
 The same build on Linux (WSL):
