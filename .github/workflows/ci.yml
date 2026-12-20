@@ -4,6 +4,10 @@ on:
   push:
     branches: [main]
   pull_request:
+  # Runs CI on any branch by hand. A release PR needs it: CI skips release-please
+  # branches on pull_request, and the ruleset's required checks only count runs
+  # of real jobs, not check runs reported through the API.
+  workflow_dispatch:
 
 permissions:
   contents: read
