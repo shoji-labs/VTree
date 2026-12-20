@@ -20,12 +20,21 @@ on:
 permissions:
   contents: write
   pull-requests: write
+  checks: write
 
 jobs:
   release:
     uses: shoji-labs/infrastructure/.github/workflows/dotnet-release.yml@main
     with:
       republish-tag: ${{ inputs.tag }}
+      # The checks main's ruleset requires. CI skips release-please branches, so the
+      # chain reports them on the release PR once its own tests pass; without this
+      # the ruleset refuses the merge.
+      required-checks: |
+        ci / Platforms
+        ci / Build and test (windows-latest)
+        ci / Build and test (ubuntu-latest)
+        ci / Build and test (macos-latest)
 
   # The module goes to the PowerShell Gallery as PwrVTree, already built, so
   # installing it needs no .NET SDK. One package serves Windows, Linux and
