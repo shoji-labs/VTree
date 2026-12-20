@@ -21,7 +21,7 @@ namespace VTree;
 /// <code>Convert-FromXml -Path big.xml | Select-Object -First 10</code>
 /// <code>Get-Content feed.xml -ReadCount 1000 | Convert-FromXml -Element item | ForEach-Object title</code>
 /// </example>
-[Cmdlet(VerbsData.Convert, "FromXml", DefaultParameterSetName = "Text")]
+[Cmdlet(VerbsData.Convert, "FromXml", DefaultParameterSetName = "Text", HelpUri = "https://shoji-labs.github.io/docs/vtree/convert-fromxml")]
 [OutputType(typeof(XmlElement))]
 public sealed class ConvertFromXmlCommand : TextStreamCommand, IDisposable
 {
